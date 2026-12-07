@@ -1,6 +1,6 @@
 # Relay Rust CLI tickets
 
-These tickets implement the [Rust CLI specification](../docs/SPEC.md). Tickets 01–09 cover pass one. Ticket 10 adds Streamable HTTP after cutover.
+These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP.
 
 ## How to use
 
@@ -17,7 +17,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 
 | # | Ticket | Phase | Blocked by | Status |
 | --- | --- | --- | --- | --- |
-| 01 | [Create the Cargo workspace and Rust CI job](01-cargo-workspace-and-rust-ci.md) | Pass one | None | needs-triage |
+| 01 | [Replace the TypeScript scaffold with a Cargo workspace and Rust CI](01-cargo-workspace-and-rust-ci.md) | Pass one | None | done |
 | 02 | [Define and validate the Rust schema](02-relay-schema.md) | Pass one | 01 | needs-triage |
 | 03 | [Implement local conditional storage](03-relay-storage.md) | Pass one | 02 | needs-triage |
 | 04 | [Implement thread append and inbox fanout](04-relay-core-append.md) | Pass one | 03 | needs-triage |
@@ -25,7 +25,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | 06 | [Expose the pass-one commands in the relay binary](06-relay-cli.md) | Pass one | 05 | needs-triage |
 | 07 | [Run the 20-agent soak and review checklist coverage](07-twenty-agent-soak.md) | Pass one | 06 | needs-triage |
 | 08 | [Expose the pass-one MCP tools over stdio](08-relay-mcp-stdio.md) | Pass one | 07 | needs-triage |
-| 09 | [Cut over to the Rust CLI](09-typescript-cutover.md) | Pass one | 08 | needs-triage |
+| 09 | [Document and verify pass-one usage](09-pass-one-usage-and-verification.md) | Pass one | 08 | needs-triage |
 | 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | needs-triage |
 
 ```
