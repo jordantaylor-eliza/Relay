@@ -1,0 +1,21 @@
+{
+  "name": "relay",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "build": "bun build --target=bun cli/src/index.ts mcp/src/index.ts --outdir dist --entry-naming '[dir]/[name].[ext]'",
+    "typecheck": "tsc --noEmit",
+    "test:local": "RELAY_TEST_BACKEND=local bun test conformance/storage.test.ts",
+    "test:s3": "RELAY_TEST_BACKEND=s3 bun test conformance/storage.test.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1186.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
