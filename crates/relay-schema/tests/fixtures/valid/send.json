@@ -1,0 +1,12 @@
+{
+  "id": "b139e337-08e5-4e19-a92c-2bc3bbef6155",
+  "thread": "relay-rust",
+  "seq": 0,
+  "timestamp": "2026-12-07T18:00:00Z",
+  "from": "coordinator",
+  "to": [],
+  "content": {
+    "type": "send",
+    "body": "Please review the schema."
+  }
+}

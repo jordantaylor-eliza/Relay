@@ -1,0 +1,15 @@
+{
+  "id": "81f7d156-4839-4437-9c4a-cf87b2a77ca5",
+  "thread": "relay-rust",
+  "seq": 5,
+  "timestamp": "2026-12-07T18:00:05Z",
+  "from": "reviewer",
+  "to": [
+    "coordinator"
+  ],
+  "content": {
+    "type": "done",
+    "body": "The review is complete.",
+    "stream": "schema-review"
+  }
+}

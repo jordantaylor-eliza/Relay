@@ -16,6 +16,6 @@
 
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
-| Valid examples for each in-scope message kind and record parse and round-trip, with a single lease object for inbox claim state. | Unit | `cargo test --workspace --locked` runs `valid_examples_round_trip` and `inbox_claim_state_is_lease_only`. |
-| A handoff missing its stream or recipients fails. Steer, status, and done fail without a stream. | Unit | `cargo test --workspace --locked` runs `handoff_requires_stream_and_recipient` and `stream_events_require_stream`. |
-| Unknown fields fail validation. | Unit | `cargo test --workspace --locked` runs `unknown_fields_are_rejected`. |
+| Valid examples for each in-scope message kind and record parse and round-trip, with a single lease object for inbox claim state. | Integration, Unit | `cargo test --workspace --locked --test integration` runs `valid_examples_round_trip`. `cargo test --workspace --locked --lib` runs `inbox_claim_state_is_lease_only`. |
+| A handoff missing its stream or recipients fails. Steer, status, and done fail without a stream. | Unit, Integration | `cargo test --workspace --locked --lib` runs `handoff_requires_stream_and_recipient` and `stream_events_require_stream`. `cargo test --workspace --locked --test integration` runs `invalid_handoff_fixtures_are_rejected`. |
+| Unknown fields fail validation. | Unit | `cargo test --workspace --locked --lib` runs `unknown_fields_are_rejected`. |

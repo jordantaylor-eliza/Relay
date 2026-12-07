@@ -1,0 +1,14 @@
+{
+  "id": "81f7d156-4839-4437-9c4a-cf87b2a77ca2",
+  "thread": "relay-rust",
+  "seq": 2,
+  "timestamp": "2026-12-07T18:00:02Z",
+  "from": "reviewer",
+  "to": [
+    "coordinator"
+  ],
+  "content": {
+    "type": "handoff",
+    "body": "Take over the schema review."
+  }
+}

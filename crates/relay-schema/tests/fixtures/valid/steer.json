@@ -1,0 +1,15 @@
+{
+  "id": "81f7d156-4839-4437-9c4a-cf87b2a77ca3",
+  "thread": "relay-rust",
+  "seq": 3,
+  "timestamp": "2026-12-07T18:00:03Z",
+  "from": "coordinator",
+  "to": [
+    "reviewer"
+  ],
+  "content": {
+    "type": "steer",
+    "body": "Focus on the timestamp format.",
+    "stream": "schema-review"
+  }
+}

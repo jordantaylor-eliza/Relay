@@ -1,0 +1,15 @@
+{
+  "id": "81f7d156-4839-4437-9c4a-cf87b2a77ca1",
+  "thread": "relay-rust",
+  "seq": 1,
+  "timestamp": "2026-12-07T18:00:01Z",
+  "from": "coordinator",
+  "to": [
+    "reviewer"
+  ],
+  "content": {
+    "type": "reply",
+    "body": "The schema looks good.",
+    "replyTo": "b139e337-08e5-4e19-a92c-2bc3bbef6155"
+  }
+}
