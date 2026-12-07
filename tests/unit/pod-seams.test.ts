@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import * as core from "../core/src";
+import * as core from "../../core/src";
 
 const draft = { id: "job", from: "lead", to: "builder", body: "Build it" };
 const legacy = { ...draft, thread: "work", seq: 1 };
@@ -18,6 +18,12 @@ test("the public storage errors distinguish an unavailable sequencer from a fail
   expect(error.message).toBe("Could not reach device");
 });
 
+test("an unavailable sequencer has a default message and preserves its cause", () => {
+  expect(new core.SequencerUnavailable().message).toBe("The pod sequencer is unavailable");
+  const cause = new Error("Connection closed");
+  expect(new core.SequencerUnavailable("Could not reach device", { cause }).cause).toBe(cause);
+});
+
 test("legacy messages round-trip without adding pod fields", () => {
   expect(core.messageSchema.parse(JSON.parse(JSON.stringify(legacy)))).toEqual(legacy);
 });
@@ -25,6 +31,15 @@ test("legacy messages round-trip without adding pod fields", () => {
 test("committed pod metadata round-trips", () => {
   const message = { ...legacy, ...metadata, state: "committed" } satisfies core.CommittedMessage;
   expect(core.messageSchema.parse(message)).toEqual(message);
+});
+
+test("each pod metadata field can be supplied independently", () => {
+  expect(core.messageSchema.parse({ ...legacy, author: metadata.author })).toEqual({
+    ...legacy, author: metadata.author,
+  });
+  expect(core.messageSchema.parse({ ...legacy, sig: metadata.sig })).toEqual({ ...legacy, sig: metadata.sig });
+  expect(core.messageSchema.parse({ ...legacy, term: metadata.term })).toEqual({ ...legacy, term: metadata.term });
+  expect(core.messageSchema.parse({ ...legacy, state: "committed" })).toEqual({ ...legacy, state: "committed" });
 });
 
 test("a provisional message can carry an author position without a committed sequence", () => {

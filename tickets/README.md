@@ -1,19 +1,24 @@
 # Tickets: Relay pods
 
-Tickets for building the P2P pod backend described in [`docs/SPEC.md`](../docs/SPEC.md). One file per ticket, numbered in dependency order (blockers first). Scoping only: no work has started.
+Tickets for building the P2P pod backend described in [`docs/SPEC.md`](../docs/SPEC.md). Each ticket lists its dependencies.
 
 ## How to use
 
 - **Pick up work** from the frontier: any ticket whose blockers are all `done`.
 - **Status values:** `needs-triage` → `ready-for-agent` → `in-progress` → `done`. Update the `Status:` line in the ticket file *and* the table below.
 - **Check off** acceptance criteria in the ticket as they land. A ticket is `done` only when every box is checked.
-- **New tickets:** next free number, same template (What to build / Blocked by / Status / Spec / acceptance checkboxes). Avoid file paths and code in tickets; they go stale.
+- **New tickets:** next free number, same template (What to build / Blocked by / Status / Spec / acceptance checkboxes / Verification).
+
+## Verification
+
+For every acceptance checkbox, add a matching entry under the ticket's `## Verification` heading. Name the CI command and the exact test or named suite that proves the criterion. For build and workflow criteria, name the CI job or step as well. Check the box once its verification passes in CI.
 
 ## Board
 
 | # | Ticket | Phase | Blocked by | Status |
 |---|---|---|---|---|
-| 01 | [Bring in the Relay scaffold and add the pod seams](01-scaffold-and-pod-seams.md) | 1 | none | ready-for-agent |
+| 00 | [Run all three test layers in CI](00-test-layers-in-ci.md) | 1 | 01 | done |
+| 01 | [Bring in the Relay scaffold and add the pod seams](01-scaffold-and-pod-seams.md) | 1 | none | done |
 | 02 | [Signed, hash-linked device log](02-signed-device-log.md) | 1 | 01 | ready-for-agent |
 | 03 | [Tracer bullet: PodStorage with in-process sequencer](03-podstorage-tracer-bullet.md) | 1 | 01, 02 | ready-for-agent |
 | 04 | [Fenced terms and claim leases](04-fenced-terms-and-claim-leases.md) | 1 | 03 | ready-for-agent |
@@ -33,6 +38,7 @@ Tickets for building the P2P pod backend described in [`docs/SPEC.md`](../docs/S
 ## Dependency graph
 
 ```
+01 → 00
 01 → 02 → 03
 03 → 04 → 05
 03 → 06 → 07
@@ -45,5 +51,5 @@ Tickets for building the P2P pod backend described in [`docs/SPEC.md`](../docs/S
 13 + 15 → 16
 ```
 
-**Current frontier:** 01.
+**Current frontier:** 02.
 **Parallel lanes after 03:** {04 → 05}, {06 → 07}, {08 → 10}.

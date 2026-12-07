@@ -23,9 +23,13 @@ Reuse the same message ID in a thread when retrying a send. To resume reading a 
 ```sh
 bun run typecheck
 bun run build
-bun run test:local
-bun run test:s3
-bun test
+bun run test:unit
+bun run test:integration
+bun run test:functional
 ```
 
-The S3 conformance run uses the AWS SDK against a local HTTP mock and requires no AWS account. The entrypoint tests exercise the CLI across processes and the MCP server over stdio.
+- **Unit** tests cover pure core logic and pod contracts without I/O.
+- **Integration** tests run the storage conformance suite and legacy compatibility checks against SQLite and HTTP-mocked S3. Use `bun run test:local` or `bun run test:s3` to run the conformance suite for just one backend.
+- **Functional** tests drive the CLI across processes and the MCP server over stdio against both backends.
+
+Each layer has its own CI job. Both S3 suites use the AWS SDK against a loopback HTTP mock and require no AWS account.
