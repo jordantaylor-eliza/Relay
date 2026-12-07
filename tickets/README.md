@@ -11,7 +11,13 @@ These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01
 
 ## Verification
 
-For every acceptance checkbox, add a matching row in the ticket's Verification section. Name the CI command and exact test or named suite that proves the criterion. For build and workflow criteria, name the job or step as well. The names in these tickets are planned until the corresponding PR adds them. Update a ticket if the test names change. Check a box after verification passes in CI, and mark the ticket done once every box is checked.
+For every acceptance checkbox, add a matching row in the ticket's Verification section. Tag the row with its test layer or layers and name the CI command and exact test or named suite that proves the criterion. Use `—` for criteria verified only by a build or review and name the job, step, or manual check. The test names are planned until the corresponding PR adds them. Update a ticket if the test names change. Check a box after its verification passes, including CI for automated checks, and mark the ticket done once every box is checked.
+
+| Layer | Where to put tests | Required step in the `rust` job |
+| --- | --- | --- |
+| Unit | `#[cfg(test)]` modules in crate libraries for pure logic, without filesystem access or subprocesses | **Unit tests** runs `cargo test --workspace --locked --lib` |
+| Integration | `crates/<crate>/tests/integration.rs` in library crates for real storage in a temporary directory and cross-crate calls, without launching `relay` | **Integration tests** runs `cargo test --workspace --locked --test integration` and `cargo test --workspace --locked --doc` for library doctests |
+| Functional | `crates/relay-cli/tests/functional.rs` for tests that run the built `relay` binary with `assert_cmd` and drive `relay mcp` over stdio | **Functional tests** runs `cargo test -p relay-cli --locked --test functional` |
 
 ## Board
 

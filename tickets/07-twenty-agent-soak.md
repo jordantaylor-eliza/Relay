@@ -14,8 +14,8 @@
 
 ## Verification
 
-| Acceptance criterion | CI command and test |
-| --- | --- |
-| The workload commits all 70 distinct messages with no lost writes, sequence gaps, or missing inbox entries. | `cargo test --workspace --locked` runs `twenty_agent_soak_delivers_all_messages_and_fences_claims` and checks the thread logs and recipient inboxes against the workload. |
-| The same soak proves one claim winner at epoch 1, renew without a bump, takeover at epoch 2 after expiry and after release, and rejection of a stale-epoch or wrong-holder write. | `cargo test --workspace --locked` runs `twenty_agent_soak_delivers_all_messages_and_fences_claims` and checks the observed epochs, contention, and fenced-write outcomes. |
-| The implementation PR links each in-scope schema, storage, messaging, and lease rule to a passing named Rust test, including any gaps closed by this ticket. | Use the named tests from tickets 02–06 and the soak in `cargo test --workspace --locked`. Review the PR's checklist against the spec's §5 and §9 before marking this criterion done. |
+| Acceptance criterion | Layer | CI command and test |
+| --- | --- | --- |
+| The workload commits all 70 distinct messages with no lost writes, sequence gaps, or missing inbox entries. | Integration | `cargo test --workspace --locked --test integration` runs `twenty_agent_soak_delivers_all_messages_and_fences_claims` and checks the thread logs and recipient inboxes against the workload. |
+| The same soak proves one claim winner at epoch 1, renew without a bump, takeover at epoch 2 after expiry and after release, and rejection of a stale-epoch or wrong-holder write. | Integration | `cargo test --workspace --locked --test integration` runs `twenty_agent_soak_delivers_all_messages_and_fences_claims` and checks the observed epochs, contention, and fenced-write outcomes. |
+| The implementation PR links each in-scope schema, storage, messaging, and lease rule to a passing named Rust test, including any gaps closed by this ticket. | Unit, Integration, Functional | Use the named tests from tickets 02–06 and run each layer's commands from the [Verification guide](README.md#verification), including `cargo test --workspace --locked --test integration` for the soak. Review the PR's checklist against the spec's §5 and §9 before marking this criterion done. |

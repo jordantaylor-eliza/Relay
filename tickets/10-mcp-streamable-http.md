@@ -14,8 +14,8 @@
 
 ## Verification
 
-| Acceptance criterion | CI command and test |
-| --- | --- |
-| HTTP defaults to a loopback listener. Binding to a non-loopback interface, including `0.0.0.0`, requires an explicit option. Stdio remains the default transport. | `cargo test --workspace --locked` runs `http_defaults_to_loopback`, `http_requires_explicit_non_loopback_bind`, and `stdio_initializes_lists_tools_sends_and_claims`. |
-| Missing or invalid bearer tokens fail. Each valid token maps to one agent for writes, and conflicting sender or claimer arguments fail before any write. | `cargo test --workspace --locked` runs `http_rejects_missing_or_invalid_token` and `http_token_pins_write_identity_and_rejects_impersonation`. |
-| An authenticated Streamable HTTP client initializes, lists the pass-one tools, sends, and claims through the same backend. The README documents the bearer token and HTTPS tunnel setup for a Grok Bot custom connector. | `cargo test --workspace --locked` runs `http_initializes_lists_tools_sends_and_claims`. In the implementation PR, check the documented URL and Bearer header against [Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp) and record the client profile exercised by the smoke test. |
+| Acceptance criterion | Layer | CI command and test |
+| --- | --- | --- |
+| HTTP defaults to a loopback listener. Binding to a non-loopback interface, including `0.0.0.0`, requires an explicit option. Stdio remains the default transport. | Functional | `cargo test -p relay-cli --locked --test functional` runs `http_defaults_to_loopback`, `http_requires_explicit_non_loopback_bind`, and `stdio_initializes_lists_tools_sends_and_claims`. |
+| Missing or invalid bearer tokens fail. Each valid token maps to one agent for writes, and conflicting sender or claimer arguments fail before any write. | Functional | `cargo test -p relay-cli --locked --test functional` runs `http_rejects_missing_or_invalid_token` and `http_token_pins_write_identity_and_rejects_impersonation`. |
+| An authenticated Streamable HTTP client initializes, lists the pass-one tools, sends, and claims through the same backend. The README documents the bearer token and HTTPS tunnel setup for a Grok Bot custom connector. | Functional | `cargo test -p relay-cli --locked --test functional` runs `http_initializes_lists_tools_sends_and_claims`. In the implementation PR, check the documented URL and Bearer header against [Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp) and record the client profile exercised by the smoke test. |

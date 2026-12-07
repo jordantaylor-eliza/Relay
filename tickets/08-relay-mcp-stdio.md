@@ -14,8 +14,8 @@
 
 ## Verification
 
-| Acceptance criterion | CI command and test |
-| --- | --- |
-| The built server initializes over stdio, lists exactly send, inbox, thread, reply, handoff, and claim, sends, and claims. The claim result includes its epoch. | `cargo test --workspace --locked` runs `stdio_initializes_lists_tools_sends_and_claims` against the built `relay mcp` process. |
-| A tool send appears in the CLI's thread and inbox. Claim actions share fencing with the CLI. Stale-epoch and wrong-holder writes return tool errors and preserve data. | `cargo test --workspace --locked` runs `mcp_and_cli_share_message_and_lease_state` and `mcp_fenced_write_returns_tool_error`. |
-| `--agent` and `RELAY_AGENT` pin writes to a configured identity. Conflicting sender or claimer arguments fail, and reading another agent's inbox still works. | `cargo test --workspace --locked` runs `stdio_pin_rejects_conflicting_write_identity` and `stdio_pin_allows_cross_agent_inbox_read`. |
+| Acceptance criterion | Layer | CI command and test |
+| --- | --- | --- |
+| The built server initializes over stdio, lists exactly send, inbox, thread, reply, handoff, and claim, sends, and claims. The claim result includes its epoch. | Functional | `cargo test -p relay-cli --locked --test functional` runs `stdio_initializes_lists_tools_sends_and_claims` against the built `relay mcp` process. |
+| A tool send appears in the CLI's thread and inbox. Claim actions share fencing with the CLI. Stale-epoch and wrong-holder writes return tool errors and preserve data. | Functional | `cargo test -p relay-cli --locked --test functional` runs `mcp_and_cli_share_message_and_lease_state` and `mcp_fenced_write_returns_tool_error`. |
+| `--agent` and `RELAY_AGENT` pin writes to a configured identity. Conflicting sender or claimer arguments fail, and reading another agent's inbox still works. | Functional | `cargo test -p relay-cli --locked --test functional` runs `stdio_pin_rejects_conflicting_write_identity` and `stdio_pin_allows_cross_agent_inbox_read`. |

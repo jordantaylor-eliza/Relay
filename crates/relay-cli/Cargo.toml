@@ -6,3 +6,6 @@ edition.workspace = true
 [[bin]]
 name = "relay"
 path = "src/main.rs"
+
+[dev-dependencies]
+assert_cmd = "2"
