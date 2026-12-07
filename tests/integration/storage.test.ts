@@ -11,7 +11,7 @@ import {
   writeFocus,
   writeLessons,
   type Storage,
-} from "../core/src";
+} from "../../core/src";
 import { backends, type Fixture } from "./fixture";
 
 const requestedBackend = process.env.RELAY_TEST_BACKEND;

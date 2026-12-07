@@ -1,38 +1,27 @@
-import { S3Client } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LocalDirStorage } from "../core/src/storage/local";
-import { S3Storage } from "../core/src/storage/s3";
-import type { Storage, StoredObject } from "../core/src";
+import type { StoredObject } from "../core/src";
 
-export interface Fixture {
-  storage: Storage;
-  peer: Storage;
-  close(): Promise<void>;
+export interface BackendEnvironment {
+  env: Record<string, string>;
+  close(): void | Promise<void>;
 }
 
-async function openLocalStorage(): Promise<Fixture> {
+export async function openLocalEnvironment() {
   const directory = await mkdtemp(join(tmpdir(), "relay-local-"));
-  const storage = new LocalDirStorage(directory);
-  const peer = new LocalDirStorage(directory);
   return {
-    storage,
-    peer,
-    async close() {
-      storage.close();
-      peer.close();
-      await rm(directory, { recursive: true, force: true });
-    },
-  };
+    env: { RELAY_BACKEND: "local", RELAY_DIR: directory },
+    close: () => rm(directory, { recursive: true, force: true }),
+  } satisfies BackendEnvironment;
 }
 
 function xml(content: string, status = 200) {
   return new Response(content, { status, headers: { "content-type": "application/xml" } });
 }
 
-async function openMockS3Storage(): Promise<Fixture> {
+export function openMockS3Environment() {
   const bucket = "relay-test";
   const objects = new Map<string, StoredObject>();
   const server = Bun.serve({
@@ -84,26 +73,15 @@ async function openMockS3Storage(): Promise<Fixture> {
     },
   });
 
-  const connect = () => new S3Client({
-    endpoint: server.url.href,
-    region: "us-east-1",
-    forcePathStyle: true,
-    credentials: { accessKeyId: "test", secretAccessKey: "test" },
-  });
-  const client = connect();
-  const peer = connect();
   return {
-    storage: new S3Storage(client, bucket),
-    peer: new S3Storage(peer, bucket),
-    async close() {
-      client.destroy();
-      peer.destroy();
-      await server.stop(true);
+    env: {
+      RELAY_BACKEND: "s3",
+      RELAY_S3_BUCKET: bucket,
+      AWS_ENDPOINT_URL_S3: server.url.href,
+      AWS_REGION: "us-east-1",
+      AWS_ACCESS_KEY_ID: "test",
+      AWS_SECRET_ACCESS_KEY: "test",
     },
-  };
+    close: () => server.stop(true),
+  } satisfies BackendEnvironment;
 }
-
-export const backends = [
-  { name: "local", open: openLocalStorage },
-  { name: "s3", open: openMockS3Storage },
-];

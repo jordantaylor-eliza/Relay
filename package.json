@@ -6,8 +6,11 @@
   "scripts": {
     "build": "bun build --target=bun cli/src/index.ts mcp/src/index.ts --outdir dist --entry-naming '[dir]/[name].[ext]'",
     "typecheck": "tsc --noEmit",
-    "test:local": "RELAY_TEST_BACKEND=local bun test conformance/storage.test.ts",
-    "test:s3": "RELAY_TEST_BACKEND=s3 bun test conformance/storage.test.ts"
+    "test:unit": "bun test ./tests/unit",
+    "test:integration": "bun test ./tests/integration",
+    "test:functional": "bun test ./tests/functional",
+    "test:local": "RELAY_TEST_BACKEND=local bun test ./tests/integration/storage.test.ts",
+    "test:s3": "RELAY_TEST_BACKEND=s3 bun test ./tests/integration/storage.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1186.0",
