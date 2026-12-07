@@ -2,11 +2,11 @@
 
 **What to build:** Add `relay mcp --http` as the first follow-up. Enable `rmcp`'s `transport-streamable-http-server` feature and reuse the stdio tools and core and storage paths. Document how to configure static token-to-agent mappings and connect through an HTTPS tunnel. Test the intended Grok Bot client profile. Deployment and OAuth are outside this ticket.
 
-**Blocked by:** [09 (Cut over to the Rust CLI)](09-typescript-cutover.md)
+**Blocked by:** [09 (Document and verify pass-one usage)](09-pass-one-usage-and-verification.md)
 
 **Status:** needs-triage
 
-**Spec:** [Relay Rust CLI](../docs/SPEC.md#streamable-http-after-cutover)
+**Spec:** [Relay Rust CLI](../docs/SPEC.md#streamable-http-after-pass-one)
 
 - [ ] HTTP defaults to a loopback listener. Binding to a non-loopback interface, including `0.0.0.0`, requires an explicit option. Stdio remains the default transport.
 - [ ] Missing or invalid bearer tokens fail. Each valid token maps to one agent for writes, and conflicting sender or claimer arguments fail before any write.

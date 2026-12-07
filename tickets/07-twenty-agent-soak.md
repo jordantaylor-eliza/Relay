@@ -1,6 +1,6 @@
 # 07 Run the 20-agent soak and review checklist coverage
 
-**What to build:** Run one Rust integration soak in the workspace test job against a shared temporary local root. Drive 20 agents through two sends each, 20 replies, and 10 handoffs. Review storage, schema, command, and lease coverage against the spec and the overlapping scaffold tests. Ticket 08 covers MCP.
+**What to build:** Run one Rust integration soak in the `rust` CI job against a shared temporary local root. Drive 20 agents through two sends each, 20 replies, and 10 handoffs. Review storage, schema, command, and lease coverage against the spec and the [historical scaffold tests](../docs/SPEC.md#9-reference-mapping). Ticket 08 covers MCP.
 
 **Blocked by:** [06 (Expose the pass-one commands in the relay binary)](06-relay-cli.md)
 

@@ -1,6 +1,6 @@
 # 02 Define and validate the Rust schema
 
-**What to build:** Implement `Message`, `Lease`, `InboxEntry`, and `ThreadMeta` with serde and `serde_json`. Specify the full pass-one union and record fields in this PR. Create Rust JSON fixtures because the scaffold has no old example corpus. Document the format and validation decisions.
+**What to build:** Implement `Message`, `Lease`, `InboxEntry`, and `ThreadMeta` with serde and `serde_json`. Specify the full pass-one union and record fields in this PR. Create Rust JSON fixtures for the new records and document the format and validation decisions.
 
 **Blocked by:** [01 (Create the Cargo workspace and Rust CI job)](01-cargo-workspace-and-rust-ci.md)
 

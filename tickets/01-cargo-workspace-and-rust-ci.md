@@ -1,19 +1,21 @@
-# 01 Create the Cargo workspace and Rust CI job
+# 01 Replace the TypeScript scaffold with a Cargo workspace and Rust CI
 
-**What to build:** Create the root Cargo workspace and the five crate members. Reserve the single `relay` binary for `relay-cli`. Commit `Cargo.lock` and add a Rust job to `.github/workflows/ci.yml`. Keep the existing Bun jobs during the implementation stack.
+**What to build:** Remove the TypeScript source, Bun tests, package and compiler configuration, and Bun CI jobs. Create the root Cargo workspace with five stub crates, one smoke test per crate, and a single `relay` binary in `relay-cli`. Commit `Cargo.lock` and pin the stable toolchain in `rust-toolchain.toml`. Run Rust checks in a single cached Ubuntu CI job. Update `README.md` for the Rust workspace and point historical scaffold references at the baseline revision.
 
 **Blocked by:** None
 
-**Status:** needs-triage
+**Status:** in-progress
 
 **Spec:** [Relay Rust CLI](../docs/SPEC.md#1-crate-layout)
 
 - [ ] Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`.
-- [ ] The `rust` job passes Cargo check, test, and clippy. The existing Bun jobs still run independently.
+- [ ] The sole CI job, `rust`, uses the pinned stable toolchain and Cargo caching on Ubuntu. Formatting, check, Clippy, and all five smoke tests pass.
+- [ ] The TypeScript and Bun source, tests, configuration, and CI jobs are gone. The README describes the Rust workspace and its verification commands.
 
 ## Verification
 
 | Acceptance criterion | CI command and test |
 | --- | --- |
-| Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`. | In CI job `rust`, use `cargo metadata --locked --no-deps --format-version 1` to inspect member names and binary targets. |
-| The `rust` job passes Cargo check, test, and clippy. The existing Bun jobs still run independently. | In CI job `rust`, run `cargo check --workspace --locked`, `cargo test --workspace --locked`, and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Verify the `verify`, `test (unit)`, `test (integration)`, and `test (functional)` jobs on the same PR. |
+| Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`. | The `rust` job's Check step runs `cargo check --workspace --locked`. Run `cargo metadata --locked --no-deps --format-version 1` to verify the full member and binary target list. |
+| The sole CI job, `rust`, uses the pinned stable toolchain and Cargo caching on Ubuntu. Formatting, check, Clippy, and all five smoke tests pass. | In the `rust` job, verify toolchain setup and the cache step. Format runs `cargo fmt --all --check`, Check runs `cargo check --workspace --locked`, Clippy runs `cargo clippy --workspace --all-targets --locked -- -D warnings`, and Test runs the five `tests::workspace_smoke` tests with `cargo test --workspace --locked`. |
+| The TypeScript and Bun source, tests, configuration, and CI jobs are gone. The README describes the Rust workspace and its verification commands. | Check that `git ls-files -- cli core mcp tests package.json bun.lock tsconfig.json` returns no paths. Review the remaining tracked files and ignore entries for TypeScript and Bun tooling. Verify that the README commands match the passing steps in the sole `rust` CI job. |
