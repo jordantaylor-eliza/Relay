@@ -4,13 +4,13 @@
 
 **Blocked by:** None
 
-**Status:** in-progress
+**Status:** done
 
 **Spec:** [Relay Rust CLI](../docs/SPEC.md#1-crate-layout)
 
-- [ ] Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`.
-- [ ] The sole CI job, `rust`, uses the pinned stable toolchain and Cargo caching on Ubuntu. Formatting, check, Clippy, and all five smoke tests pass.
-- [ ] The TypeScript and Bun source, tests, configuration, and CI jobs are gone. The README describes the Rust workspace and its verification commands.
+- [x] Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`.
+- [x] The sole CI job, `rust`, uses the pinned stable toolchain and Cargo caching on Ubuntu. Formatting, check, Clippy, and all five smoke tests pass.
+- [x] The TypeScript and Bun source, tests, configuration, and CI jobs are gone. The README describes the Rust workspace and its verification commands.
 
 ## Verification
 

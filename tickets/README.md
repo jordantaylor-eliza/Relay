@@ -17,7 +17,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 
 | # | Ticket | Phase | Blocked by | Status |
 | --- | --- | --- | --- | --- |
-| 01 | [Replace the TypeScript scaffold with a Cargo workspace and Rust CI](01-cargo-workspace-and-rust-ci.md) | Pass one | None | in-progress |
+| 01 | [Replace the TypeScript scaffold with a Cargo workspace and Rust CI](01-cargo-workspace-and-rust-ci.md) | Pass one | None | done |
 | 02 | [Define and validate the Rust schema](02-relay-schema.md) | Pass one | 01 | needs-triage |
 | 03 | [Implement local conditional storage](03-relay-storage.md) | Pass one | 02 | needs-triage |
 | 04 | [Implement thread append and inbox fanout](04-relay-core-append.md) | Pass one | 03 | needs-triage |
