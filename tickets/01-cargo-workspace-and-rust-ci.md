@@ -14,8 +14,8 @@
 
 ## Verification
 
-| Acceptance criterion | CI command and test |
-| --- | --- |
-| Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`. | The `rust` job's Check step runs `cargo check --workspace --locked`. Run `cargo metadata --locked --no-deps --format-version 1` to verify the full member and binary target list. |
-| The sole CI job, `rust`, uses the pinned stable toolchain and Cargo caching on Ubuntu. Formatting, check, Clippy, and all five smoke tests pass. | In the `rust` job, verify toolchain setup and the cache step. Format runs `cargo fmt --all --check`, Check runs `cargo check --workspace --locked`, Clippy runs `cargo clippy --workspace --all-targets --locked -- -D warnings`, and Test runs the five `tests::workspace_smoke` tests with `cargo test --workspace --locked`. |
-| The TypeScript and Bun source, tests, configuration, and CI jobs are gone. The README describes the Rust workspace and its verification commands. | Check that `git ls-files -- cli core mcp tests package.json bun.lock tsconfig.json` returns no paths. Review the remaining tracked files and ignore entries for TypeScript and Bun tooling. Verify that the README commands match the passing steps in the sole `rust` CI job. |
+| Acceptance criterion | Layer | CI command and test |
+| --- | --- | --- |
+| Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`. | — | The `rust` job's Check step runs `cargo check --workspace --locked`. Run `cargo metadata --locked --no-deps --format-version 1` to verify the full member and binary target list. |
+| The sole CI job, `rust`, uses the pinned stable toolchain and Cargo caching on Ubuntu. Formatting, check, Clippy, and all five smoke tests pass. | Unit, Functional | In the `rust` job, verify toolchain setup and the cache step. Format runs `cargo fmt --all --check`, Check runs `cargo check --workspace --locked`, and Clippy runs `cargo clippy --workspace --all-targets --locked -- -D warnings`. Unit tests runs the four library `tests::workspace_smoke` tests with `cargo test --workspace --locked --lib`. Functional tests runs the CLI's `workspace_smoke` with `cargo test -p relay-cli --locked --test functional`. |
+| The TypeScript and Bun source, tests, configuration, and CI jobs are gone. The README describes the Rust workspace and its verification commands. | — | Check that `git ls-files -- cli core mcp tests package.json bun.lock tsconfig.json` returns no paths. Review the remaining tracked files and ignore entries for TypeScript and Bun tooling. Verify that the README commands match the passing steps in the sole `rust` CI job. |

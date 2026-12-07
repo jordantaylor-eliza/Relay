@@ -75,7 +75,15 @@ The Rust schema owns the JSON contract. The scaffold's [Zod schemas](https://git
 
 ## 5. Native Rust behaviour checklist
 
-Use Cargo tests, including tests that invoke the built binary and drive MCP over stdio. Keep fixtures in the Rust crates. Create valid and invalid Rust examples because this repo has no source JSON example corpus. The [storage integration suite](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/tests/integration/storage.test.ts) and [CLI and MCP functional suite](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/tests/functional/entrypoints.test.ts) provide the overlapping behaviours in §9.
+The `rust` CI job has three required test steps alongside Format, Check, and Clippy.
+
+| Layer | Placement and scope | CI command |
+| --- | --- | --- |
+| Unit | Put pure logic and schema tests in `#[cfg(test)]` modules inside each crate's library. Run them without filesystem access or subprocesses. | `cargo test --workspace --locked --lib` |
+| Integration | Use one `integration` test target per participating library crate at `crates/<crate>/tests/integration.rs`. Exercise real storage in a temporary directory and call other crates through their public APIs without launching `relay`. Run library doctests in the same step for API contracts such as compile-fail checks. | `cargo test --workspace --locked --test integration` and `cargo test --workspace --locked --doc` |
+| Functional | Use the `functional` test target at `crates/relay-cli/tests/functional.rs`. Launch the built `relay` binary with `assert_cmd` for CLI tests and drive `relay mcp` over stdio for MCP tests. | `cargo test -p relay-cli --locked --test functional` |
+
+Keep fixtures in the Rust crates and create valid and invalid Rust examples for schema tests. For every acceptance criterion, record the layer and the exact test or named suite in the ticket's Verification section. The [archived storage integration suite](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/tests/integration/storage.test.ts) and [archived CLI and MCP functional suite](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/tests/functional/entrypoints.test.ts) cover the overlapping behaviours in §9.
 
 | Area | Required behaviour |
 | --- | --- |
