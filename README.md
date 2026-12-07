@@ -12,5 +12,10 @@ Install Rust with rustup, then run these commands from the repository root. Rust
 cargo fmt --all --check
 cargo check --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo test --workspace --locked --lib
+cargo test --workspace --locked --test integration
+cargo test --workspace --locked --doc
+cargo test -p relay-cli --locked --test functional
 ```
+
+See the [test layer conventions](tickets/README.md#verification) for where to add tests.

@@ -13,7 +13,7 @@
 
 ## Verification
 
-| Acceptance criterion | CI command and test |
-| --- | --- |
-| Rust CI passes formatting, check, Clippy, and the pass-one suite, including the soak and stdio smoke test. | The `rust` job runs `cargo fmt --all --check`, `cargo check --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked`. Test runs the full suite, including `twenty_agent_soak_delivers_all_messages_and_fences_claims` and `stdio_initializes_lists_tools_sends_and_claims`. |
-| The README covers installation, working CLI examples, `RELAY_ROOT`, `relay mcp`, and the pass-one scope. | In the `rust` job, `cargo test --workspace --locked` runs `cli_send_inbox_thread_and_reply_round_trip` and `stdio_initializes_lists_tools_sends_and_claims`. Follow the README to build and run the binary, exercise the documented commands with a temporary root, and check the scope against the spec. |
+| Acceptance criterion | Layer | CI command and test |
+| --- | --- | --- |
+| Rust CI passes formatting, check, Clippy, and the pass-one suite, including the soak and stdio smoke test. | Unit, Integration, Functional | The `rust` job runs `cargo fmt --all --check`, `cargo check --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and all three layers' commands from the [Verification guide](README.md#verification). Integration tests runs `twenty_agent_soak_delivers_all_messages_and_fences_claims`, and Functional tests runs `stdio_initializes_lists_tools_sends_and_claims`. |
+| The README covers installation, working CLI examples, `RELAY_ROOT`, `relay mcp`, and the pass-one scope. | Functional | In the `rust` job, `cargo test -p relay-cli --locked --test functional` runs `cli_send_inbox_thread_and_reply_round_trip` and `stdio_initializes_lists_tools_sends_and_claims`. Follow the README to build and run the binary, exercise the documented commands with a temporary root, and check the scope against the spec. |
