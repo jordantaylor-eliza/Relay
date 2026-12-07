@@ -1,0 +1,5 @@
+# TLC jar (fetched by fetch-tla2tools.sh, checksum-pinned) and run output
+tools/
+out/
+states/
+*.bin
