@@ -17,9 +17,26 @@ export const sendInput = z.object({
   body: z.string(),
 });
 
-export const messageSchema = sendInput.extend({ seq: positiveInteger });
+const messageFields = sendInput.extend({
+  author: z.object({ device: identifier, agent: agentId, n: positiveInteger }).optional(),
+  sig: z.string().min(1).optional(),
+  term: positiveInteger.optional(),
+});
+
+export const committedMessageSchema = messageFields.extend({
+  seq: positiveInteger,
+  state: z.literal("committed").optional(),
+});
+const provisionalMessageSchema = messageFields.extend({
+  seq: z.null(),
+  state: z.literal("provisional"),
+});
+
+export const messageSchema = z.discriminatedUnion("state", [committedMessageSchema, provisionalMessageSchema]);
 export type SendInput = z.infer<typeof sendInput>;
 export type Message = z.infer<typeof messageSchema>;
+export type CommittedMessage = z.infer<typeof committedMessageSchema>;
+export type ProvisionalMessage = z.infer<typeof provisionalMessageSchema>;
 
 export const threadInput = z.object({ thread: threadId, after: z.int().nonnegative().optional() });
 export const inboxInput = z.object({ agent: agentId });

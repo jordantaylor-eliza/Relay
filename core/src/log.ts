@@ -1,4 +1,4 @@
-import { messageSchema, positiveInteger, type Message, type SendInput, type threadInput } from "./schema";
+import { committedMessageSchema, positiveInteger, type CommittedMessage, type SendInput, type threadInput } from "./schema";
 import { PreconditionError, type Storage } from "./storage/types";
 import type { z } from "zod";
 
@@ -23,7 +23,7 @@ function idKey(thread: string, id: string) {
 
 async function readMessage(storage: Storage, key: string) {
   const object = await storage.get(key);
-  return object ? messageSchema.parse(JSON.parse(object.body)) : null;
+  return object ? committedMessageSchema.parse(JSON.parse(object.body)) : null;
 }
 
 async function nextSeq(storage: Storage, prefix: string, occupied: number) {
@@ -44,7 +44,7 @@ async function nextSeq(storage: Storage, prefix: string, occupied: number) {
   return high;
 }
 
-export async function sendMessage(storage: Storage, input: SendInput): Promise<Message> {
+export async function sendMessage(storage: Storage, input: SendInput): Promise<CommittedMessage> {
   const prefix = sequences(input.thread);
   const indexKey = idKey(input.thread, input.id);
 
@@ -98,7 +98,7 @@ export async function findMessage(storage: Storage, thread: string, id: string) 
 export async function readThread(storage: Storage, { thread, after = 0 }: z.infer<typeof threadInput>) {
   const prefix = sequences(thread);
   const cursor = sequenceKey(prefix, after);
-  const entries: Message[] = [];
+  const entries: CommittedMessage[] = [];
 
   for (const key of await storage.list(prefix)) {
     if (key <= cursor) continue;

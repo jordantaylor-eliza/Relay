@@ -1,3 +1,5 @@
+import type { CommittedMessage, ProvisionalMessage, SendInput } from "../schema";
+
 export type PutCondition =
   | { ifNoneMatch: "*"; ifMatch?: never }
   | { ifMatch: string; ifNoneMatch?: never };
@@ -10,7 +12,15 @@ export interface StoredObject extends ObjectHead {
   body: string;
 }
 
+type MessageDraft = Omit<SendInput, "thread">;
+
+export interface StorageCapabilities {
+  append?(thread: string, message: MessageDraft): Promise<CommittedMessage>;
+  sendProvisional?(thread: string, message: MessageDraft): Promise<ProvisionalMessage>;
+}
+
 export interface Storage {
+  readonly capabilities?: StorageCapabilities;
   get(key: string): Promise<StoredObject | null>;
   head(key: string): Promise<ObjectHead | null>;
   put(key: string, body: string, condition: PutCondition): Promise<ObjectHead>;
@@ -23,5 +33,13 @@ export class PreconditionError extends Error {
 
   constructor(key: string) {
     super(`Write condition failed for ${key}`);
+  }
+}
+
+export class SequencerUnavailable extends Error {
+  override name = "SequencerUnavailable";
+
+  constructor(message = "The pod sequencer is unavailable", options?: ErrorOptions) {
+    super(message, options);
   }
 }

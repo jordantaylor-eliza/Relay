@@ -1,5 +1,5 @@
 import { committedMessages, findMessage, keyPart } from "./log";
-import { claimSchema, type ackInput, type claimInput, type inboxInput, type Message } from "./schema";
+import { claimSchema, type ackInput, type claimInput, type inboxInput, type CommittedMessage } from "./schema";
 import { PreconditionError, type Storage } from "./storage/types";
 import type { z } from "zod";
 
@@ -13,7 +13,7 @@ async function readClaim(storage: Storage, key: string) {
 }
 
 export async function readInbox(storage: Storage, { agent }: z.infer<typeof inboxInput>) {
-  const inbox: Message[] = [];
+  const inbox: CommittedMessage[] = [];
   for await (const message of committedMessages(storage)) {
     if (message.to !== agent) continue;
     const lease = await readClaim(storage, claimKey({ agent, ...message }));
