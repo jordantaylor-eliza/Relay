@@ -35,8 +35,11 @@ cat > "$tmp/page2" <<JSON
 [{"draft":false,"prerelease":true,"tag_name":"preview-old","published_at":"2026-01-01","assets":[{"name":"relay-macos-universal","state":"uploaded","id":22,"digest":"sha256:$digest"},{"name":"relay-macos-universal.dmg","state":"uploaded"},{"name":"install-preview.sh","state":"uploaded"}]}]
 JSON
 export PATH="$tmp/bin:$PATH" FIXTURE="$tmp" RELAY_GITHUB_TOKEN=test RELAY_INSTALL_DIR="$tmp/install"
+export HOME="$tmp/home" RELAY_ROOT="$tmp/home/root" RELAY_AGENT=preview-owner
+mkdir "$HOME"
 bash "$root/scripts/install-preview.sh"
 [[ $(cat "$tmp/install/relay") == 'fixture binary' ]]
+[[ -z $(ls -A "$HOME") ]]
 rm "$tmp/install/.relay-preview-sha256"
 bash "$root/scripts/install-preview.sh"
 [[ $(cat "$tmp/install/.relay-preview-sha256") == "$digest" ]]
@@ -70,6 +73,10 @@ JSON
   BASH_ENV="$tmp/bash-env" RELAY_INSTALL_DIR="$tmp/ignored" "$tmp/install/relay" update
   [[ ! -e $tmp/bash-env-ran ]]
   [[ $(stat -f '%i' "$tmp/install/relay") == "$before" ]]
+  [[ ! -e $RELAY_ROOT ]]
+  "$tmp/install/relay" pod create retained >/dev/null
+  "$tmp/install/relay" send --thread retained --to preview-worker --body 'Installer smoke' >/dev/null
+  cp -R "$RELAY_ROOT" "$tmp/before-root"
   printf corrupt > "$tmp/binary"
   if "$tmp/install/relay" update; then echo 'CLI accepted checksum mismatch' >&2; exit 1; fi
   [[ $(shasum -a 256 "$tmp/install/relay" | cut -d ' ' -f 1) == "$digest" ]]
@@ -80,5 +87,6 @@ JSON
   "$tmp/install/relay" update
   [[ $(shasum -a 256 "$tmp/install/relay" | cut -d ' ' -f 1) == "$replacement" ]]
   [[ $(cat "$tmp/install/.relay-preview-sha256") == "$replacement" ]]
+  diff -qr "$tmp/before-root" "$RELAY_ROOT"
 fi
 echo 'Installer fixture checks passed'
