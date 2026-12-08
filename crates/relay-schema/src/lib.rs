@@ -159,10 +159,20 @@ pub struct Lease {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ClaimResult {
+    pub holder: Identifier,
+    pub epoch: NonZeroU64,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboxEntry {
     pub message: Message,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lease: Option<Lease>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim_result: Option<ClaimResult>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

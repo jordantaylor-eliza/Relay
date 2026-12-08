@@ -37,6 +37,8 @@ form. Thread, agent, and stream identifiers are case-sensitive and contain
 - `Lease` has a `holder`, an `expiresAt` timestamp, and a positive unsigned
   64-bit `epoch`. A released lease has `holder: null` and retains its expiry
   and epoch for the next takeover.
+- `InboxEntry` can include `claimResult` with the last fenced write's `body`,
+  `holder`, and positive `epoch`. Entries without a result omit the field.
 - `ThreadMeta` has `thread`, `lastSeq`, and `updatedAt`. It describes the
   latest appended message, using that message's sequence and timestamp.
 

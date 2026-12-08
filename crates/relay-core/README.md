@@ -50,3 +50,29 @@ assigned sequence and timestamp.
   may appear on multiple messages.
 - Thread and inbox reads decode all six schema kinds, including `steer`,
   `status`, and `done`. Handoff is the pass-one stream write operation.
+
+## Inbox leases
+
+- Identify the inbox entry by recipient and message UUID. A holder ID is
+  separate from the inbox recipient. A first claim grants epoch 1. A live
+  foreign lease blocks claim, and a repeat by the live holder returns the
+  existing lease and expiry. A claim after expiry or release increments the
+  previous epoch. An exhausted epoch returns an error.
+- Renew, complete, and `claim_write` require the live holder's ID and current
+  epoch. Renew sets expiry to the current time plus TTL. A request whose
+  deadline would be at or before the current expiry returns an error.
+- `claim_write` replaces the recipient's last `claimResult` with a body,
+  holder, and epoch. The result and lease live in the same inbox object, so a
+  conditional replace fences the result write. The original message, its
+  thread log, and other recipients' inbox entries are preserved. A send
+  replay preserves the result along with the lease.
+- Complete clears the lease holder and retains expiry and epoch. The inbox
+  still includes the original message, released lease, and any last result.
+  Takeover preserves that result so readers can see which epoch wrote it.
+- The default TTL is 15 minutes. Claim and renew accept 1–1440 whole minutes.
+  Each attempt samples the local UTC clock after reading the inbox record and
+  treats the lease as expired at its deadline. All users of a storage root
+  should use the same stable host clock. The expiry check has zero grace.
+  Lease operations return an error for a stored expiry more than 1440 minutes
+  ahead of the sampled clock. Fencing epochs remain ordered across clock
+  adjustments. Use `Relay::with_clock` to supply a controlled clock.

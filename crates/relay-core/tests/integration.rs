@@ -1,10 +1,16 @@
-use std::{collections::HashSet, fs, path::Path, sync::Barrier, thread};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    sync::{Arc, Barrier, Mutex, Once},
+    thread,
+};
 
 use relay_core::{Error, OutgoingMessage, Relay};
 use relay_schema::{Identifier, InboxEntry, Lease, Message, MessageContent, ThreadMeta};
 use relay_storage::{GetResult, LocalDirStorage, PutCondition, Storage};
 use serde::de::DeserializeOwned;
-use time::{UtcDateTime, format_description::well_known::Rfc3339};
+use time::{SignedDuration, UtcDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 const META: &str = "threads/demo/meta.json";
@@ -66,6 +72,7 @@ fn send_creates_log_inboxes_and_meta() {
         let entry = InboxEntry {
             message: message.clone(),
             lease: None,
+            claim_result: None,
         };
         let key = format!("agents/{recipient}/inbox/{}.json", message.id);
         assert_eq!(read::<InboxEntry>(&storage, &key), entry);
@@ -114,6 +121,7 @@ fn thread_and_inbox_reads_follow_documented_order() {
             &InboxEntry {
                 message: message.clone(),
                 lease: None,
+                claim_result: None,
             },
         );
         message
@@ -240,6 +248,7 @@ fn retry_repairs_derived_records_without_duplicate_append() {
     let claimed = InboxEntry {
         message: original.clone(),
         lease: Some(lease),
+        claim_result: None,
     };
     storage
         .put(
@@ -261,7 +270,8 @@ fn retry_repairs_derived_records_without_duplicate_append() {
         relay.inbox(&id("bob")).unwrap(),
         vec![InboxEntry {
             message: original,
-            lease: None
+            lease: None,
+            claim_result: None,
         }]
     );
     assert_eq!(
@@ -437,4 +447,382 @@ fn thread_rejects_gaps_and_duplicate_ids_before_appending() {
         relay.send(&thread, outgoing(&[], "duplicate")),
         Err(Error::InconsistentRecord(_))
     ));
+}
+
+struct ClaimInbox {
+    root: tempfile::TempDir,
+    clock: Arc<Mutex<UtcDateTime>>,
+    message: Message,
+    recipient: Identifier,
+    holder: Identifier,
+}
+
+impl ClaimInbox {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let now = UtcDateTime::parse("2026-12-07T18:00:00Z", &Rfc3339).unwrap();
+        let clock = Arc::new(Mutex::new(now));
+        let relay = Self::open_at(root.path(), &clock);
+        let message = relay
+            .send(&id("demo"), outgoing(&["alice", "bob"], "work item"))
+            .unwrap();
+        Self {
+            root,
+            clock,
+            message,
+            recipient: id("alice"),
+            holder: id("worker"),
+        }
+    }
+
+    fn open_at(root: &Path, clock: &Arc<Mutex<UtcDateTime>>) -> Relay<LocalDirStorage> {
+        let clock = Arc::clone(clock);
+        Relay::with_clock(LocalDirStorage::new(root).unwrap(), move || {
+            *clock.lock().unwrap()
+        })
+    }
+
+    fn relay(&self) -> Relay<LocalDirStorage> {
+        Self::open_at(self.root.path(), &self.clock)
+    }
+
+    fn claim(&self, ttl: Option<u32>) -> Lease {
+        self.relay()
+            .claim(&self.recipient, self.message.id, &self.holder, ttl)
+            .unwrap()
+    }
+
+    fn key(&self) -> String {
+        format!("agents/{}/inbox/{}.json", self.recipient, self.message.id)
+    }
+
+    fn stored(&self) -> relay_storage::StoredObject {
+        let storage = LocalDirStorage::new(self.root.path()).unwrap();
+        let GetResult::Found(object) = storage.get(&self.key(), None).unwrap() else {
+            panic!("missing inbox entry");
+        };
+        object
+    }
+}
+
+#[test]
+fn first_claim_starts_at_epoch_one() {
+    let inbox = ClaimInbox::new();
+    let lease = inbox.claim(None);
+    assert_eq!(lease.epoch.get(), 1);
+    assert_eq!(lease.holder.as_ref(), Some(&inbox.holder));
+    assert_eq!(
+        lease.expires_at,
+        inbox.message.timestamp + SignedDuration::minutes(15)
+    );
+    assert_eq!(
+        inbox.relay().inbox(&inbox.recipient).unwrap()[0].lease,
+        Some(lease)
+    );
+}
+
+#[test]
+fn live_claim_rejects_foreign_holder_and_repeats_idempotently() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let lease = inbox.claim(Some(1));
+    let stored = inbox.stored();
+    let foreign = relay.claim(&inbox.recipient, inbox.message.id, &id("foreign"), Some(1));
+    assert!(matches!(foreign, Err(Error::AlreadyClaimed(holder)) if holder == inbox.holder));
+    assert_eq!(inbox.claim(Some(90)), lease);
+    assert_eq!(inbox.stored(), stored);
+}
+
+#[test]
+fn racing_claims_have_one_winner() {
+    let inbox = ClaimInbox::new();
+    let first_read = Arc::new(Barrier::new(2));
+    let outcomes = thread::scope(|scope| {
+        let handles = [id("worker-a"), id("worker-b")].map(|holder| {
+            let storage = LocalDirStorage::new(inbox.root.path()).unwrap();
+            let (first_read, now) = (Arc::clone(&first_read), inbox.message.timestamp);
+            let once = Once::new();
+            let relay = Relay::with_clock(storage, move || {
+                // Both claimers must read the unclaimed entry before attempting their CAS.
+                once.call_once(|| {
+                    first_read.wait();
+                });
+                now
+            });
+            let (recipient, message_id) = (&inbox.recipient, inbox.message.id);
+            scope.spawn(move || relay.claim(recipient, message_id, &holder, None))
+        });
+        handles.map(|handle| handle.join().unwrap())
+    });
+    let (winner, loser) = match outcomes {
+        [Ok(winner), Err(loser)] | [Err(loser), Ok(winner)] => (winner, loser),
+        outcomes => panic!("expected one winning claim, got {outcomes:?}"),
+    };
+    assert_eq!(winner.epoch.get(), 1);
+    assert!(
+        matches!(loser, Error::AlreadyClaimed(holder) if Some(&holder) == winner.holder.as_ref())
+    );
+    assert_eq!(
+        inbox.relay().inbox(&inbox.recipient).unwrap()[0].lease,
+        Some(winner)
+    );
+}
+
+#[test]
+fn renew_extends_expiry_at_same_epoch() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let lease = inbox.claim(Some(2));
+    *inbox.clock.lock().unwrap() += SignedDuration::minutes(1);
+    let renewed = relay
+        .renew(
+            &inbox.recipient,
+            inbox.message.id,
+            &inbox.holder,
+            lease.epoch,
+            Some(5),
+        )
+        .unwrap();
+    assert_eq!(renewed.epoch, lease.epoch);
+    assert_eq!(renewed.holder, lease.holder);
+    assert!(renewed.expires_at > lease.expires_at);
+    assert_eq!(
+        renewed.expires_at,
+        inbox.message.timestamp + SignedDuration::minutes(6)
+    );
+    assert_eq!(
+        relay.inbox(&inbox.recipient).unwrap()[0].lease,
+        Some(renewed)
+    );
+}
+
+#[test]
+fn expiry_allows_higher_epoch_takeover() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let original = inbox.claim(Some(1));
+    *inbox.clock.lock().unwrap() = original.expires_at;
+    let foreign = id("foreign");
+    let replacement = relay
+        .claim(&inbox.recipient, inbox.message.id, &foreign, Some(1))
+        .unwrap();
+    assert_eq!(replacement.epoch.get(), 2);
+    assert_eq!(replacement.holder, Some(foreign));
+}
+
+#[test]
+fn complete_releases_for_higher_epoch_takeover() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let original = inbox.claim(None);
+    let released = relay
+        .complete(
+            &inbox.recipient,
+            inbox.message.id,
+            &inbox.holder,
+            original.epoch,
+        )
+        .unwrap();
+    assert_eq!(released.holder, None);
+    assert_eq!(released.epoch, original.epoch);
+    assert_eq!(released.expires_at, original.expires_at);
+    let visible = relay.inbox(&inbox.recipient).unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].message, inbox.message);
+    assert_eq!(visible[0].lease.as_ref(), Some(&released));
+    assert_eq!(inbox.claim(None).epoch.get(), 2);
+}
+
+#[test]
+fn current_holder_can_write() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let lease = inbox.claim(None);
+    let result = relay
+        .claim_write(
+            &inbox.recipient,
+            inbox.message.id,
+            &inbox.holder,
+            lease.epoch,
+            "work done",
+        )
+        .unwrap();
+    assert_eq!(result.body, "work done");
+    assert_eq!(result.holder, inbox.holder);
+    assert_eq!(result.epoch, lease.epoch);
+    let entry = relay.inbox(&inbox.recipient).unwrap().remove(0);
+    assert_eq!(entry.claim_result.as_ref(), Some(&result));
+    assert_eq!(entry.lease.as_ref(), Some(&lease));
+    assert_eq!(
+        relay.thread(&inbox.message.thread, None).unwrap(),
+        vec![inbox.message.clone()]
+    );
+    assert_eq!(relay.inbox(&id("bob")).unwrap()[0].claim_result, None);
+
+    let mut retry = outgoing(&["alice", "bob"], "work item");
+    retry.id = inbox.message.id;
+    assert_eq!(
+        relay.send(&inbox.message.thread, retry).unwrap(),
+        inbox.message
+    );
+    assert_eq!(relay.inbox(&inbox.recipient).unwrap(), vec![entry]);
+    relay
+        .complete(
+            &inbox.recipient,
+            inbox.message.id,
+            &inbox.holder,
+            lease.epoch,
+        )
+        .unwrap();
+    assert_eq!(
+        relay.inbox(&inbox.recipient).unwrap()[0].claim_result,
+        Some(result)
+    );
+}
+
+#[test]
+fn fenced_write_rejects_stale_epoch_and_wrong_holder() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let original = inbox.claim(Some(1));
+    relay
+        .claim_write(
+            &inbox.recipient,
+            inbox.message.id,
+            &inbox.holder,
+            original.epoch,
+            "original",
+        )
+        .unwrap();
+    let stored = inbox.stored();
+    *inbox.clock.lock().unwrap() = original.expires_at;
+    assert!(matches!(
+        relay.claim_write(
+            &inbox.recipient,
+            inbox.message.id,
+            &inbox.holder,
+            original.epoch,
+            "expired"
+        ),
+        Err(Error::LeaseFenceMismatch)
+    ));
+    assert_eq!(inbox.stored(), stored);
+
+    let current = inbox.claim(None);
+    let stored = inbox.stored();
+    for (holder, epoch) in [
+        (&inbox.holder, original.epoch),
+        (&id("foreign"), current.epoch),
+    ] {
+        assert!(matches!(
+            relay.claim_write(
+                &inbox.recipient,
+                inbox.message.id,
+                holder,
+                epoch,
+                "bad write"
+            ),
+            Err(Error::LeaseFenceMismatch)
+        ));
+        assert!(matches!(
+            relay.renew(&inbox.recipient, inbox.message.id, holder, epoch, None),
+            Err(Error::LeaseFenceMismatch)
+        ));
+        assert!(matches!(
+            relay.complete(&inbox.recipient, inbox.message.id, holder, epoch),
+            Err(Error::LeaseFenceMismatch)
+        ));
+        assert_eq!(inbox.stored(), stored);
+    }
+    assert_eq!(
+        relay.inbox(&inbox.recipient).unwrap()[0]
+            .claim_result
+            .as_ref()
+            .unwrap()
+            .epoch,
+        original.epoch
+    );
+}
+
+#[test]
+fn fenced_write_loses_race_with_takeover() {
+    let inbox = ClaimInbox::new();
+    let original = inbox.claim(Some(1));
+    let (read, resume) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+    let storage = LocalDirStorage::new(inbox.root.path()).unwrap();
+    let (clock, read_by_writer, resume_writer) = (
+        Arc::clone(&inbox.clock),
+        Arc::clone(&read),
+        Arc::clone(&resume),
+    );
+    let once = Once::new();
+    let writer = Relay::with_clock(storage, move || {
+        let now = *clock.lock().unwrap();
+        once.call_once(|| {
+            read_by_writer.wait();
+            resume_writer.wait();
+        });
+        now
+    });
+    let (replacement, attempted) = thread::scope(|scope| {
+        let write = scope.spawn(|| {
+            writer.claim_write(
+                &inbox.recipient,
+                inbox.message.id,
+                &inbox.holder,
+                original.epoch,
+                "stale result",
+            )
+        });
+        read.wait();
+        *inbox.clock.lock().unwrap() = original.expires_at;
+        let replacement =
+            inbox
+                .relay()
+                .claim(&inbox.recipient, inbox.message.id, &id("new-holder"), None);
+        resume.wait();
+        (replacement.unwrap(), write.join().unwrap())
+    });
+    assert_eq!(replacement.epoch.get(), 2);
+    assert!(matches!(attempted, Err(Error::LeaseFenceMismatch)));
+    let entry = inbox.relay().inbox(&inbox.recipient).unwrap().remove(0);
+    assert_eq!(entry.lease, Some(replacement));
+    assert_eq!(entry.claim_result, None);
+}
+
+#[test]
+fn corrupt_or_implausible_leases_refuse_changes() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let lease = inbox.claim(Some(1440));
+    let stored = inbox.stored();
+    *inbox.clock.lock().unwrap() -= SignedDuration::SECOND;
+    assert!(matches!(
+        relay.claim(&inbox.recipient, inbox.message.id, &inbox.holder, None),
+        Err(Error::LeaseClockSkew)
+    ));
+    assert_eq!(inbox.stored(), stored);
+
+    *inbox.clock.lock().unwrap() = lease.expires_at;
+    let storage = LocalDirStorage::new(inbox.root.path()).unwrap();
+    for (epoch, exhausted) in [(0, false), (u64::MAX, true)] {
+        let prior = inbox.stored();
+        let mut record: serde_json::Value = serde_json::from_slice(&prior.body).unwrap();
+        record["lease"]["epoch"] = epoch.into();
+        storage
+            .put(
+                &inbox.key(),
+                &serde_json::to_vec(&record).unwrap(),
+                PutCondition::IfMatch(&prior.etag),
+            )
+            .unwrap();
+        let stored = inbox.stored();
+        let claim = relay.claim(&inbox.recipient, inbox.message.id, &inbox.holder, None);
+        assert!(match claim {
+            Err(Error::LeaseEpochExhausted(id)) => exhausted && id == inbox.message.id,
+            Err(Error::RecordJson { .. }) => !exhausted,
+            _ => false,
+        });
+        assert_eq!(inbox.stored(), stored);
+    }
 }
