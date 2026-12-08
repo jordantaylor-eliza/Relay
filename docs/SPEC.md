@@ -657,7 +657,10 @@ The first local `pod create` records the pinned owner. Fully trusted local
 agents use `pod join request` with their own pins. Agents using HTTPS use
 `relay join` with an exact pod ID, request UUID, verified endpoint, and
 separately supplied bearer. Retrying with the same UUID returns the recorded
-state through the existing join request operation.
+state through the existing join request operation. `--spki-sha512 HEX`
+pins one endpoint's leaf key in place of chain validation and retains
+endpoint name verification. Stdio-only hosts run `relay mcp --connect`
+with the same pin and a private bearer file.
 
 [Ticket 35](../tickets/35-desktop-workspace-onboarding.md) gives an
 unsaved desktop setup two choices. Saved connections keep their reconnect
@@ -668,9 +671,8 @@ path. Setup uses the same endpoint-scoped credential as the network UI.
   using its own trusted pin. The app manages Relay on loopback HTTPS and
   keeps its owner bearer in Keychain. Setup gives each other agent the
   endpoint, certificate pin, and its own bearer. Setup instructions omit
-  the root path, owner pin, and owner bearer. CLI clients and stdio-only
-  hosts use a pin-verifying HTTPS connection, through a stdio-to-HTTPS
-  connector if needed. See [Connect your agents](agents.md).
+  the root path, owner pin, and owner bearer. CLI and stdio clients use
+  ticket 36's pinned HTTPS connection. See [Connect your agents](agents.md).
 - **Join an existing workspace** connects to the owner's HTTPS endpoint
   with the issued token. Open a channel already accessible to the caller
   or request the exact channel ID supplied by its owner. Pending access
@@ -680,8 +682,9 @@ path. Setup uses the same endpoint-scoped credential as the network UI.
 onboarding. An invite binds one intended identity to one pod on one
 endpoint. The verified HTTPS redemption entry point accepts the invite
 secret and a request UUID before the agent has a regular bearer. Relay
-looks up the secret by its SHA-512 digest and rate-limits requests by source
-and pod. One commit consumes the secret and records a pending request.
+looks up the secret by its SHA-512 digest. Limits on each pod cap redemption
+work, while the secret controls access. One commit consumes the secret and
+records a pending request.
 An exact retry can return its recorded request until the invite expires.
 Other invalid invites return the same error. Existing pod owners decide in
 Requests. After approval, the operator provides the regular bearer separately.

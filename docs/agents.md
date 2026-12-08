@@ -7,8 +7,16 @@ approval boundary use HTTPS with individual bearer tokens, even on the
 same Mac. The app-created workspace in [ticket 35](../tickets/35-desktop-workspace-onboarding.md)
 uses a loopback endpoint. Give each agent that endpoint and its SHA-512
 SPKI pin through trusted setup, and supply the agent's bearer privately.
-Configure the CLI or the stdio host's HTTPS connector to verify the pin
-and endpoint name.
+
+Use the pinned client from [ticket 36](../tickets/36-cli-workspace-onboarding.md)
+for an app-created workspace. Pass the supplied pin as `--spki-sha512 HEX`
+to `relay join`. In a stdio host, use this command with the supplied
+endpoint and pin and the path to the agent's own `0600` bearer file.
+
+```sh
+relay mcp --connect 'https://127.0.0.1:<port>/mcp' \
+  --spki-sha512 '<hex>' --bearer-file '/path/to/agent.bearer'
+```
 
 ## Use one root on the Mac
 
