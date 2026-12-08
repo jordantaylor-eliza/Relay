@@ -145,6 +145,27 @@ pub struct PodView {
     pub subpods: Vec<PodId>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct PodDiscovery {
+    pub actor: Identifier,
+    pub pods: Vec<PodSummary>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PodSummary {
+    pub id: PodId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<PodPurpose>,
+    pub role: PodRole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodRole {
+    Owner,
+    Worker,
+}
+
 impl PodRecord {
     fn decode(bytes: &[u8], expected: &PodId) -> Result<Self, Error> {
         let key = expected.record_key();
@@ -166,11 +187,26 @@ impl PodRecord {
     }
 
     pub(crate) fn is_member(&self, agent: &Identifier) -> bool {
-        &self.owner == agent
-            || self
-                .workers
-                .iter()
-                .any(|worker| &worker.agent == agent && worker.state == WorkerState::Active)
+        self.role(agent).is_some()
+    }
+
+    fn role(&self, agent: &Identifier) -> Option<PodRole> {
+        if &self.owner == agent {
+            return Some(PodRole::Owner);
+        }
+        self.workers
+            .iter()
+            .any(|worker| &worker.agent == agent && worker.state == WorkerState::Active)
+            .then_some(PodRole::Worker)
+    }
+
+    fn into_summary(self, actor: &Identifier) -> Option<PodSummary> {
+        let role = self.role(actor)?;
+        Some(PodSummary {
+            id: self.id,
+            purpose: self.purpose,
+            role,
+        })
     }
 
     pub(crate) fn require_owner(&self, actor: &Identifier) -> Result<(), Error> {
@@ -245,23 +281,44 @@ impl Relay<LocalDirStorage> {
         let mut subpods = Vec::new();
         if id.parent.is_none() {
             let directory = format!("{}/subpods", id.prefix());
-            let mut names = locked.list_directories(&directory)?;
-            names.sort_unstable();
-            for name in names {
-                let child = PodId {
-                    parent: Some(id.name.clone()),
-                    name: name
-                        .parse()
-                        .map_err(|_| Error::InconsistentRecord(format!("{directory}/{name}")))?,
-                };
+            for child in list_pod_ids(&locked, &directory, Some(&id.name))? {
                 // An interrupted create can leave a directory without a published record.
                 if let Some((child_record, _)) = read_pod(&locked, &child)? {
                     check_parent_owner(&child_record, &record)?;
                     subpods.push(child);
                 }
             }
+            subpods.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
         }
         Ok(PodView { record, subpods })
+    }
+
+    /// List an authenticated actor's current memberships in a single storage snapshot.
+    pub fn list_pods(&self, actor: &Identifier) -> Result<PodDiscovery, Error> {
+        let locked = self.storage.lock_exclusive()?;
+        let mut pods = Vec::new();
+        for id in list_pod_ids(&locked, "pods", None)? {
+            let parent = read_pod(&locked, &id)?;
+            let directory = format!("{}/subpods", id.prefix());
+            for child in list_pod_ids(&locked, &directory, Some(&id.name))? {
+                let Some((record, _)) = read_pod(&locked, &child)? else {
+                    continue;
+                };
+                let (parent_record, _) = parent
+                    .as_ref()
+                    .ok_or_else(|| Error::InconsistentRecord(child.record_key()))?;
+                check_parent_owner(&record, parent_record)?;
+                pods.extend(record.into_summary(actor));
+            }
+            if let Some((record, _)) = parent {
+                pods.extend(record.into_summary(actor));
+            }
+        }
+        pods.sort_by_cached_key(|pod| pod.id.to_string());
+        Ok(PodDiscovery {
+            actor: actor.clone(),
+            pods,
+        })
     }
 
     /// Grant or revoke a worker under the same lock used for pod work.
@@ -337,6 +394,25 @@ impl Relay<LocalDirStorage> {
             }),
         })
     }
+}
+
+fn list_pod_ids(
+    storage: &LockedLocalDir<'_>,
+    directory: &str,
+    parent: Option<&Identifier>,
+) -> Result<Vec<PodId>, Error> {
+    storage
+        .list_directories(directory)?
+        .into_iter()
+        .map(|name| {
+            Ok(PodId {
+                parent: parent.cloned(),
+                name: name
+                    .parse()
+                    .map_err(|_| Error::InconsistentRecord(format!("{directory}/{name}")))?,
+            })
+        })
+        .collect()
 }
 
 fn read_pod(

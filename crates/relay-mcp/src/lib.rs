@@ -24,11 +24,11 @@ use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use input::{
-    ClaimInput, HandoffInput, InboxInput, PodInput, ReplyInput, SendInput, SteerInput, ThreadInput,
-    WorkerInput,
+    ClaimInput, HandoffInput, InboxInput, PodInput, PodListInput, ReplyInput, SendInput,
+    SteerInput, ThreadInput, WorkerInput,
 };
 
-/// A Relay MCP server with an optional fixed write identity.
+/// A Relay MCP server with an optional pinned identity.
 #[derive(Clone)]
 pub struct RelayMcp {
     relay: Arc<Relay<LocalDirStorage>>,
@@ -227,6 +227,17 @@ impl RelayMcp {
                 let request = outgoing(pin, input.from, vec![], input.id, input.body)?;
                 Ok(relay.steer(&input.stream, request)?)
             })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "List the authenticated agent's current pods and subpods with their roles and purposes.",
+        input_schema = schema_for_input::<PodListInput>().expect("pod_list has an object schema")
+    )]
+    async fn pod_list(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, _: PodListInput, pin| {
+            Ok(relay.list_pods(pin.ok_or(CoreError::PodPinRequired)?)?)
         })
         .await
     }

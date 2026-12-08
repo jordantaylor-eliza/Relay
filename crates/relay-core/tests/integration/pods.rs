@@ -8,6 +8,7 @@ use std::{
 
 use relay_core::WorkerState::{Active, Revoked};
 use relay_storage::Storage;
+use serde_json::json;
 
 use super::{
     Error, LocalDirStorage, MessageContent, OutgoingMessage, Path, PodId, Relay, fs, id, open,
@@ -61,6 +62,99 @@ fn snapshot(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
         }
     }
     files
+}
+
+// Ticket 14 AC 1, integration
+#[test]
+fn pod_discovery_lists_current_memberships() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, _) = setup(dir.path(), &[]);
+    let owner = id("owner");
+    let worker = id("worker");
+    let child = "project/Front".parse().unwrap();
+    for (pod, actor, purpose) in [
+        ("project/sibling", &owner, None),
+        ("project/Front", &owner, Some("Lane: frontend")),
+        ("project-z", &owner, None),
+        ("private", &id("other"), Some("Private purpose")),
+    ] {
+        relay
+            .create_pod(
+                &pod.parse().unwrap(),
+                actor,
+                purpose.map(|p| p.parse().unwrap()),
+            )
+            .unwrap();
+    }
+
+    let list = |actor| serde_json::to_value(relay.list_pods(actor).unwrap()).unwrap();
+    assert_eq!(
+        list(&owner),
+        json!({"actor":"owner", "pods":[
+            {"id":"project", "role":"owner"},
+            {"id":"project-z", "role":"owner"},
+            {"id":"project/Front", "role":"owner", "purpose":"Lane: frontend"},
+            {"id":"project/sibling", "role":"owner"}
+        ]})
+    );
+    let empty = json!({"actor":"worker", "pods":[]});
+    assert_eq!(list(&worker), empty);
+    relay
+        .set_pod_worker(&child, &owner, &worker, Active)
+        .unwrap();
+    assert_eq!(
+        list(&worker),
+        json!({"actor":"worker", "pods":[
+            {"id":"project/Front", "role":"worker", "purpose":"Lane: frontend"}
+        ]})
+    );
+    relay
+        .set_pod_worker(&child, &owner, &worker, Revoked)
+        .unwrap();
+    assert_eq!(list(&worker), empty);
+}
+
+// Ticket 14 AC 3, integration
+#[test]
+fn pod_discovery_handles_unpublished_and_invalid_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, _) = setup(dir.path(), &[]);
+    let owner = id("owner");
+    let pods = dir.path().join("pods");
+    for path in [
+        "unpublished/subpods/also-unpublished",
+        "project/subpods/unfinished",
+    ] {
+        fs::create_dir_all(pods.join(path)).unwrap();
+    }
+    assert_eq!(
+        serde_json::to_value(relay.list_pods(&owner).unwrap()).unwrap(),
+        json!({"actor":"owner", "pods":[{"id":"project", "role":"owner"}]})
+    );
+
+    let child = pods.join("project/subpods/unfinished/pod.json");
+    for record in [
+        json!({"id":"project/wrong", "parent":"project", "owner":"owner", "workers":[]}),
+        json!({"id":"project/unfinished", "parent":"wrong", "owner":"owner", "workers":[]}),
+        json!({"id":"project/unfinished", "parent":"project", "owner":"other", "workers":[]}),
+    ] {
+        fs::write(&child, record.to_string()).unwrap();
+        assert!(matches!(
+            relay.list_pods(&owner),
+            Err(Error::InconsistentRecord(_))
+        ));
+    }
+    fs::remove_file(&child).unwrap();
+
+    let orphan = pods.join("unpublished/subpods/also-unpublished/pod.json");
+    let record = json!({
+        "id":"unpublished/also-unpublished", "parent":"unpublished", "owner":"other", "workers":[]
+    });
+    fs::write(orphan, record.to_string()).unwrap();
+    assert!(matches!(
+        relay.list_pods(&owner),
+        Err(Error::InconsistentRecord(_))
+    ));
 }
 
 // Ticket 11 AC 2, integration
