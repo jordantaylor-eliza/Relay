@@ -62,7 +62,6 @@ fn workspace_smoke() {
 
 // AC 1, functional
 #[test]
-#[ignore = "red-test-AC-1"]
 fn cli_send_inbox_thread_and_reply_round_trip() {
     let root = tempdir().unwrap();
     let root = root.path();
@@ -110,7 +109,6 @@ fn cli_send_inbox_thread_and_reply_round_trip() {
 
 // AC 1, functional
 #[test]
-#[ignore = "red-test-AC-1"]
 fn cli_handoff_requires_to_and_stream() {
     let root = tempdir().unwrap();
     let root = root.path();
@@ -159,14 +157,13 @@ fn claim_args<'a>(action: Option<&'a str>, claimer: &'a str) -> Vec<&'a str> {
 
 // AC 2, functional
 #[test]
-#[ignore = "red-test-AC-2"]
 fn cli_claim_renew_write_and_complete() {
     let root = tempdir().unwrap();
     let root = root.path();
     let sent = output(&mut at(root), SEND);
 
     let claim = claim_args(None, "worker");
-    let lease = output(&mut at(root).args(&claim), &["--ttl", "1"]);
+    let lease = output(at(root).args(&claim), &["--ttl", "1"]);
     assert_eq!(lease["holder"], "worker");
     assert_eq!(lease["epoch"], 1);
     assert_eq!(output(&mut at(root), &claim), lease);
@@ -178,13 +175,13 @@ fn cli_claim_renew_write_and_complete() {
     );
 
     let renew = claim_args(Some("renew"), "worker");
-    let extended = output(&mut at(root).args(&renew), &["--epoch", "1", "--ttl", "30"]);
+    let extended = output(at(root).args(&renew), &["--epoch", "1", "--ttl", "30"]);
     assert_eq!(extended["epoch"], 1);
     assert!(extended["expiresAt"].as_str().unwrap() > lease["expiresAt"].as_str().unwrap());
 
     let write = claim_args(Some("write"), "worker");
     let result = output(
-        &mut at(root).args(&write),
+        at(root).args(&write),
         &["--epoch", "1", "--body", "Outcome"],
     );
     assert_eq!(
@@ -193,7 +190,7 @@ fn cli_claim_renew_write_and_complete() {
     );
 
     let complete = claim_args(Some("complete"), "worker");
-    let released = output(&mut at(root).args(&complete), &["--epoch", "1"]);
+    let released = output(at(root).args(&complete), &["--epoch", "1"]);
     assert_eq!(
         released,
         json!({
@@ -213,37 +210,28 @@ fn cli_claim_renew_write_and_complete() {
 
 // AC 2, functional
 #[test]
-#[ignore = "red-test-AC-2"]
 fn cli_write_rejects_missing_and_stale_epochs() {
     let root = tempdir().unwrap();
     let root = root.path();
     output(&mut at(root), SEND);
     output(&mut at(root), &claim_args(None, "worker"));
     output(
-        &mut at(root).args(claim_args(Some("complete"), "worker")),
+        at(root).args(claim_args(Some("complete"), "worker")),
         &["--epoch", "1"],
     );
     output(&mut at(root), &claim_args(None, "worker"));
     let write = claim_args(Some("write"), "worker");
-    output(
-        &mut at(root).args(&write),
-        &["--epoch", "2", "--body", "Kept"],
-    );
+    output(at(root).args(&write), &["--epoch", "2", "--body", "Kept"]);
 
+    fails(at(root).args(&write), &["--body", "Other"], 2, "--epoch");
     fails(
-        &mut at(root).args(&write),
-        &["--body", "Other"],
-        2,
-        "--epoch",
-    );
-    fails(
-        &mut at(root).args(&write),
+        at(root).args(&write),
         &["--epoch", "1", "--body", "Other"],
         1,
         "lease fence mismatch",
     );
     fails(
-        &mut at(root).args(claim_args(Some("write"), "impostor")),
+        at(root).args(claim_args(Some("write"), "impostor")),
         &["--epoch", "2", "--body", "Other"],
         1,
         "lease fence mismatch",
@@ -257,7 +245,6 @@ fn cli_write_rejects_missing_and_stale_epochs() {
 
 // AC 3, functional
 #[test]
-#[ignore = "red-test-AC-3"]
 fn cli_uses_flag_and_environment_roots() {
     let root = tempdir().unwrap();
     let flag = root.path().join("flag");
@@ -276,7 +263,6 @@ fn cli_uses_flag_and_environment_roots() {
 
 // AC 3, functional
 #[test]
-#[ignore = "red-test-AC-3"]
 fn cli_rejects_out_of_scope_commands_and_flags() {
     for args in [
         &["sync"][..],
@@ -286,6 +272,8 @@ fn cli_rejects_out_of_scope_commands_and_flags() {
         &["digests"],
         &["context-pack"],
         &["context", "pack"],
+        &["--backend", "s3", "inbox"],
+        &["inbox", "--backend=s3"],
         &["pods"],
         &["lessons"],
         &["focus"],
@@ -300,7 +288,6 @@ fn cli_rejects_out_of_scope_commands_and_flags() {
 }
 
 #[test]
-#[ignore = "red-test-AC-identity"]
 fn cli_pins_all_write_identities_and_allows_cross_agent_reads() {
     let root = tempdir().unwrap();
     let root = root.path();
@@ -387,7 +374,6 @@ fn cli_pins_all_write_identities_and_allows_cross_agent_reads() {
 }
 
 #[test]
-#[ignore = "red-test-AC-errors"]
 fn cli_reports_usage_and_runtime_errors_without_echoing_input() {
     let root = tempdir().unwrap();
     let root = root.path();
@@ -432,14 +418,9 @@ fn cli_reports_usage_and_runtime_errors_without_echoing_input() {
         "is not committed",
     );
     output(&mut at(root), SEND);
+    fails(at(root).args(SEND), &["--id", SECOND_ID], 2, "conflict");
     fails(
-        &mut at(root).args(SEND),
-        &["--id", SECOND_ID],
-        2,
-        "conflict",
-    );
-    fails(
-        &mut at(root).args(claim_args(None, "bob")),
+        at(root).args(claim_args(None, "bob")),
         &["--ttl", "1441"],
         2,
         "--ttl",
@@ -452,14 +433,14 @@ fn cli_reports_usage_and_runtime_errors_without_echoing_input() {
             "--epoch",
         );
         fails(
-            &mut at(root).args(claim_args(Some(action), "bob")),
+            at(root).args(claim_args(Some(action), "bob")),
             &["--epoch", "0"],
             2,
             "--epoch",
         );
     }
     fails(
-        &mut at(root).args(claim_args(None, "bob")),
+        at(root).args(claim_args(None, "bob")),
         &["complete", "--epoch", "1"],
         2,
         "conflict",
@@ -467,7 +448,6 @@ fn cli_reports_usage_and_runtime_errors_without_echoing_input() {
 }
 
 #[test]
-#[ignore = "red-test-AC-output"]
 fn cli_renders_readable_text_with_escaped_controls() {
     let root = tempdir().unwrap();
     let root = root.path();
