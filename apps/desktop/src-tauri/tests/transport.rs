@@ -201,7 +201,7 @@ fn fixture(request: Value) -> Response<Full<Bytes>> {
         "tools/list" => response(
             &request,
             json!({"tools":[
-                {"name":"pod_list"}, {"name":"pod_show"}, {"name":"thread"}, {"name":"inbox"},
+                {"name":"pod_list"}, {"name":"pod_show"}, {"name":"thread"},
                 {"name":"send"}, {"name":"reply"}, {"name":"steer"}, {"name":"pod_grant"},
                 {"name":"pod_revoke"}
             ]}),

@@ -23,15 +23,6 @@ export type ThreadMessage = {
   content: MessageContent;
 };
 
-export type InboxItem = {
-  message: ThreadMessage;
-  lease: ({ expiresAt: string } & (
-    | { state: "active" | "expired"; holder: string }
-    | { state: "released"; holder: null }
-  )) | null;
-  lastResult: { holder: string; body: string } | null;
-};
-
 export function errorMessage(error: unknown): string {
   switch (error) {
     case "invalidEndpoint": return "Enter a Relay HTTPS URL without credentials, a query, or a fragment.";

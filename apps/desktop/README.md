@@ -3,7 +3,7 @@
 Run the app on macOS 14 or later. Enter the full Relay HTTPS endpoint, including
 `/mcp`, and the bearer token provided by the Relay operator. The certificate
 must match the endpoint host and be trusted by macOS. The server must expose
-`pod_list`, `pod_show`, `thread`, `inbox`, `send`, `reply`, `steer`,
+`pod_list`, `pod_show`, `thread`, `send`, `reply`, `steer`,
 `pod_grant`, and `pod_revoke`.
 [Relay HTTPS and token setup](../../README.md#streamable-http-with-bearer-tokens)
 
@@ -13,8 +13,8 @@ current session. **Forget connection** also removes the saved Keychain item.
 In a connected session these controls are under **Settings**.
 
 Select a parent pod or one of its channels to open the thread. **Activity**
-shows the selected pod's most recent stream events, **Tasks** shows your inbox
-with claims and leases, and **Roster** shows its membership. The sidebar shows
+shows the selected pod's most recent stream events, and **Roster** shows its
+membership. The sidebar shows
 the authenticated agent and the agent's role in the selected pod.
 The app refreshes the pod list and selected views every five seconds in the
 foreground. Choose **Refresh** to update them immediately. The header reports

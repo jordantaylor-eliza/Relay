@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import type { InboxItem, PodList, ThreadMessage } from "./ipc";
+import type { PodList, ThreadMessage } from "./ipc";
 import { usePodViews, type PodDetails } from "./usePodViews";
 import { messageId, requiresOwner, usePodWrites, type PodWrite } from "./usePodWrites";
 
@@ -37,29 +37,8 @@ function Message({ message, now }: { message: ThreadMessage; now: number }) {
   );
 }
 
-function InboxEntry({ item, now }: { item: InboxItem; now: number }) {
-  const { lease, lastResult } = item;
-  return (
-    <li>
-      <Message message={item.message} now={now} />
-      <dl className="lease">
-        <dt>Lease state</dt><dd>{lease?.state ?? "unclaimed"}</dd>
-        <dt>Holder</dt><dd>{lease?.holder ?? "None"}</dd>
-        <dt>Expiry</dt>
-        <dd>{lease ? <time dateTime={lease.expiresAt}>{lease.expiresAt}</time> : "None"}</dd>
-      </dl>
-      {lastResult && (
-        <div className="last-result">
-          <strong>Last result from {lastResult.holder}</strong>
-          <p className="message-body">{lastResult.body}</p>
-        </div>
-      )}
-    </li>
-  );
-}
-
 type ConnectionLost = (failure: "authentication" | "disconnected") => void;
-type View = "thread" | "activity" | "tasks" | "roster" | "settings";
+type View = "thread" | "activity" | "roster" | "settings";
 
 export default function PodWorkspace({ endpoint, settings, initial, sessionId, inFlight, onConnectionLost }: {
   endpoint: string;
@@ -84,7 +63,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
     groups.set(parent, group);
   }
   const heading = view === "settings" ? "Settings" : view === "activity" ? "Activity"
-    : view === "tasks" ? "Tasks" : view === "roster" && selected ? `#${selected} / roster`
+    : view === "roster" && selected ? `#${selected} / roster`
     : selected ? `#${selected}` : "Relay";
   return (
     <main className="workspace" data-collapsed={collapsed}>
@@ -103,7 +82,6 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
         <div className="sidebar-content" id="sidebar-content" hidden={collapsed}>
           <nav className="workspace-nav" aria-label="Workspace">
             <button type="button" aria-pressed={view === "activity"} onClick={() => setView("activity")}>Activity</button>
-            <button type="button" aria-pressed={view === "tasks"} onClick={() => setView("tasks")}>Tasks</button>
           </nav>
           <nav className="channels" aria-label="Channels">
             <h3>Channels</h3>
@@ -162,7 +140,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
           {issue && <p className="error workspace-note" role="alert">{issue}</p>}
           {view === "settings" && settings}
           {view !== "settings" && !selected && (
-            <p className="workspace-note muted">Select a channel to {view === "tasks" ? "read your inbox" : view === "activity" ? "see recent stream events" : "open its thread"}.</p>
+            <p className="workspace-note muted">Select a channel to {view === "activity" ? "see recent stream events" : "open its thread"}.</p>
           )}
           {view !== "settings" && selected && !details && !issue && <p className="workspace-note muted" role="status">Loading {selected}…</p>}
           {selected && (
@@ -422,14 +400,6 @@ function SelectedPod({ pod, sessionId, actor, view, role, purpose, details, fres
           </fieldset>
         </form>
         {!rosterWrite && writeFeedback}
-      </section>
-      <section className="view-panel" aria-labelledby="inbox-heading" hidden={view !== "tasks"}>
-        <h2 id="inbox-heading">Inbox</h2>
-        {details.inbox.length === 0 ? <p>Your inbox is empty.</p> : (
-          <ul className="messages" role="list">
-            {details.inbox.map((item) => <InboxEntry key={item.message.id} item={item} now={now} />)}
-          </ul>
-        )}
       </section>
       {view === "activity" && (
         <section className="view-panel" aria-label="Activity">
