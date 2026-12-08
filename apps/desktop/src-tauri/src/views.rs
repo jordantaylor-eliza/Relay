@@ -1,4 +1,4 @@
-use relay_schema::{ClaimResult, Identifier, InboxEntry, Lease, Message, MessageContent};
+use relay_schema::{Identifier, Message, MessageContent};
 use serde::{Deserialize, Serialize, Serializer};
 use time::{UtcDateTime, format_description::well_known::Rfc3339};
 
@@ -87,97 +87,7 @@ impl From<Message> for ThreadMessage {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InboxItem {
-    message: ThreadMessage,
-    lease: Option<LeaseView>,
-    last_result: Option<ResultView>,
-}
-
-impl InboxItem {
-    pub(crate) fn new(entry: InboxEntry, now: UtcDateTime) -> Self {
-        Self {
-            message: entry.message.into(),
-            lease: entry.lease.map(|lease| LeaseView::new(lease, now)),
-            last_result: entry.claim_result.map(ResultView::from),
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LeaseView {
-    holder: Option<Identifier>,
-    #[serde(serialize_with = "timestamp")]
-    expires_at: UtcDateTime,
-    state: LeaseState,
-}
-
-impl LeaseView {
-    fn new(lease: Lease, now: UtcDateTime) -> Self {
-        let state = if lease.holder.is_none() {
-            LeaseState::Released
-        } else if lease.expires_at <= now {
-            LeaseState::Expired
-        } else {
-            LeaseState::Active
-        };
-        Self {
-            holder: lease.holder,
-            expires_at: lease.expires_at,
-            state,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "lowercase")]
-enum LeaseState {
-    Active,
-    Expired,
-    Released,
-}
-
-#[derive(Serialize)]
-struct ResultView {
-    holder: Identifier,
-    body: String,
-}
-
-impl From<ClaimResult> for ResultView {
-    fn from(result: ClaimResult) -> Self {
-        Self {
-            holder: result.holder,
-            body: result.body,
-        }
-    }
-}
-
 fn timestamp<S: Serializer>(value: &UtcDateTime, serializer: S) -> Result<S::Ok, S::Error> {
     let value = value.format(&Rfc3339).map_err(serde::ser::Error::custom)?;
     serializer.serialize_str(&value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    // Ticket 16 AC 2, unit
-    #[test]
-    fn lease_expires_at_its_deadline() {
-        let lease: Lease = serde_json::from_value(json!({
-            "holder": "worker", "expiresAt": "2026-12-07T00:00:00Z", "epoch": 1
-        }))
-        .unwrap();
-        let deadline = lease.expires_at;
-        let view = serde_json::to_value(LeaseView::new(lease, deadline)).unwrap();
-        assert_eq!(
-            view,
-            json!({
-                "holder": "worker", "expiresAt": "2026-12-07T00:00:00Z", "state": "expired"
-            })
-        );
-    }
 }

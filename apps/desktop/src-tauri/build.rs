@@ -8,7 +8,6 @@ fn main() {
             "list_pods",
             "read_pod",
             "read_thread",
-            "read_inbox",
             "send",
             "reply",
             "steer",

@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use relay_schema::{Identifier, InboxEntry, Message};
+use relay_schema::{Identifier, Message};
 use reqwest::{
     Client, StatusCode, Url,
     header::{self, HeaderValue},
@@ -11,14 +11,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::views::{InboxItem, PodId, Roster, ThreadCursor, ThreadMessage};
+use crate::views::{PodId, Roster, ThreadCursor, ThreadMessage};
 
 const PROTOCOL: &str = "2025-11-25";
 const REQUIRED_TOOLS: &[&str] = &[
     "pod_list",
     "pod_show",
     "thread",
-    "inbox",
     "send",
     "reply",
     "steer",
@@ -242,15 +241,6 @@ impl RelayClient {
             return Err(ConnectionError::Protocol);
         }
         Ok(messages.into_iter().map(ThreadMessage::from).collect())
-    }
-
-    pub async fn read_inbox(&self, pod: &PodId) -> Result<Vec<InboxItem>, ConnectionError> {
-        let entries: Vec<InboxEntry> = self.call_tool("inbox", json!({"pod": pod})).await?;
-        let now = time::UtcDateTime::now();
-        Ok(entries
-            .into_iter()
-            .map(|entry| InboxItem::new(entry, now))
-            .collect())
     }
 
     pub(crate) async fn call_tool<T: DeserializeOwned>(

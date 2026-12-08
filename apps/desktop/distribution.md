@@ -68,7 +68,7 @@ Keychain, so connecting to the fixture can replace a previously saved connection
 
 The fixture binds to `127.0.0.1` on port `18443`. It seeds `relay` and
 its `frontend`, `backend`, and `outcome-a` subpods with demo messages and
-two one-day claims in the owner's Tasks. Repeat launches reuse the private
+two one-day claims for CLI and MCP use. Repeat launches reuse the private
 `.relay-dev/` directory and its one-year certificates. If the certificates
 expire or you want fresh demo data, clean the fixture and start again.
 
@@ -174,9 +174,8 @@ and clearing the clipboard after pasting with `pbcopy </dev/null`. Substitute
    actor and pods reappear. If Keychain prompts, approve access
    for this copy and confirm that Relay resumes.
 2. **Worker reads and writes.** Select `smoke/lane`. Read the seeded thread
-   message and open **Tasks**. Verify that the worker inbox shows an active lease, the worker
-   as holder, and an expiry. Select the channel again, send to `smoke-owner`, reply to the seeded
-   message, and verify both thread entries appear.
+   message and confirm **Tasks** is absent. Send to `smoke-owner`, reply to the seeded
+   message, and verify both thread entries appear. Open **Activity** and **Roster**.
 3. **Forget.** Open **Settings**, choose **Forget connection**, then quit and reopen Relay. Confirm
    setup is empty. Enter the same endpoint with a blank token and confirm
    Relay requires a token.
@@ -188,7 +187,7 @@ and clearing the clipboard after pasting with `pbcopy </dev/null`. Substitute
    permanent revocation.
 5. **Worker loses access.** Forget the owner connection from **Settings** and reconnect using
    the original worker token. Choose **Refresh**. Confirm `smoke` stays in
-   the worker's list, `smoke/lane` is gone, and its thread, inbox, and write
+   the worker's list, `smoke/lane` is gone, and its thread and write
    controls are unavailable. With a host reachable by both Macs, keep the
    worker view open on a second Mac during revocation and confirm **Refresh**
    clears the already selected subpod.
