@@ -484,7 +484,10 @@ release workflow. PR builds use no release credentials.
 
 Defer push and notifications, automatic updates, multi-account setup, pod
 creation, direct-root mode, cross-agent inbox and claim dashboards, and claim
-or handoff writes. Operators can publish new signed, notarized DMGs for v1.
+or handoff writes. The desktop Settings button opens the fixed private Releases page for manual DMG
+installation; it does not access GitHub credentials. The explicit `relay update`
+command updates a managed preview CLI using the verified preview installer.
+Operators can publish new signed, notarized DMGs for v1.
 When automatic updates are needed, Tauri's updater (`2.14.1` as of this
 review) supports an HTTPS update feed and verifies artifacts with an embedded
 public key. Back up its separate private signing key and define how to move

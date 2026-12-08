@@ -122,6 +122,8 @@ fn production_ipc_is_main_webview_only() {
         "list_pods",
         "read_pod",
         "read_thread",
+        "read_inbox",
+        "open_update_page",
         "send",
         "reply",
         "steer",

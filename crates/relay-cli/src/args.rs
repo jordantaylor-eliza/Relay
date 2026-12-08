@@ -34,6 +34,8 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Update a managed macOS preview installation.
+    Update,
     /// Append a message to a thread.
     Send {
         /// Thread to append to. Defaults to the selected pod's thread.
