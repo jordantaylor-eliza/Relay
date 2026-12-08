@@ -63,7 +63,7 @@ Stdio tools accept identity arguments such as `from`, `claimer`, and `agent`. Us
 
 Ticket 10 adds `relay mcp --http`. By default the server binds to localhost. Binding to `0.0.0.0` or another non-loopback address requires an explicit option. Require a static bearer token and map each token to one agent ID for writes. Reject caller-supplied write identities that conflict with that mapping. Use an HTTPS tunnel for remote access until a separate deployment exists. OAuth is outside the follow-up.
 
-A Grok Bot command connector can use stdio when the binary and `RELAY_ROOT` are available on the Bot's cloud computer. A Grok Bot custom connector uses a URL. For Relay that means Streamable HTTP, a bearer token, and a reachable HTTPS endpoint. Check the connector against the chosen protocol profile when HTTP lands. [Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp)
+Keep Relay and its storage on the Mac. Local agents can launch `relay mcp` over stdio. Cloud agents such as Grok Bot use Streamable HTTP over a reachable HTTPS endpoint with a separate bearer token per agent. See [Connect your agents](agents.md).
 
 ## 4. Schema and on-disk format
 
