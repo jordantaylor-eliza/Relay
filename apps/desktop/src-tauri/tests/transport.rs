@@ -1,5 +1,6 @@
 use std::{
     convert::Infallible,
+    future::ready,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -61,6 +62,21 @@ async fn peer<B: Body<Data = Bytes, Error = Infallible> + Send + 'static>(
     classical_only: bool,
     respond: impl Fn(Value) -> Response<B> + Send + Sync + 'static,
 ) -> Peer {
+    async_peer(version, classical_only, move |request| {
+        ready(respond(request))
+    })
+    .await
+}
+
+async fn async_peer<B, F>(
+    version: &'static SupportedProtocolVersion,
+    classical_only: bool,
+    respond: impl Fn(Value) -> F + Send + Sync + 'static,
+) -> Peer
+where
+    B: Body<Data = Bytes, Error = Infallible> + Send + 'static,
+    F: Future<Output = Response<B>> + Send + 'static,
+{
     let (ca_cert, cert, key) = certificate();
     let mut provider = default_provider();
     if classical_only {
@@ -111,7 +127,7 @@ async fn peer<B: Body<Data = Bytes, Error = Infallible> + Send + 'static>(
                         );
                         let bytes = request.into_body().collect().await.unwrap().to_bytes();
                         let body = serde_json::from_slice(&bytes).unwrap();
-                        Ok::<_, Infallible>(respond(body))
+                        Ok::<_, Infallible>(respond(body).await)
                     }
                 });
                 let _ = http1::Builder::new()
@@ -185,7 +201,9 @@ fn fixture(request: Value) -> Response<Full<Bytes>> {
         "tools/list" => response(
             &request,
             json!({"tools":[
-                {"name":"pod_list"}, {"name":"pod_show"}, {"name":"thread"}, {"name":"inbox"}
+                {"name":"pod_list"}, {"name":"pod_show"}, {"name":"thread"}, {"name":"inbox"},
+                {"name":"send"}, {"name":"reply"}, {"name":"steer"}, {"name":"pod_grant"},
+                {"name":"pod_revoke"}
             ]}),
         ),
         _ => panic!("unexpected MCP method"),

@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "Relay connection and pod reads for the bundled main WebView.",
+  "description": "Relay connection and pod commands for the bundled main WebView.",
   "local": true,
   "webviews": ["main"],
   "permissions": [
@@ -11,6 +11,11 @@
     "allow-list-pods",
     "allow-read-pod",
     "allow-read-thread",
-    "allow-read-inbox"
+    "allow-read-inbox",
+    "allow-send",
+    "allow-reply",
+    "allow-steer",
+    "allow-grant-worker",
+    "allow-revoke-worker"
   ]
 }

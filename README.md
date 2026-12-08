@@ -22,7 +22,9 @@ The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS, saves its token in macOS Keychain, and lists the connected
 agent's accessible pods and subpods. Select a pod to follow its thread and
 stream events, read its roster, and see your inbox with lease state and results.
-Relay refreshes the views while the app is in the foreground.
+Members can send and reply in the selected pod. Owners can also steer a stream,
+grant workers, and confirm permanent revocations. Relay refreshes the views
+while the app is in the foreground and after an acknowledged write.
 
 | # | Ticket | Status |
 | --- | --- | --- |
@@ -42,7 +44,7 @@ Relay refreshes the views while the app is in the foreground.
 | 14 | [Expose authenticated pod discovery](tickets/14-authenticated-pod-discovery.md) | done |
 | 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | done |
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | done |
-| 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | ready |
+| 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | in progress |
 | 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | ready |
 
 [Ticket board and dependencies](tickets/README.md#board)

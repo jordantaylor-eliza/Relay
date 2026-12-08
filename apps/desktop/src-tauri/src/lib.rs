@@ -1,3 +1,4 @@
+pub mod actions;
 mod credentials;
 pub mod transport;
 pub mod views;
@@ -5,12 +6,15 @@ pub mod views;
 #[cfg(test)]
 mod credential_tests;
 
+use actions::{WriteRequest, write_request};
 use credentials::{Credentials, MacKeychain};
 use reqwest::Url;
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use tauri::{Builder, Runtime, State, WebviewWindowBuilder, webview::NewWindowResponse};
 use tokio::sync::Mutex;
 use transport::{ConnectionError, Endpoint, PodList, RelayClient};
+use uuid::Uuid;
 use views::{InboxItem, PodId, Roster, ThreadCursor, ThreadMessage};
 use zeroize::Zeroizing;
 
@@ -20,13 +24,14 @@ struct Connection {
 }
 
 struct Session {
+    id: Uuid,
     endpoint: Endpoint,
     client: RelayClient,
     listing: PodList,
 }
 
 impl Connection {
-    async fn read<T>(
+    async fn call<T>(
         &mut self,
         operation: impl AsyncFnOnce(&mut Session) -> Result<T, ConnectionError>,
     ) -> Result<T, ConnectionError> {
@@ -37,6 +42,21 @@ impl Connection {
         }
         result
     }
+
+    async fn write<T: DeserializeOwned>(
+        &mut self,
+        request: Value,
+        operation: impl AsyncFnOnce(&RelayClient, T) -> Result<(), ConnectionError>,
+    ) -> Result<(), ConnectionError> {
+        let WriteRequest { session_id, input } = write_request(request)?;
+        self.call(async |session| {
+            if session.id != session_id {
+                return Err(ConnectionError::Disconnected);
+            }
+            operation(&session.client, input).await
+        })
+        .await
+    }
 }
 
 #[derive(Serialize)]
@@ -45,7 +65,9 @@ enum ConnectionStatus {
     Disconnected {
         endpoint: Option<Endpoint>,
     },
+    #[serde(rename_all = "camelCase")]
     Connected {
+        session_id: Uuid,
         endpoint: Endpoint,
         listing: PodList,
     },
@@ -54,6 +76,7 @@ enum ConnectionStatus {
 impl Session {
     fn status(&self) -> ConnectionStatus {
         ConnectionStatus::Connected {
+            session_id: self.id,
             endpoint: self.endpoint.clone(),
             listing: self.listing.clone(),
         }
@@ -79,6 +102,7 @@ async fn connect(
         state.credentials.save(&endpoint, &token)?;
     }
     let session = Session {
+        id: Uuid::new_v4(),
         endpoint,
         client,
         listing,
@@ -119,7 +143,7 @@ async fn list_pods(state: State<'_, Mutex<Connection>>) -> Result<PodList, Conne
     state
         .lock()
         .await
-        .read(async |session| {
+        .call(async |session| {
             let listing = session.client.list_pods().await?;
             if listing.actor != session.listing.actor {
                 return Err(ConnectionError::Authentication);
@@ -138,7 +162,7 @@ async fn read_pod(
     state
         .lock()
         .await
-        .read(async |session| session.client.read_pod(&pod).await)
+        .call(async |session| session.client.read_pod(&pod).await)
         .await
 }
 
@@ -151,7 +175,7 @@ async fn read_thread(
     state
         .lock()
         .await
-        .read(async |session| session.client.read_thread(&pod, after).await)
+        .call(async |session| session.client.read_thread(&pod, after).await)
         .await
 }
 
@@ -163,7 +187,46 @@ async fn read_inbox(
     state
         .lock()
         .await
-        .read(async |session| session.client.read_inbox(&pod).await)
+        .call(async |session| session.client.read_inbox(&pod).await)
+        .await
+}
+
+#[tauri::command]
+async fn send(state: State<'_, Mutex<Connection>>, request: Value) -> Result<(), ConnectionError> {
+    state.lock().await.write(request, RelayClient::send).await
+}
+
+#[tauri::command]
+async fn reply(state: State<'_, Mutex<Connection>>, request: Value) -> Result<(), ConnectionError> {
+    state.lock().await.write(request, RelayClient::reply).await
+}
+
+#[tauri::command]
+async fn steer(state: State<'_, Mutex<Connection>>, request: Value) -> Result<(), ConnectionError> {
+    state.lock().await.write(request, RelayClient::steer).await
+}
+
+#[tauri::command]
+async fn grant_worker(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<(), ConnectionError> {
+    state
+        .lock()
+        .await
+        .write(request, RelayClient::grant_worker)
+        .await
+}
+
+#[tauri::command]
+async fn revoke_worker(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<(), ConnectionError> {
+    state
+        .lock()
+        .await
+        .write(request, RelayClient::revoke_worker)
         .await
 }
 
@@ -188,7 +251,12 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             list_pods,
             read_pod,
             read_thread,
-            read_inbox
+            read_inbox,
+            send,
+            reply,
+            steer,
+            grant_worker,
+            revoke_worker
         ])
         .setup(|app| {
             let dev_url = if tauri::is_dev() {
@@ -202,4 +270,40 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
                 .build()?;
             Ok(())
         })
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+    use crate::actions::WorkerTarget;
+
+    // Ticket 17 AC 3, unit
+    #[tokio::test]
+    async fn stale_write_cannot_use_replacement_credentials() {
+        let endpoint = Endpoint::parse("https://relay.test/mcp").unwrap();
+        let client = RelayClient::new(endpoint.clone(), &[b'a'; 64]).unwrap();
+        let mut connection = Connection {
+            credentials: Credentials(MacKeychain),
+            session: Some(Session {
+                id: Uuid::new_v4(),
+                endpoint,
+                client,
+                listing: PodList {
+                    actor: "replacement".parse().unwrap(),
+                    pods: vec![],
+                },
+            }),
+        };
+        let request = serde_json::json!({
+            "sessionId": Uuid::new_v4(),
+            "input": {"pod": "project/child", "agent": "worker"}
+        });
+        let error = connection
+            .write(request, async |_, _: WorkerTarget| {
+                panic!("stale write used the new session")
+            })
+            .await;
+        assert_eq!(error, Err(ConnectionError::Disconnected));
+        assert!(connection.session.is_some());
+    }
 }

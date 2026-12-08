@@ -14,7 +14,17 @@ use zeroize::Zeroizing;
 use crate::views::{InboxItem, PodId, Roster, ThreadCursor, ThreadMessage};
 
 const PROTOCOL: &str = "2025-11-25";
-const REQUIRED_TOOLS: [&str; 4] = ["pod_list", "pod_show", "thread", "inbox"];
+const REQUIRED_TOOLS: &[&str] = &[
+    "pod_list",
+    "pod_show",
+    "thread",
+    "inbox",
+    "send",
+    "reply",
+    "steer",
+    "pod_grant",
+    "pod_revoke",
+];
 const MAX_ENDPOINT_BYTES: usize = 2048;
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -35,6 +45,12 @@ pub enum ConnectionError {
     ResponseTooLarge,
     Disconnected,
     AccessDenied,
+    InvalidWrite,
+    RecipientsChanged,
+    EmptyBroadcast,
+    OwnerFixed,
+    UnknownWorker,
+    RevokedWorker,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -197,7 +213,7 @@ impl RelayClient {
     }
 
     pub async fn list_pods(&self) -> Result<PodList, ConnectionError> {
-        let listing: PodList = self.read_tool("pod_list", json!({})).await?;
+        let listing: PodList = self.call_tool("pod_list", json!({})).await?;
         if listing.pods.windows(2).any(|pair| pair[0].id >= pair[1].id) {
             return Err(ConnectionError::Protocol);
         }
@@ -205,7 +221,7 @@ impl RelayClient {
     }
 
     pub async fn read_pod(&self, pod: &PodId) -> Result<Roster, ConnectionError> {
-        let roster: Roster = self.read_tool("pod_show", json!({"pod": pod})).await?;
+        let roster: Roster = self.call_tool("pod_show", json!({"pod": pod})).await?;
         if &roster.id != pod {
             return Err(ConnectionError::Protocol);
         }
@@ -218,7 +234,7 @@ impl RelayClient {
         after: Option<ThreadCursor>,
     ) -> Result<Vec<ThreadMessage>, ConnectionError> {
         let messages: Vec<Message> = self
-            .read_tool("thread", thread_arguments(pod, after))
+            .call_tool("thread", thread_arguments(pod, after))
             .await?;
         if after.is_some_and(|cursor| messages.first().is_some_and(|m| m.seq <= cursor.0))
             || messages.windows(2).any(|pair| pair[0].seq >= pair[1].seq)
@@ -229,7 +245,7 @@ impl RelayClient {
     }
 
     pub async fn read_inbox(&self, pod: &PodId) -> Result<Vec<InboxItem>, ConnectionError> {
-        let entries: Vec<InboxEntry> = self.read_tool("inbox", json!({"pod": pod})).await?;
+        let entries: Vec<InboxEntry> = self.call_tool("inbox", json!({"pod": pod})).await?;
         let now = time::UtcDateTime::now();
         Ok(entries
             .into_iter()
@@ -237,7 +253,7 @@ impl RelayClient {
             .collect())
     }
 
-    async fn read_tool<T: DeserializeOwned>(
+    pub(crate) async fn call_tool<T: DeserializeOwned>(
         &self,
         name: &str,
         arguments: Value,
@@ -249,23 +265,7 @@ impl RelayClient {
                 json!({"name": name, "arguments": arguments}),
             )
             .await?;
-        let content = result["content"]
-            .as_array()
-            .ok_or(ConnectionError::Protocol)?;
-        let [block] = content.as_slice() else {
-            return Err(ConnectionError::Protocol);
-        };
-        if block["type"] != "text" {
-            return Err(ConnectionError::Protocol);
-        }
-        let text = block["text"].as_str().ok_or(ConnectionError::Protocol)?;
-        match result["isError"].as_bool() {
-            Some(false) => serde_json::from_str(text).map_err(|_| ConnectionError::Protocol),
-            Some(true) if matches!(text, "pod access denied" | "pod does not exist") => {
-                Err(ConnectionError::AccessDenied)
-            }
-            _ => Err(ConnectionError::Protocol),
-        }
+        decode_tool_result(result)
     }
 
     async fn rpc(&self, id: u64, method: &str, params: Value) -> Result<Value, ConnectionError> {
@@ -349,6 +349,34 @@ impl RelayClient {
     }
 }
 
+fn decode_tool_result<T: DeserializeOwned>(result: Value) -> Result<T, ConnectionError> {
+    let content = result["content"]
+        .as_array()
+        .ok_or(ConnectionError::Protocol)?;
+    let [block] = content.as_slice() else {
+        return Err(ConnectionError::Protocol);
+    };
+    if block["type"] != "text" {
+        return Err(ConnectionError::Protocol);
+    }
+    let text = block["text"].as_str().ok_or(ConnectionError::Protocol)?;
+    match result["isError"].as_bool() {
+        Some(false) => serde_json::from_str(text).map_err(|_| ConnectionError::Protocol),
+        Some(true) => Err(match text {
+            "pod access denied" | "pod does not exist" => ConnectionError::AccessDenied,
+            "pod recipients must be current members" => ConnectionError::RecipientsChanged,
+            "broadcast requires at least one other current member" => {
+                ConnectionError::EmptyBroadcast
+            }
+            "the pod owner is fixed" => ConnectionError::OwnerFixed,
+            "unknown pod worker" => ConnectionError::UnknownWorker,
+            "revoked worker IDs cannot be granted again" => ConnectionError::RevokedWorker,
+            _ => ConnectionError::Protocol,
+        }),
+        _ => Err(ConnectionError::Protocol),
+    }
+}
+
 fn thread_arguments(pod: &PodId, after: Option<ThreadCursor>) -> Value {
     match after {
         Some(cursor) => json!({"pod": pod, "after": cursor.0}),
@@ -369,8 +397,38 @@ pub(crate) fn validate_token(token: &[u8]) -> Result<(), ConnectionError> {
 }
 
 #[cfg(test)]
-mod read_tests {
+mod tests {
     use super::*;
+
+    // Ticket 17 AC 3, unit
+    #[test]
+    fn message_errors_omit_sensitive_content() {
+        use crate::actions::{SendMessage, write_request};
+
+        let tool_result = |text: &str| {
+            json!({
+                "isError": true, "content": [{"type":"text","text":text}]
+            })
+        };
+        assert_eq!(
+            decode_tool_result::<Message>(tool_result("pod access denied")),
+            Err(ConnectionError::AccessDenied),
+        );
+        for server_text in [
+            "could not access Relay storage",
+            "pod access denied: secret message body",
+            "failed with Authorization: Bearer secret credential",
+        ] {
+            let error = decode_tool_result::<Message>(tool_result(server_text)).unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), "protocol");
+        }
+
+        let invalid = write_request::<SendMessage>(json!({
+            "sessionId":"297ce28a-269a-4d0d-9406-578856ec3f71",
+            "input":{"pod":"project/child","id":"private input","to":["owner"],"body":"secret message body"}
+        })).err().expect("invalid UUID");
+        assert_eq!(serde_json::to_value(invalid).unwrap(), "invalidWrite");
+    }
 
     // Ticket 16 AC 1, unit
     #[test]

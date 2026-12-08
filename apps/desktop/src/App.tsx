@@ -5,7 +5,7 @@ import PodWorkspace from "./PodWorkspace";
 
 type ConnectionStatus =
   | { kind: "disconnected"; endpoint: string | null }
-  | { kind: "connected"; endpoint: string; listing: PodList };
+  | { kind: "connected"; endpoint: string; listing: PodList; sessionId: string };
 
 const emptyStatus: ConnectionStatus = { kind: "disconnected", endpoint: null };
 
@@ -114,7 +114,8 @@ export default function App() {
         {error && <p className="error" role="alert">{error}</p>}
       </section>
       {connected && (
-        <PodWorkspace initial={status.listing} inFlight={inFlight} onConnectionLost={onConnectionLost} />
+        <PodWorkspace key={status.sessionId} sessionId={status.sessionId} initial={status.listing}
+          inFlight={inFlight} onConnectionLost={onConnectionLost} />
       )}
     </main>
   );

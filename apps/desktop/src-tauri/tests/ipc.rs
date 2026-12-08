@@ -68,6 +68,51 @@ fn production_ipc_is_main_webview_only() {
             "disconnected"
         );
     }
+    let write = |fields| {
+        json!({
+            "request": {"sessionId": "40c4e936-c310-4f40-a73c-ddecca82e0d2", "input": fields}
+        })
+    };
+    let id = "f39592a0-782b-4972-abf0-83c6dfe88508";
+    for (command, input) in [
+        (
+            "send",
+            json!({"pod":"project/child","id":id,"to":["owner"],"body":"Hello"}),
+        ),
+        (
+            "reply",
+            json!({"pod":"project/child","id":id,"parent":id,"to":["owner"],"body":"Hello"}),
+        ),
+        (
+            "steer",
+            json!({"pod":"project/child","id":id,"stream":"build","body":"Hello"}),
+        ),
+        (
+            "grant_worker",
+            json!({"pod":"project/child","agent":"worker"}),
+        ),
+        (
+            "revoke_worker",
+            json!({"pod":"project/child","agent":"worker"}),
+        ),
+    ] {
+        assert_eq!(
+            invoke_with(&main, bundled, command, write(input)).unwrap_err(),
+            "disconnected"
+        );
+    }
+    assert_eq!(
+        invoke_with(
+            &main,
+            bundled,
+            "send",
+            write(json!({
+                "pod":"project/child","id":id,"to":["owner"],"body":"Hello","from":"owner"
+            }))
+        )
+        .unwrap_err(),
+        "invalidWrite"
+    );
     for command in [
         "connect",
         "connection_status",
@@ -77,6 +122,11 @@ fn production_ipc_is_main_webview_only() {
         "read_pod",
         "read_thread",
         "read_inbox",
+        "send",
+        "reply",
+        "steer",
+        "grant_worker",
+        "revoke_worker",
     ] {
         for (webview, url) in [(&other, bundled), (&main, remote)] {
             let error = invoke(webview, url, command).expect_err("IPC denied");

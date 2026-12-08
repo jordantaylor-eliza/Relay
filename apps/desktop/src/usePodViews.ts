@@ -5,7 +5,7 @@ import { errorMessage, type InboxItem, type PodList, type Roster, type ThreadMes
 const pollInterval = 5_000;
 const maxInterval = 60_000;
 
-type PodDetails = { thread: ThreadMessage[]; inbox: InboxItem[]; roster: Roster };
+export type PodDetails = { thread: ThreadMessage[]; inbox: InboxItem[]; roster: Roster };
 
 export function usePodViews(
   initial: PodList,
@@ -15,8 +15,14 @@ export function usePodViews(
   const [listing, setListing] = useState<PodList | null>(initial);
   const [selected, setSelected] = useState<string | null>(null);
   const [details, setDetails] = useState<PodDetails | null>(null);
+  const [fresh, setFresh] = useState(false);
   const [issue, setIssue] = useState<string | null>(null);
-  const actions = useRef<{ select: (pod: string) => void; refresh: () => void }>(null);
+  const actions = useRef<{
+    select: (pod: string) => void;
+    refresh: () => void;
+    denyAccess: (pod: string) => void;
+    markStale: (pod: string) => void;
+  }>(null);
 
   useLayoutEffect(() => {
     let active = true;
@@ -39,12 +45,16 @@ export function usePodViews(
       thread = [];
       setSelected(next);
       setDetails(null);
+      setFresh(false);
     }
 
-    function dropAccess(latest: PodList, deniedPod: string) {
-      setListing({ ...latest, pods: latest.pods.filter(({ id }) => id !== deniedPod) });
+    function dropAccess(deniedPod: string, message: string, latest?: PodList) {
+      setListing((previous) => {
+        const current = latest ?? previous;
+        return current && { ...current, pods: current.pods.filter(({ id }) => id !== deniedPod) };
+      });
       changeSelection(null);
-      setIssue("You no longer have access to this pod.");
+      setIssue(message);
       interval = pollInterval;
     }
 
@@ -57,7 +67,7 @@ export function usePodViews(
         latest = await invoke<PodList>("list_pods");
         if (!current()) return;
         if (target && !latest.pods.some(({ id }) => id === target)) {
-          dropAccess(latest, target);
+          dropAccess(target, "You no longer have access to this pod.", latest);
           return;
         }
         setListing(latest);
@@ -72,6 +82,7 @@ export function usePodViews(
           if (!current() || !foreground()) return;
           if (added.length) thread = [...thread, ...added];
           setDetails({ roster, thread, inbox });
+          setFresh(true);
         }
         interval = pollInterval;
         setIssue(null);
@@ -82,8 +93,9 @@ export function usePodViews(
           return;
         }
         if (!current()) return;
+        setFresh(false);
         if (failure === "accessDenied" && target && latest) {
-          dropAccess(latest, target);
+          dropAccess(target, "You no longer have access to this pod.", latest);
           return;
         }
         interval = Math.min(interval * 2, maxInterval);
@@ -146,6 +158,12 @@ export function usePodViews(
         void refresh();
       },
       refresh() { void refresh(); },
+      denyAccess(target) {
+        if (pod === target) dropAccess(target, "Pod access denied.");
+      },
+      markStale(target) {
+        if (pod === target) setFresh(false);
+      },
     };
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
@@ -161,5 +179,5 @@ export function usePodViews(
     };
   }, [initial, inFlight, onConnectionLost]);
 
-  return { listing, selected, details, issue, actions };
+  return { listing, selected, details, issue, fresh, actions };
 }

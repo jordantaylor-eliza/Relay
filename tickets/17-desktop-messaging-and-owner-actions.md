@@ -4,7 +4,7 @@
 
 **Blocked by:** [16 (Desktop thread and inbox)](16-desktop-thread-and-inbox.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [Desktop screens](../docs/SPEC.md#users-and-v1-screens), [UI and refresh](../docs/SPEC.md#ui-and-refresh)
 
@@ -17,5 +17,5 @@
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
 | Send and reply commit in the correct pod. An uncertain retry preserves UUID, request, and a single committed message. | Integration, UI | macOS desktop runs `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --test transport` for `message_retry_reuses_uuid_and_preserves_reply_parent` and `npm --prefix apps/desktop test` for **Send and reply**. |
-| Owner actions work. Workers and stale requests cannot gain owner privileges. | Integration, UI | macOS desktop runs `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --test transport` for `relay_enforces_owner_actions_after_roster_change` and `npm --prefix apps/desktop test` for **Steer and worker management**. |
-| Recovery preserves the appropriate draft, safely reports errors, and invalidates pending writes on scope changes. | Unit, UI | macOS desktop runs `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib` for `message_errors_omit_sensitive_content` and `npm --prefix apps/desktop test` for **Draft recovery and scope changes**. |
+| Owner actions work. Workers and stale requests cannot gain owner privileges. Only the bundled main WebView can invoke writes. | Integration, UI, Functional | macOS desktop runs `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --test transport` for `relay_enforces_owner_actions_after_roster_change` and `npm --prefix apps/desktop test` for **Steer and worker management**. Release IPC runs `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features custom-protocol --test ipc` for `production_ipc_is_main_webview_only`. |
+| Recovery preserves the appropriate draft, safely reports errors, and invalidates pending writes on scope changes. | Unit, UI | macOS desktop runs `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib` for `message_errors_omit_sensitive_content` and `stale_write_cannot_use_replacement_credentials`, and `npm --prefix apps/desktop test` for **Draft recovery and scope changes**. |
