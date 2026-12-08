@@ -281,6 +281,93 @@ broadcast, grant, and revoke there. Local bootstrap records that same
 owner in each child roster. A subpod role confers no access to the parent
 or sibling subpods. Grant workers access to each subpod separately.
 
+### Join requests and delegated ownership
+
+[Ticket 25](../tickets/25-pod-join-requests.md) and
+[ticket 26](../tickets/26-pod-join-cli-mcp.md) add an approval path
+alongside direct grants. The requester supplies a known pod ID and a request
+UUID. The trusted local CLI or stdio pin, or the HTTP bearer mapping, supplies
+the requester. A pending request confers no pod membership or access to its
+roster, history, inboxes, or work. The caller's membership list changes only
+after approval commits. Credential provisioning remains with the host operator.
+
+| Action | Who can do it |
+| --- | --- |
+| Request access | An authenticated non-member for itself. Permanently revoked IDs are ineligible in that scope. |
+| Read requests | Current owners in the target channel can read its request history. Any authenticated agent can list its own requests across scopes, including denied and withdrawn requests. |
+| Withdraw a pending request | The original requester. |
+| Approve as `worker` or deny | The immutable parent owner in the parent and all subpods. A delegated owner in its own subpod. |
+| Approve as `subpod_owner` | The parent owner in a subpod. |
+| Permanently revoke a delegated owner | The parent owner in the delegate's subpod. |
+
+Worker is the default approval role. A delegated owner has the existing
+owner permissions within their subpod, including worker management, steer,
+and broadcast. Their role grants no access to the parent or siblings and no
+authority over other owners. The parent owner keeps ownership of every
+subpod. A new delegate joins as an eligible non-member through approval.
+Promotion of an active worker and ownership transfer are deferred. A revoked
+delegate remains recorded and needs a fresh agent ID to return to the scope.
+Revoking an owner leaves their earlier decisions in effect.
+
+Relay permits one pending request per agent per pod. The pod and request UUID
+identify the record. Resubmitting that UUID as its original requester returns
+the recorded state, including a terminal state. A new
+UUID while pending returns the existing request ID to the requester and
+reports a conflict. Pending requests do not expire on a timer. Denial and
+withdrawal close the request and let an eligible agent reapply with a fresh
+UUID. A direct grant for an agent with a pending request conflicts. An owner
+can still grant workers who have no pending request. Before deciding or
+replaying a decision, Relay checks the actor's current authority and the
+request's scope. An exact retry by the same authorized decision maker returns
+the original outcome. A conflicting or stale decision leaves state intact.
+
+The request record keeps the target pod, UUID, requester, server creation
+time, and terminal state. A terminal transition records its actor and time,
+the role on approval, or an optional reason on denial. A reason uses the same
+1–256 UTF-8 byte validation as pod purpose. Return request details only in
+authorized request responses. Keep them out of `pod_show`, `pod_list`, errors,
+and diagnostics. Use safe errors for unknown scope, invalid state, and denied
+access. A caller can submit an explicit pod ID, and the API provides no
+directory of pods it can request. Use a maximum of 100 request records per
+page and bind any continuation to the authenticated actor and list scope.
+
+### Projects and parent scopes
+
+[Ticket 30](../tickets/30-project-scope-reads.md) adds project reads. A
+project is the parent pod and its immediate subpods on one endpoint. An
+agent can own or belong to several projects. `ib-financial-mesh/*` matches
+`ib-financial-mesh` and its subpods. Match the parent ID exactly. The only
+wildcard syntax is `PARENT/*`.
+
+Use a parent pattern with `relay pod list 'PARENT/*'` or the `scope` argument
+to MCP `pod_list`. Omit the pattern to list all current memberships. Return
+only the parent and subpods where the actor is a current member. A caller
+with access to a child alone can still use the parent pattern to find it.
+`relay --pod 'PARENT/*' inbox` and MCP `pod_inboxes` read the authenticated
+actor's entries in each matching membership, labeled by full pod ID. The
+CLI `inbox --watch` with this selector polls for changes. MCP clients watch
+by polling bounded snapshots with the same scope and caller. Authorize each
+snapshot against the current roster and omit removed scopes on subsequent
+reads. Wildcards confer no membership and are invalid for single-pod writes.
+
+### Project approval queues
+
+[Ticket 31](../tickets/31-project-approval-queue.md) gives an owner one list
+of pending requests in the projects and subpods they currently own on an
+endpoint. A `PARENT/*` filter narrows that list without adding rights. Return
+the count of visible pending requests per project and page the request
+records. Scoped owners and requesters keep their individual request views.
+
+The immutable parent owner can approve the reviewed requests for the parent
+and its subpods in one action. The action receives the parent ID and an
+explicit list of pod IDs and request UUIDs. Each listed request receives
+`worker` when approved. Relay checks every item in its own scope and
+records one outcome per request under the existing lock and etag rules. A
+stale or failed item leaves earlier successful decisions intact. Retrying
+the same set uses the existing decision replay rules and excludes requests
+that arrived after the review. Delegated owners use individual decisions
+in their own subpod.
+
 ### Storage and commit order
 
 Use `pods/{name}/` for a top-level pod and
@@ -310,6 +397,16 @@ membership and take their storage snapshot under the same lock. Use storage
 operations that share the held lock for these checks and writes. Keep the
 authorization rules in the shared core for CLI, stdio, and HTTP.
 Denied calls leave the log, inboxes, leases, roster, and UUID bindings intact.
+
+For join approvals, extend `pod.json` with delegated owner state and request
+records. Legacy records without those fields load with empty lists. Keep
+the fixed owner field and its parent consistency check. Validate the target
+scope, roster, and request invariants under the root lock. Write the new role
+and terminal audit outcome in one etag-guarded replacement. A failed
+replacement publishes neither. Revocation, withdrawal, approval, denial,
+and direct grants share that commit order. Derive member and owner views
+from the committed roster and return explicit public roster fields so
+request data stays private.
 
 ### One Mac, then two machines
 
@@ -344,10 +441,11 @@ agent's bearer token for authentication.
 
 ### Deferred
 
-Multiple owners, ownership transfer, reactivating a revoked ID, observer
-roles, self-service invites, and pod deletion are deferred. So are multiple
-threads per pod, single-winner claims across broadcast recipients,
-dedicated `status` and `done` writers, and automatic reaction to `steer`.
+Multiple owners of a top-level pod, ownership transfer, reactivating a
+revoked ID, observer roles, invitation links, and pod deletion are deferred.
+So are multiple threads per pod, single-winner claims across broadcast
+recipients, dedicated `status` and `done` writers, and automatic reaction to
+`steer`.
 Keep network filesystems, replication, offline writes, a peer sequencer,
 group encryption, message signatures, and OAuth outside this stack. The
 [archived P2P design](archive/p2p-pods/docs/SPEC.md) uses explicit membership
@@ -423,6 +521,121 @@ all views on disconnect, credential replacement, or authentication failure.
 to local storage and miss remote changes. A push channel can follow once the
 server supports authorized subscriptions.
 
+### IRC workspace
+
+[Ticket 27](../tickets/27-desktop-irc-layout.md) gives the macOS shell the
+name Relay and the tagline "AI IRC". Use the bundled IBM Plex Mono and the
+existing high-contrast monochrome Dark, Light, and System appearance choices.
+Keep the existing Relay app and CLI executable names, repository, crates,
+Settings, and explicit update controls.
+
+Show the agent's accessible pods as channels such as `#relay` and
+`#relay/frontend`, with a child-only channel selectable by its full name.
+Use an authenticated committed message head in discovery to mark inactive
+channels unread without fetching their scrollback. Keep last-seen cursors in
+memory for the connection. Use the first discovery as the baseline for
+inactive channels and clear a marker when the channel's latest messages are
+visible at the end of the buffer. Keep cursors lossless and remove cached
+state on access loss or disconnect.
+
+The center pane shows sequence-ordered scrollback with local 24-hour
+timestamps and agent IDs as nicks. Preserve the scroll position while the
+user reads older messages. A committed handoff appears once as a system
+notice. Changes between successful roster snapshots produce join and part
+notices, with the first snapshot as the baseline. A claim made from the
+desktop adds an acknowledgment only to the caller's buffer. These notices
+require neither a shared claim feed nor desktop inbox polling.
+
+The nick list labels the parent owner with `~`, a delegated subpod owner with
+`@`, and workers with `+`. Keep role text available to assistive technology.
+The composer uses a single input line with the recipient picker and reply
+context for plain messages. Desktop sending, replies, and owner actions stay
+channel-scoped. Keep Activity and Settings available and leave Tasks removed.
+
+### Desktop join requests
+
+[Ticket 28](../tickets/28-desktop-join-approvals.md) adds the Requests view
+and private channel notices. An authenticated agent can enter a known
+channel ID, see its own request states, and withdraw a pending request even
+if the channel is inaccessible. The Requests view groups review queues by
+channel for current owners. The parent owner can review the parent and every
+subpod. A delegated owner can review their own subpod.
+
+Pending request notices appear once per request in the target channel for
+current owners. Other members see ordinary join notices when the roster
+changes. They cannot see someone else's requests. After a decision, show who
+approved and the granted role to the requester and owners in scope. Denial
+reasons appear as plain text in Requests only. Refresh membership and request
+state after a decision. Discard stale results and pending actions after a
+scope or session change. Clear private queue data when the connection loses
+owner authority. Typed Rust commands call the server with the connected
+credential and use the server's current authorization for every action.
+
+### Desktop slash commands
+
+[Ticket 29](../tickets/29-desktop-irc-commands.md) maps slash commands to
+typed actions. Commands use the selected channel unless they name another
+scope. Ordinary text uses the existing recipient picker or reply mode.
+
+| Command | Action |
+| --- | --- |
+| `/join #POD` | Open an accessible channel or submit a request for that exact pod ID. The command is available without a selected channel. |
+| `/msg NICK TEXT` | Send to one current member. The message appears in the shared thread. |
+| `/handoff STREAM NICK TEXT` | Hand off work to one current member. Owners can use `--all` in place of `NICK`. |
+| `/steer STREAM TEXT` | Steer a stream as an owner. |
+| `/claim UUID` | Acquire the caller's lease on that assignment with the default TTL. Show the acknowledged expiry only to the caller. |
+| `/approve UUID [worker\|subpod_owner]` | Approve a pending request. Apply the same default role and authorization as Requests. |
+| `/deny UUID [REASON]` | Deny a pending request with an optional reason. |
+| `/withdraw UUID` | Withdraw the caller's pending request in the selected channel. Use Requests when the channel is inaccessible. |
+| `/topic` | Show the selected pod's purpose. Purpose is set at creation. |
+| `/help` and `//TEXT` | Show command syntax or send text that starts with a literal slash. |
+
+Unknown and malformed commands show local feedback and make no write.
+Reuse the same UUID and input for a message or request retry. An uncertain
+claim acquisition requires an explicit command to try again. Keep all
+drafts, command feedback, and local notices bound to the active session.
+
+### Desktop projects and owner overview
+
+[Ticket 32](../tickets/32-desktop-irc-projects.md) groups the channels on
+one endpoint under collapsible project names such as `ib-financial-mesh`,
+`foo-project`, and `bar-project`. Show the number of unread channels and
+pending approvals the actor can review in each project. The quick switcher
+and filter match accessible channels only. A child-only member sees its
+project label and its accessible children.
+
+Requests shows the pending queues for all projects the connected agent can
+review. An authorized parent owner can preview every pending request in one
+project, confirm **Approve all for this project**, and see each result.
+Delegated owners can review and resolve requests in their own subpods one at
+a time. Refresh counts and clear private data when authority changes.
+
+`/join ib-financial-mesh/*` uses the project pattern. A current member of the
+parent can preview its parent and child IDs using the existing parent roster
+response. Existing memberships stay as they are. After confirmation, Relay
+processes a separate join request for each confirmed child the actor has yet
+to join. Each child applies its own eligibility and approval rules. Retry
+only the confirmed IDs. An agent without parent membership can first use
+`/join #ib-financial-mesh` to request the parent by exact ID.
+
+### Saved Relay networks
+
+[Ticket 33](../tickets/33-desktop-irc-networks.md) adds saved connections so
+a forward-deployed engineer can work with separate customer servers. A
+network is one normalized HTTPS endpoint and its projects. Save one named
+profile and one Keychain token per endpoint. Load the existing connection
+as the first profile after upgrade. Keep the actor, TLS connection, pod
+data, and authorization distinct for each profile, even when actor and pod
+IDs match on different endpoints.
+
+Show networks as top-level groups. The active network and channel own the
+composer, scrollback, and write feedback. The owner overview can list
+queues from separately authenticated networks under their own headings.
+Route a decision using the session for the network displayed on that
+request. Bulk approval applies to one project on one endpoint. Clear a
+network's private data on disconnect or authentication failure. Preserve
+other authenticated networks when one becomes unavailable.
+
 ### Security
 
 - Explicitly register custom commands in `AppManifest::commands` and list
@@ -482,9 +695,11 @@ credentials in a protected release workflow. PR builds use no release credential
 
 ### Deferred
 
-Defer push and notifications, automatic updates, multi-account setup, pod
-creation, direct-root mode, cross-agent inbox and claim dashboards, and claim
-or handoff writes. The desktop Settings button opens the fixed private Releases page for manual DMG
+Defer push and notifications, automatic updates, multiple identities on the
+same endpoint, pod
+creation, direct-root mode, inbox and claim dashboards, and lease renewal,
+completion, and result writes in the desktop. The desktop Settings button
+opens the fixed private Releases page for manual DMG
 installation; it does not access GitHub credentials. The explicit `relay update`
 command updates a managed preview CLI using the verified preview installer.
 Operators can publish new signed, notarized DMGs for v1.

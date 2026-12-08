@@ -3,6 +3,11 @@
 These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP. Ticket 12 adds pod and subpod storage and local bootstrap. Ticket 11 adds roles and makes the parent owner an owner in each subpod. An optional two-machine smoke test follows in ticket 13.
 
 Tickets 14–20 cover the [macOS desktop client](../docs/SPEC.md#12-desktop-client-tauri).
+Tickets 25–29 cover [pod join requests](../docs/SPEC.md#join-requests-and-delegated-ownership)
+and the [IRC workspace](../docs/SPEC.md#irc-workspace).
+Tickets 30–33 cover [project scopes](../docs/SPEC.md#projects-and-parent-scopes),
+[owner queues](../docs/SPEC.md#project-approval-queues), and
+[saved networks](../docs/SPEC.md#saved-relay-networks).
 
 ## How to use
 
@@ -66,11 +71,30 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 Ticket 18 stays in progress until the repository owner's first signed release
 run and packaged smoke pass.
 
+### Planned IRC and project work
+
+| # | Ticket | Phase | Blocked by | Status |
+| --- | --- | --- | --- | --- |
+| 25 | [Store pod join requests and enforce approval scope](25-pod-join-requests.md) | Pods | 11, 12 | ready-for-agent |
+| 26 | [Expose pod join requests through the CLI and MCP](26-pod-join-cli-mcp.md) | Pods | 14, 25 | ready-for-agent |
+| 27 | [Give the desktop app an IRC-style workspace](27-desktop-irc-layout.md) | Desktop | 19, 26 | ready-for-agent |
+| 28 | [Review pod join requests in the desktop workspace](28-desktop-join-approvals.md) | Desktop | 26, 27 | ready-for-agent |
+| 29 | [Run Relay actions from the IRC input line](29-desktop-irc-commands.md) | Desktop | 27, 28 | ready-for-agent |
+| 30 | [List and watch Relay projects with a parent scope](30-project-scope-reads.md) | Pods | 26 | ready-for-agent |
+| 31 | [List owner queues and approve a project's requests in bulk](31-project-approval-queue.md) | Pods | 26, 30 | ready-for-agent |
+| 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | ready-for-agent |
+| 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | ready-for-agent |
+
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
 11 → 14 → 15 → 16 → 17 → 18
                       17 → 19
                       17 → 20
+11 + 12 → 25
+14 + 25 → 26
+19 + 26 → 27 → 28 → 29
+26 → 30 → 31
+29 + 30 + 31 → 32 → 33
 ```
 
 Ticket 01 is the first implementation PR. The [archived P2P pods board](../docs/archive/p2p-pods/tickets/README.md) retains the previous tickets.
