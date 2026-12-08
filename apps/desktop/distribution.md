@@ -1,0 +1,203 @@
+# macOS distribution and packaged smoke
+
+## Install or update Relay
+
+Relay supports macOS 14 and later on Apple Silicon and Intel. Get the DMG from
+the release operator. Open it, drag Relay into Applications, eject the image,
+and open Relay from Applications. A signed release is Developer ID signed
+and notarized and opens through Gatekeeper. To verify a signed download before
+opening it, run `xcrun stapler validate /path/to/Relay.dmg`. After copying the
+app, run `spctl --assess --type execute --verbose=2 /Applications/Relay.app`.
+
+For an unsigned test build, download the `relay-macos-universal-unsigned`
+artifact from the intended GitHub CI run and extract its DMG. Confirm the run
+belongs to the intended commit. After copying Relay into Applications, try
+Control-clicking (right-clicking) the app in Finder and choosing **Open**.
+On current macOS versions, after the first blocked launch, use **System
+Settings → Privacy & Security → Open Anyway** and approve the prompt. If
+Finder continues to refuse the test build and you have verified its
+provenance, you can remove the quarantine attribute from this copy only with
+`xattr -dr com.apple.quarantine /Applications/Relay.app`, then open it again.
+[Apple guidance for opening apps](https://support.apple.com/en-us/102445)
+
+To update, quit Relay and replace Relay.app in Applications from the new DMG.
+Reopen it, choose **Reconnect** with a blank token, and confirm the expected actor. macOS may ask
+for Keychain access when the signing identity changes. If necessary, allow
+the verified copy to read the Relay item or select **Forget connection** and
+enter the token again. Relay does not update itself.
+
+## Connect to a Relay HTTPS host
+
+Use a dedicated Relay root for the agents and their pods. Generate a
+different random token for every agent, store only the SHA-512 digests on the
+server, and give each agent their raw token through a private channel.
+Follow [Relay's bearer-token format and rotation instructions](../../README.md#streamable-http-with-bearer-tokens).
+For a remote host, use a PEM certificate chain that macOS trusts and that
+covers the hostname in the app's HTTPS URL. Restrict the private key and
+token mapping to the Relay operator.
+
+```sh
+relay --root "$RELAY_ROOT" mcp --http --bind 192.0.2.10 --port 8443 \
+  --allow-host relay.example.com --token-file "$relay_private/tokens" \
+  --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem
+```
+
+Substitute the server's bind IP and actual DNS name. Enter
+`https://relay.example.com:8443/mcp` with the matching hostname in Relay.
+Native TLS uses TLS 1.3 and prefers hybrid `X25519MLKEM768` with a verified
+classical fallback. [Relay native TLS setup](../../README.md#native-tls)
+
+### Run a local HTTPS fixture on one Mac
+
+Use a fresh root and OpenSSL 3.5 or later. Keep this shell open for the smoke.
+The fixture uses a two-day local CA and a certificate for `localhost`.
+
+```sh
+relay_private=$(mktemp -d)
+(
+  set -e
+  umask 077
+  cd "$relay_private"
+  openssl req -x509 -newkey rsa:2048 -noenc -days 2 \
+    -subj '/CN=Relay Desktop Smoke CA' \
+    -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -keyout ca.key -out ca.pem
+  openssl req -new -newkey rsa:2048 -noenc -subj '/CN=localhost' \
+    -keyout server.key -out server.csr
+  cat > server.ext <<'EXT'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:localhost
+EXT
+  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+    -days 2 -extfile server.ext -out server.pem
+  for actor in smoke-owner smoke-worker; do
+    openssl rand -hex 32 > "$actor.token"
+    tr -d '\n' < "$actor.token" | openssl dgst -sha512 -r |
+      awk -v actor="$actor" '{print $1, actor}' >> tokens
+  done
+)
+```
+
+Add the temporary CA to your login Keychain with SSL trust for `localhost`.
+Approve the macOS authorization prompt as the logged-in user and verify that
+macOS accepts the server certificate before opening Relay.
+
+```sh
+security add-trusted-cert -r trustRoot -p ssl -s localhost \
+  -k "$HOME/Library/Keychains/login.keychain-db" "$relay_private/ca.pem"
+security verify-cert -p ssl -s localhost -c "$relay_private/server.pem"
+```
+
+Seed a parent and subpod, grant the worker access to both, and create an
+active lease in the subpod. The CLI pins identity through `RELAY_AGENT` for
+this local bootstrap. HTTPS derives identity from the bearer token.
+
+```sh
+fixture_root="$relay_private/root"
+owner() { RELAY_AGENT=smoke-owner relay --root "$fixture_root" "$@"; }
+worker() { RELAY_AGENT=smoke-worker relay --root "$fixture_root" "$@"; }
+owner pod create smoke --purpose 'Packaging smoke'
+owner pod create smoke/lane --purpose 'Packaging smoke lane'
+owner --pod smoke pod grant smoke-worker
+owner --pod smoke/lane pod grant smoke-worker
+message_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
+owner --pod smoke/lane send --id "$message_id" --to smoke-worker --body 'Smoke assignment'
+worker --pod smoke/lane claim --id "$message_id" --ttl 60
+relay --root "$fixture_root" mcp --http --port 18443 \
+  --token-file "$relay_private/tokens" --tls-cert "$relay_private/server.pem" \
+  --tls-key "$relay_private/server.key" &
+relay_pid=$!
+```
+
+Use `https://localhost:18443/mcp`. To confirm that native Relay can negotiate
+hybrid TLS 1.3, run the following and look for successful verification and
+`X25519MLKEM768`.
+
+```sh
+openssl s_client -brief -connect localhost:18443 -servername localhost \
+  -CAfile "$relay_private/ca.pem" -verify_hostname localhost -verify_return_error \
+  -tls1_3 -groups X25519MLKEM768 </dev/null
+```
+
+## Packaged macOS smoke
+
+Mount the DMG, copy Relay.app out, and run that copy. Use a signed release
+candidate for release sign-off and the unsigned CI DMG while signing setup
+is pending. Use the fixture or equivalent dedicated test pods and HTTPS
+credentials. For the local fixture you can paste a token without displaying
+it by running `tr -d '\n' < "$relay_private/smoke-worker.token" | pbcopy`
+and clearing the clipboard after pasting with `pbcopy </dev/null`. Substitute
+`smoke-owner.token` when switching to the owner.
+
+1. **Connect and restore.** Enter the HTTPS endpoint and worker token. Confirm
+   the displayed actor, the parent and subpod, and their worker roles. Quit
+   Relay and reopen the same installed copy. Confirm the saved endpoint
+   appears. Choose **Reconnect** with a blank token and verify that the
+   actor and pods reappear. If Keychain prompts, approve access
+   for this copy and confirm that Relay resumes.
+2. **Worker reads and writes.** Select `smoke/lane`. Read the seeded thread
+   message and verify that the worker inbox shows an active lease, the worker
+   as holder, and an expiry. Send to `smoke-owner`, reply to the seeded
+   message, and verify both thread entries appear.
+3. **Forget.** Choose **Forget connection**, quit and reopen Relay. Confirm
+   setup is empty. Enter the same endpoint with a blank token and confirm
+   Relay requires a token.
+4. **Owner reads and writes.** Enter the owner token and confirm owner roles
+   on both pods. In `smoke/lane`, verify the worker's send and reply in the
+   thread, then use **Steer a stream** with stream `smoke-stream`. Verify
+   the steer appears in the thread. Grant `smoke-observer` and confirm the
+   roster shows it as active. Select **Revoke smoke-worker** and confirm
+   permanent revocation.
+5. **Worker loses access.** Forget the owner connection and reconnect using
+   the original worker token. Choose **Refresh**. Confirm `smoke` stays in
+   the worker's list, `smoke/lane` is gone, and its thread, inbox, and write
+   controls are unavailable. With a host reachable by both Macs, keep the
+   worker view open on a second Mac during revocation and confirm **Refresh**
+   clears the already selected subpod.
+6. **Record and clean up.** Record the DMG variant, macOS version,
+   architectures and step outcomes. Redact endpoint details, credentials,
+   and message and result bodies before sharing screenshots or output.
+   Forget the test connection, quit Relay, stop the fixture, and remove its
+   trust setting, CA certificate and temporary files.
+
+```sh
+kill "$relay_pid"
+security remove-trusted-cert "$relay_private/ca.pem"
+ca_sha256=$(openssl x509 -in "$relay_private/ca.pem" -noout -fingerprint -sha256 |
+  cut -d= -f2 | tr -d ':')
+security delete-certificate -Z "$ca_sha256" "$HOME/Library/Keychains/login.keychain-db"
+rm -rf "$relay_private"
+```
+
+## Enable signed releases
+
+In GitHub **Settings → Environments**, configure `release`. Add at least one
+**Required reviewer**, disallow administrator bypass, and restrict
+deployment branches to `main`. Enable **Prevent self-review** when another
+reviewer is available. The workflow fails before signing if it cannot verify
+that the reviewer rule exists. The private repository needs a GitHub plan that
+supports environment required reviewers. [GitHub environment protections](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+Create these six secrets in the **release environment**.
+
+| Secret | How to create it |
+| --- | --- |
+| `APPLE_CERTIFICATE` | Create a **Developer ID Application** certificate using the Apple Developer account and a Mac that holds the matching private key. Import the certificate into Keychain Access, select the identity under **My Certificates**, and export the certificate and private key as a password-protected `.p12`. Base64-encode the file with `base64 -i DeveloperIDApplication.p12` and store the encoded text. [Create a Developer ID certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) |
+| `APPLE_CERTIFICATE_PASSWORD` | Use the password chosen when exporting the `.p12`. |
+| `APPLE_TEAM_ID` | Copy the ten-character **Team ID** from **Membership details** in the Apple Developer account. [Find the Team ID](https://developer.apple.com/help/account/manage-your-team/locate-your-team-id/) |
+| `APPLE_API_KEY` | In App Store Connect **Users and Access → Integrations → App Store Connect API**, create a **Team Key** with the Developer role and copy its Key ID. [Apple team API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api) |
+| `APPLE_API_ISSUER` | Copy the Issuer ID above the App Store Connect team keys table. |
+| `APPLE_API_KEY_P8` | Download the team API key once and store the full `.p8` file contents, including the header and footer. |
+
+After the workflow reaches `main`, choose **Actions → macOS release → Run
+workflow** on `main` and approve its deployment through GitHub. The job
+signs the universal app with the hardened runtime, signs and notarizes the
+DMG, staples it, and checks both slices, the signature, Gatekeeper
+assessment, and the staple. Download `relay-macos-universal-signed` from the
+successful run. Run the packaged smoke before distributing the DMG to the
+team. If Apple rejects the submission, inspect the notarization history and
+submission log with `xcrun notarytool history` and `xcrun notarytool log` using
+your team credentials. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)

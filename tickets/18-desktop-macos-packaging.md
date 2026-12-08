@@ -4,7 +4,7 @@
 
 **Blocked by:** [17 (Desktop messaging and owner actions)](17-desktop-messaging-and-owner-actions.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [Build, distribution, and verification](../docs/SPEC.md#build-distribution-and-verification)
 
@@ -16,6 +16,6 @@
 
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
-| The artifact has both architectures, release signing, notarization, and a valid staple. | — | macOS desktop **Universal DMG** runs `npm --prefix apps/desktop run tauri -- build --target universal-apple-darwin --bundles dmg` and inspects both slices with `lipo -archs`. Protected release **Verify macOS distribution** checks `codesign --verify --deep --strict` and `spctl --assess --type execute` on the app and `xcrun stapler validate` on the DMG. |
-| The packaged app connects, restores, and forgets credentials on macOS. | — | Manual **Packaged macOS smoke**, connection step. Start from the signed DMG and use the documented Relay HTTPS and Keychain flow. |
-| The packaged app supports the planned member and owner workflows and reflects revocation. | — | Manual **Packaged macOS smoke**, owner and worker steps. Seed a pod and its subpod with the CLI, exercise writes and an existing lease through the packaged app, and verify revocation using the worker's existing token. |
+| The artifact has both architectures, release signing, notarization, and a valid staple. | — | macOS desktop **Universal DMG** runs `npm --prefix apps/desktop run tauri -- build --ci --target universal-apple-darwin --bundles dmg --no-sign -- --locked` and checks the mounted app with `lipo -archs` and `lipo -verify_arch arm64 x86_64`. Protected **macOS release** runs **Sign app and disk image**, **Notarize and staple the DMG**, and **Verify macOS distribution** for `codesign --verify --deep --strict --all-architectures`, `spctl --assess`, and `xcrun stapler validate` before artifact upload. |
+| The packaged app connects, restores, and forgets credentials on macOS. | — | Manual [**Packaged macOS smoke**](../apps/desktop/distribution.md#packaged-macos-smoke), **Connect and restore** and **Forget**. Use an unsigned build while signing setup is pending and a signed DMG before distribution. |
+| The packaged app supports the planned member and owner workflows and reflects revocation. | — | Manual [**Packaged macOS smoke**](../apps/desktop/distribution.md#packaged-macos-smoke), **Worker reads and writes**, **Owner reads and writes**, and **Worker loses access**. Seed the pod, subpod, and active lease with the CLI. Use the original worker token after revocation. |

@@ -68,3 +68,21 @@ jobs:
         run: |
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib --test transport
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features custom-protocol --test ipc
+      - name: Universal DMG
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm --prefix apps/desktop run tauri -- build --ci --target universal-apple-darwin --bundles dmg --no-sign -- --locked
+          dmgs=(apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          test "${#dmgs[@]}" -eq 1
+          mount=$(mktemp -d)
+          hdiutil attach "${dmgs[0]}" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          binary="$mount/Relay.app/Contents/MacOS/relay-desktop"
+          lipo -archs "$binary"
+          lipo -verify_arch arm64 x86_64 "$binary"
+      - name: Upload unsigned macOS DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: relay-macos-universal-unsigned
+          path: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
