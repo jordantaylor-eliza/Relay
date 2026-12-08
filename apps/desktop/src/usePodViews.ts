@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, type InboxItem, type PodList, type Roster, type ThreadMessage } from "./ipc";
+import { errorMessage, type PodList, type Roster, type ThreadMessage } from "./ipc";
 
 const pollInterval = 5_000;
 const maxInterval = 60_000;
 
-export type PodDetails = { thread: ThreadMessage[]; inbox: InboxItem[]; roster: Roster };
+export type PodDetails = { thread: ThreadMessage[]; roster: Roster };
 
 export function usePodViews(
   initial: PodList,
@@ -84,11 +84,9 @@ export function usePodViews(
           const after = thread.at(-1)?.seq;
           const added = await invoke<ThreadMessage[]>("read_thread", { pod: target, after });
           if (!current() || !foreground()) return;
-          const inbox = await invoke<InboxItem[]>("read_inbox", { pod: target });
-          if (!current() || !foreground()) return;
           if (added.length) thread = [...thread, ...added];
           hasDetails = true;
-          setDetails({ roster, thread, inbox });
+          setDetails({ roster, thread });
           setFresh(true);
         }
         interval = pollInterval;

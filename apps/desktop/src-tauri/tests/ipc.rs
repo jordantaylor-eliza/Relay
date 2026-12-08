@@ -63,7 +63,7 @@ fn production_ipc_is_main_webview_only() {
     assert!(!csp.contains("unsafe-inline"));
 
     assert!(invoke(&main, bundled, "disconnect").is_ok());
-    for command in ["read_pod", "read_thread", "read_inbox"] {
+    for command in ["read_pod", "read_thread"] {
         assert_eq!(
             invoke_with(&main, bundled, command, json!({"pod": "project/child"})).unwrap_err(),
             "disconnected"
@@ -143,6 +143,7 @@ fn production_ipc_is_main_webview_only() {
     for command in [
         "plugin:window|close",
         "plugin:event|listen",
+        "read_inbox",
         "generic_mcp",
         "get_token",
     ] {

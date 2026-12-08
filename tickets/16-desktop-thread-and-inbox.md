@@ -14,6 +14,8 @@
 
 ## Verification
 
+These are historical checks from the completed ticket. [Ticket 22](22-remove-desktop-tasks.md) removes the desktop inbox view and supersedes the inbox-related test names below.
+
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
 | Selected thread and roster read correctly, with lossless incremental cursors and plain-text rendering. | Unit, Integration, UI | macOS desktop runs `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib --test transport` for `thread_cursor_round_trips_full_u64` and the roster and cursor checks in `inbox_reads_the_token_actors_selected_pod`. `npm --prefix apps/desktop test` runs **Pod thread and roster**. |

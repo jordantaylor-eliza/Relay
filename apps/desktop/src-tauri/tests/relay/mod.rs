@@ -170,7 +170,7 @@ async fn relay_mcp_handshake_checks_tools_and_reads_actor() {
 
 // Ticket 16 ACs 1–3, integration through the real CLI and Relay HTTPS server.
 #[tokio::test]
-async fn inbox_reads_the_token_actors_selected_pod() {
+async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     const ID: &str = "08e7e094-1c1a-4b96-a7c5-211927c9d68d";
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
@@ -216,7 +216,6 @@ async fn inbox_reads_the_token_actors_selected_pod() {
     let app = peer.connect_as(TOKEN);
     app.initialize().await.unwrap();
     let child = PodId::try_from(CHILD.to_owned()).unwrap();
-    let parent = PodId::try_from("project".to_owned()).unwrap();
 
     let roster = serde_json::to_value(app.read_pod(&child).await.unwrap()).unwrap();
     assert_eq!(
@@ -235,47 +234,6 @@ async fn inbox_reads_the_token_actors_selected_pod() {
     let delta = serde_json::to_value(app.read_thread(&child, Some(after)).await.unwrap()).unwrap();
     assert_eq!(delta, json!([thread[1]]));
 
-    async fn child_inbox(app: &RelayClient, child: &PodId) -> Value {
-        let entries = app.read_inbox(child).await.unwrap();
-        assert_eq!(entries.len(), 1);
-        let entry = serde_json::to_value(entries.into_iter().next().unwrap()).unwrap();
-        assert_eq!(entry["message"]["id"], ID);
-        entry
-    }
-    let entry = child_inbox(&app, &child).await;
-    assert!(entry["lease"].is_null());
-    assert!(entry["lastResult"].is_null());
-    run(&root, "worker-1", &["--pod", CHILD, "claim", "--id", ID]).await;
-    run(
-        &root,
-        "worker-1",
-        &[
-            "--pod", CHILD, "claim", "write", "--id", ID, "--epoch", "1", "--body", "Tested",
-        ],
-    )
-    .await;
-    let active = child_inbox(&app, &child).await;
-    assert_eq!(active["lease"]["state"], "active");
-    assert_eq!(active["lease"]["holder"], "worker-1");
-    let expiry = active["lease"]["expiresAt"].as_str().unwrap();
-    run(
-        &root,
-        "worker-1",
-        &[
-            "--pod", CHILD, "claim", "complete", "--id", ID, "--epoch", "1",
-        ],
-    )
-    .await;
-    let released = child_inbox(&app, &child).await;
-    assert_eq!(
-        released["lease"],
-        json!({"state": "released", "expiresAt": expiry, "holder": null})
-    );
-    assert_eq!(
-        released["lastResult"],
-        json!({"holder": "worker-1", "body": "Tested"})
-    );
-
     run(
         &root,
         "owner",
@@ -290,19 +248,10 @@ async fn inbox_reads_the_token_actors_selected_pod() {
         app.read_thread(&child, None).await.err(),
         Some(ConnectionError::AccessDenied)
     );
-    assert_eq!(
-        app.read_inbox(&child).await.err(),
-        Some(ConnectionError::AccessDenied)
-    );
     let remaining = serde_json::to_value(app.list_pods().await.unwrap()).unwrap();
     assert_eq!(
         remaining["pods"],
         json!([{"id": "project", "role": "worker", "purpose": null}])
-    );
-    let parent_inbox = serde_json::to_value(app.read_inbox(&parent).await.unwrap()).unwrap();
-    assert_eq!(
-        parent_inbox[0]["message"]["content"]["body"],
-        "Parent assignment"
     );
 }
 
@@ -320,7 +269,6 @@ async fn message_retry_reuses_uuid_and_preserves_reply_parent() {
     .await;
     let relay = serve(&root).await;
     let worker = relay.connect_as(TOKEN);
-    let owner = relay.connect_as(OWNER_TOKEN);
     let pod = PodId::try_from(CHILD.to_owned()).unwrap();
     let parent = Uuid::new_v4();
     let reply_id = Uuid::new_v4();
@@ -421,10 +369,8 @@ async fn message_retry_reuses_uuid_and_preserves_reply_parent() {
     assert_eq!(thread[0]["from"], "worker-1");
     assert_eq!(thread[1]["id"], json!(reply_id));
     assert_eq!(thread[1]["content"]["replyTo"], json!(parent));
-    assert_eq!(owner.read_inbox(&pod).await.unwrap().len(), 2);
     let other = PodId::try_from("project".to_owned()).unwrap();
     assert!(worker.read_thread(&other, None).await.unwrap().is_empty());
-    assert!(owner.read_inbox(&other).await.unwrap().is_empty());
 }
 
 // Ticket 17 AC 2, integration
@@ -495,6 +441,4 @@ async fn relay_enforces_owner_actions_after_roster_change() {
     assert_eq!(thread[0]["from"], "owner");
     assert_eq!(thread[0]["content"]["stream"], "build");
     assert_eq!(thread[0]["content"]["type"], "steer");
-    assert_eq!(replacement.read_inbox(&pod).await.unwrap().len(), 1);
-    assert!(owner.read_inbox(&pod).await.unwrap().is_empty());
 }

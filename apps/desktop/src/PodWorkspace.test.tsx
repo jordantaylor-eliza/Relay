@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "./App";
-import type { InboxItem, PodList, ThreadMessage } from "./ipc";
+import type { PodList, ThreadMessage } from "./ipc";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -57,7 +57,6 @@ function stub(overrides: CommandMocks = {}) {
       workers: [{ agent: "worker-1", state: "active" }, { agent: "former-worker", state: "revoked" }],
     }),
     read_thread: (args?: InvokeArgs) => args && "after" in args && args.after ? [] : [message],
-    read_inbox: () => [],
     ...overrides,
   };
   ipc.mockImplementation(async (command, args) => {
@@ -129,40 +128,6 @@ describe("Pod thread and roster", () => {
   });
 });
 
-// Ticket 16 AC 2, UI
-describe("Inbox lease changes", () => {
-  test("replaces the existing entry with the latest holder, expiry, state and result", async () => {
-    let entry: InboxItem = { message: event, lease: null, lastResult: null };
-    stub({ read_inbox: () => [entry] });
-    const container = await showApp();
-    await click(childButton);
-    await click("Tasks");
-    expect(region("Inbox").getByText("unclaimed")).toBeTruthy();
-    const expiresAt = "2026-12-07T00:15:00Z";
-    entry = {
-      ...entry,
-      lease: { state: "active", holder: "worker-1", expiresAt },
-      lastResult: { holder: "worker-1", body: "<script>result</script>" },
-    };
-    await advance(5_000);
-    expect(region("Inbox").getByText("active")).toBeTruthy();
-    expect(region("Inbox").getByText(expiresAt)).toBeTruthy();
-    expect(region("Inbox").getByText("worker-1")).toBeTruthy();
-    expect(region("Inbox").getByText("<script>result</script>")).toBeTruthy();
-    expect(container.querySelector("script")).toBeNull();
-    entry = { ...entry, lease: { state: "expired", holder: "worker-1", expiresAt } };
-    await advance(5_000);
-    expect(region("Inbox").getByText("expired")).toBeTruthy();
-    entry = { ...entry, lease: { state: "released", holder: null, expiresAt } };
-    await advance(5_000);
-    expect(region("Inbox").getByText("released")).toBeTruthy();
-    expect(region("Inbox").getByText("None")).toBeTruthy();
-    expect(region("Inbox").getByText("Last result from worker-1")).toBeTruthy();
-    expect(region("Inbox").getAllByRole("listitem")).toHaveLength(1);
-    expect(calls("read_inbox")).toEqual(Array(4).fill(["read_inbox", { pod: child }]));
-  });
-});
-
 // Ticket 16 AC 3, UI
 describe("Refresh and access changes", () => {
   test("pauses on blur and when hidden, then refreshes immediately in the foreground", async () => {
@@ -179,10 +144,10 @@ describe("Refresh and access changes", () => {
     expect(calls("list_pods")).toHaveLength(1);
     visibility.mockReturnValue("visible");
     await act(async () => { fireEvent(document, new Event("visibilitychange")); });
-    expect(calls("read_inbox")).toHaveLength(2);
+    expect(calls("read_thread")).toHaveLength(2);
     fireEvent(window, new Event("blur"));
     await act(async () => { fireEvent(window, new Event("focus")); });
-    expect(calls("read_inbox")).toHaveLength(3);
+    expect(calls("read_thread")).toHaveLength(3);
   });
 
   test("backs off with stale data, then resets to five seconds after success", async () => {
@@ -223,16 +188,16 @@ describe("Refresh and access changes", () => {
     expect(region("Thread").getByText(event.content.body)).toBeTruthy();
     expect(screen.queryByText(message.content.body)).toBeNull();
     expect(calls("list_pods")).toHaveLength(2);
-    expect(calls("read_inbox")).toEqual([["read_inbox", { pod: other }]]);
+    expect(calls("read_thread").at(-1)).toEqual(["read_thread", { pod: other, after: undefined }]);
   });
 
   test.each(["list", "selected read"])("clears a revoked selection reported by the %s", async (source) => {
     let revoked = false;
     stub({
       list_pods: () => revoked && source === "list" ? { ...listing, pods: listing.pods.slice(0, 1) } : listing,
-      read_inbox: () => {
+      read_pod: () => {
         if (revoked && source === "selected read") throw "accessDenied";
-        return [];
+        return { id: child, owner: "owner-1", workers: [] };
       },
     });
     await showApp();
@@ -241,7 +206,7 @@ describe("Refresh and access changes", () => {
     revoked = true;
     await advance(5_000);
     expect(screen.getByRole("alert").textContent).toBe("You no longer have access to this pod.");
-    for (const name of ["Thread", "Roster", "Inbox"]) {
+    for (const name of ["Thread", "Roster"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
     expect(screen.queryByRole("button", { name: childButton })).toBeNull();
@@ -250,9 +215,9 @@ describe("Refresh and access changes", () => {
 
   test("clears all views and stops refreshing when Relay rejects authentication", async () => {
     let unauthorized = false;
-    stub({ read_inbox: () => {
+    stub({ read_thread: () => {
       if (unauthorized) throw "authentication";
-      return [];
+      return [message];
     } });
     await showApp();
     await click(childButton);
@@ -260,7 +225,7 @@ describe("Refresh and access changes", () => {
     unauthorized = true;
     await advance(5_000);
     expect(screen.getByRole("alert").textContent).toBe("Relay rejected the token.");
-    for (const name of ["Pods", "Thread", "Roster", "Inbox"]) {
+    for (const name of ["Pods", "Thread", "Roster"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
     await advance(30_000);
@@ -287,7 +252,7 @@ describe("Refresh and access changes", () => {
     expect(calls("read_thread")).toHaveLength(2);
     await click("Settings");
     await click("Disconnect");
-    for (const name of ["Pods", "Thread", "Roster", "Inbox"]) {
+    for (const name of ["Pods", "Thread", "Roster"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
     await click("Reconnect");
@@ -489,10 +454,9 @@ describe("Desktop workspace navigation", () => {
     expect(screen.getByRole("button", { name: childButton, pressed: true })).toBeTruthy();
   });
 
-  test("opens activity, tasks, roster, and settings without discarding the selected draft", async () => {
+  test("opens activity, roster, and settings without discarding the selected draft", async () => {
     stub({
       read_thread: () => [message, event],
-      read_inbox: () => [{ message, lease: null, lastResult: null }],
     });
     await showApp();
     await click(childButton);
@@ -500,8 +464,8 @@ describe("Desktop workspace navigation", () => {
     await click("Activity");
     expect(region("Activity").getByText(event.content.body)).toBeTruthy();
     expect(region("Activity").queryByText(message.content.body)).toBeNull();
-    await click("Tasks");
-    expect(region("Inbox").getByText("unclaimed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
+    expect(calls("read_inbox")).toHaveLength(0);
     await click("Roster");
     expect(region("Roster").getByText("owner-1")).toBeTruthy();
     await click("Settings");

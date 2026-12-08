@@ -15,7 +15,7 @@ use tauri::{Builder, Runtime, State, WebviewWindowBuilder, webview::NewWindowRes
 use tokio::sync::Mutex;
 use transport::{ConnectionError, Endpoint, PodList, RelayClient};
 use uuid::Uuid;
-use views::{InboxItem, PodId, Roster, ThreadCursor, ThreadMessage};
+use views::{PodId, Roster, ThreadCursor, ThreadMessage};
 use zeroize::Zeroizing;
 
 struct Connection {
@@ -189,18 +189,6 @@ async fn read_thread(
         .lock()
         .await
         .call(async |session| session.client.read_thread(&pod, after).await)
-        .await
-}
-
-#[tauri::command]
-async fn read_inbox(
-    state: State<'_, Mutex<Connection>>,
-    pod: PodId,
-) -> Result<Vec<InboxItem>, ConnectionError> {
-    state
-        .lock()
-        .await
-        .call(async |session| session.client.read_inbox(&pod).await)
         .await
 }
 

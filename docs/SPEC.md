@@ -126,7 +126,7 @@ Stack PR 01 on `main` and each later PR on its predecessor. Use plain GitHub pul
 | 13 (optional) | Two-machine pod smoke test | A remote worker claims and completes work over verified HTTPS. The owner sees the worker’s reply on the host. |
 | 14 | Authenticated pod discovery | MCP returns the caller's identity and current pod memberships, including access to a subpod without its parent. |
 | 15 | Desktop connection and pod list | The macOS app connects over verified HTTPS, stores the token in Keychain, and shows the authenticated actor's pods. |
-| 16 | Desktop thread and inbox | Members follow pod activity, read their own inbox and its claim state, and see membership changes on refresh. |
+| 16 | Desktop thread and inbox | Originally added activity, inbox claim state, and membership refresh; ticket 22 removes the desktop inbox view. |
 | 17 | Desktop messaging and owner actions | Members send and reply. Owners steer and manage workers under the existing server rules. |
 | 18 | macOS packaging and smoke test | A signed, notarized universal build completes the owner and worker smoke test against a real Relay server. |
 
@@ -359,14 +359,13 @@ host.
 ### Users and v1 screens
 
 Give pod owners a macOS app to watch lanes and outcomes, follow stream activity,
-steer work, and grant or revoke workers. Workers can follow the conversation,
-read their assignments, and send or reply to current pod members.
+steer work, and grant or revoke workers. Workers can follow the conversation and send or reply to current pod members.
+Agents read assignments and manage claims through the CLI or MCP.
 
 | Screen | v1 behavior |
 | --- | --- |
 | Connection | Configure one Relay HTTPS endpoint and bearer token. Show the agent ID returned by the server, connection state, and reconnect or forget controls. |
 | Pods and thread | List accessible pods and subpods with their purpose and the caller's role. Select a pod, follow its shared thread and stream events, and send or reply. An owner can steer a named stream. |
-| Inbox | Read the connected agent's inbox in the selected pod. Show each entry's lease holder, expiry, and state (unclaimed, active, expired, or released) and any last recorded result. |
 | Roster | Show the owner and workers for the selected pod. Owners can grant a worker by agent ID or confirm a permanent revocation. Credential provisioning and token rotation stay with the host operator. |
 
 ### Transport and identity
@@ -409,15 +408,14 @@ IPC commands specific to the app's workflows. [Tauri Vite setup](https://v2.taur
 | IPC commands | Rust backend responsibility |
 | --- | --- |
 | `connect`, `connection_status`, `disconnect`, `forget_connection` | Validate the endpoint, manage its Keychain credential and connection, and return safe status and server-supplied identity. |
-| `list_pods`, `read_pod`, `read_thread`, `read_inbox` | Call `pod_list`, `pod_show`, `thread`, and `inbox`. Decode Relay's JSON results into typed view data and keep thread sequence cursors lossless across IPC. |
+| `list_pods`, `read_pod`, `read_thread` | Call `pod_list`, `pod_show`, and `thread`. Decode Relay's JSON results into typed view data and keep thread sequence cursors lossless across IPC. |
 | `send`, `reply`, `steer`, `grant_worker`, `revoke_worker` | Validate inputs and call the corresponding typed Relay tools. For message writes, reuse the same UUID and unchanged request if the outcome of a write is uncertain. |
 
 Poll the selected views and the caller's pod list while the window is in the
 foreground. Start at five seconds between completed polls, back off on
 transport errors, and refresh immediately on focus, pod selection, explicit
 refresh, or a successful write. Use the thread's exclusive `after` cursor to
-append only new messages. Reread inbox entries to pick up changes to existing
-leases and results. Discard responses for an old connection or selection.
+append only new messages. Discard responses for an old connection or selection.
 Show a stale state on network failure and suspend writes until reconnected.
 Clear the affected view and its pending writes when access is lost, and clear
 all views on disconnect, credential replacement, or authentication failure.
@@ -465,7 +463,7 @@ baseline and lock the dependencies. [Tauri core releases](https://v2.tauri.app/r
 
 Place the app in `apps/desktop` with a separate Cargo workspace in
 `apps/desktop/src-tauri`. Reuse `relay-schema` via a path dependency for
-messages and inbox records. In production the app uses `relay-core` and
+messages. In production the app uses `relay-core` and
 `relay-storage` through the server. Run the Relay Rust suite on macOS. Use a
 separate macOS desktop job for locked Rust command and
 transport tests, frontend component tests with a mocked IPC boundary, and a

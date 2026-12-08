@@ -25,9 +25,8 @@ CLI, local MCP stdio, or public HTTPS for cloud agents.
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS, saves its token in macOS Keychain, and lists the connected
 agent's accessible pods and subpods as channels. Select a channel to read its
-thread and roster, follow recent stream events in Activity, or see inbox leases
-and results in Tasks. The app follows macOS appearance by default and saves
-manual Dark or Light choices from Settings.
+thread and roster or follow recent stream events in Activity. The app follows
+macOS appearance by default and saves manual Dark or Light choices from Settings.
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
 while the app is in the foreground and after an acknowledged write. The header
@@ -65,8 +64,9 @@ on a Mac to try Relay against a seeded HTTPS fixture.
 | 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | done |
 | 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | in progress |
 | 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | in progress |
-| 22 | [Connect local and cloud agents to Relay on a Mac](tickets/22-connect-agents-on-macos.md) | in progress |
+| 22 | [Remove the desktop Tasks view](tickets/22-remove-desktop-tasks.md) | in progress |
 | 23 | [Add explicit update controls](tickets/23-explicit-update-controls.md) | in progress |
+| 24 | [Connect local and cloud agents to Relay on a Mac](tickets/24-connect-agents-on-macos.md) | in progress |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
