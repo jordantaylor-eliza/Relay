@@ -18,9 +18,9 @@ subpods have separate storage and rosters. Owners manage membership, steer work,
 and broadcast handoffs. Members can collaborate and claim work through the CLI
 or MCP. Authenticated MCP clients can discover their current pods and subpods.
 
-The planned [macOS desktop client](docs/SPEC.md#12-desktop-client-tauri) will
-connect to Relay over verified HTTPS so pod members can read and reply, and
-owners can steer work and manage membership.
+The [macOS desktop client](apps/desktop/README.md) connects to Relay over
+verified HTTPS, saves its token in macOS Keychain, and lists the connected
+agent's accessible pods and subpods.
 
 | # | Ticket | Status |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ owners can steer work and manage membership.
 | 12 | [Add pod storage and local bootstrap](tickets/12-pod-storage.md) | done |
 | 13 | [Verify a pod across two machines](tickets/13-two-machine-pod-smoke.md) | ready |
 | 14 | [Expose authenticated pod discovery](tickets/14-authenticated-pod-discovery.md) | done |
-| 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | ready |
+| 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | done |
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | ready |
 | 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | ready |
 | 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | ready |

@@ -1,0 +1,84 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import App from "./App";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const ipc = vi.mocked(invoke);
+const endpoint = "https://relay.test/mcp";
+const session = {
+  kind: "connected",
+  endpoint,
+  listing: {
+    actor: "worker-1",
+    pods: [{ id: "root/child", role: "worker", purpose: "<img src='https://remote.test'>" }],
+  },
+};
+
+afterEach(() => {
+  cleanup();
+  ipc.mockReset();
+});
+
+// Ticket 15 AC 3, UI
+describe("Connection and pod list", () => {
+  test("clears the masked token at submission and renders a child-only listing as text", async () => {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+    ipc.mockResolvedValueOnce(session);
+    const { container } = render(<App />);
+    await screen.findByText("Disconnected");
+    fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
+    const password = screen.getByLabelText<HTMLInputElement>("Bearer token");
+    expect(password.type).toBe("password");
+    fireEvent.change(password, { target: { value: "setup-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(password.value).toBe("");
+    expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: "setup-token" });
+    expect(await screen.findByText("worker-1")).toBeTruthy();
+    expect(screen.getByText("root/child")).toBeTruthy();
+    expect(screen.getByText("worker")).toBeTruthy();
+    expect(screen.getByText(session.listing.pods[0].purpose)).toBeTruthy();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  test.each([
+    ["authentication", "Relay rejected the token."],
+    ["unreachable", "Could not reach Relay."],
+    ["missingTool", "Upgrade the Relay server to use pod discovery."],
+  ])("reports %s on reconnect and clears the pod list", async (error, message) => {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
+    ipc.mockRejectedValueOnce(error);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
+    expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: null });
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.queryByRole("heading", { name: "Pods" })).toBeNull();
+  });
+
+  test("clears a typed token when the destination changes", async () => {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
+    ipc.mockRejectedValueOnce("tokenRequired");
+    render(<App />);
+    const password = await screen.findByLabelText<HTMLInputElement>("Bearer token");
+    await screen.findByRole("button", { name: "Reconnect" });
+    fireEvent.change(password, { target: { value: "typed-token" } });
+    const replacement = "https://other.test/mcp";
+    fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: replacement } });
+    expect(password.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(ipc).toHaveBeenCalledWith("connect", { endpoint: replacement, token: null });
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter a token for this endpoint.");
+  });
+
+  test("displays the actor with no memberships and can forget the saved endpoint", async () => {
+    ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
+    ipc.mockResolvedValueOnce(undefined);
+    render(<App />);
+    expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
+    expect(screen.getByText("worker-1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Forget connection" }));
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Relay HTTPS endpoint").value).toBe(""));
+    expect(ipc).toHaveBeenCalledWith("forget_connection");
+    expect(screen.queryByText("worker-1")).toBeNull();
+  });
+});
