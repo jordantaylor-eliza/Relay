@@ -4,13 +4,13 @@
 
 **Blocked by:** [11 (Pod roles and work routing)](11-pod-roles.md)
 
-**Status:** in-progress
+**Status:** done
 
 **Spec:** [Desktop transport and identity](../docs/SPEC.md#transport-and-identity)
 
-- [ ] A caller sees only the pods and subpods where they are a current member, with the right role and purpose. A child-only worker sees the child, including its full ID. Results sort by full ID. The next list reflects a committed grant or revoke.
-- [ ] The tool accepts an empty argument object. The HTTP token or stdio pin supplies the actor, even for an empty result. Unpinned stdio, invalid or absent HTTP tokens, and arguments that try to select another actor are rejected.
-- [ ] Listing uses one consistent read of pod records. It skips unpublished pod directories and fails closed on invalid records, with no record body or private path in the tool error. Existing tool enumeration tests cover the new tool on both transports.
+- [x] A caller sees only the pods and subpods where they are a current member, with the right role and purpose. A child-only worker sees the child, including its full ID. Results sort by full ID. The next list reflects a committed grant or revoke.
+- [x] The tool accepts an empty argument object. The HTTP token or stdio pin supplies the actor, even for an empty result. Unpinned stdio, invalid or absent HTTP tokens, and arguments that try to select another actor are rejected.
+- [x] Listing uses one consistent read of pod records. It skips unpublished pod directories and fails closed on invalid records, with no record body or private path in the tool error. Existing tool enumeration tests cover the new tool on both transports.
 
 ## Verification
 
