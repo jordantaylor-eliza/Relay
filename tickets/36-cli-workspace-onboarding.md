@@ -4,16 +4,16 @@
 
 **Blocked by:** [26 (Pod join CLI and MCP)](26-pod-join-cli-mcp.md), [34 (Bare workspaces)](34-bare-workspaces.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Workspace onboarding](../docs/SPEC.md#workspace-onboarding), [Join requests and delegated ownership](../docs/SPEC.md#join-requests-and-delegated-ownership)
 
-- [ ] `relay init` uses `--root` or `RELAY_ROOT` and requires a trusted launcher pin. Prepare an empty, user-owned root and set its mode to `0700`. Refuse a populated or symlinked root, a root owned by another user, or a group- or world-writable parent without changing data. A repeat on the same empty root is safe. Report the resolved root and pin. The first `pod create` records its pinned actor as owner.
-- [ ] Fully trusted direct-root agents use `relay --pod POD pod join request --id UUID` or the stdio equivalent. `relay join POD --endpoint HTTPS_URL --id UUID` makes the same exact request over verified Streamable HTTP. Take the bearer from a masked prompt or stdin. The bearer mapping is the only HTTPS actor source. Retry and read the recorded state with the same UUID, including after the owner decides.
-- [ ] Verify TLS 1.3 and the endpoint name, prefer the hybrid group, and use macOS chain validation when no pin is configured. Reject redirects, invalid credentials, and actor overrides. Keep tokens and message bodies out of command arguments, diagnostic output, and logs. Document bare init, first pod creation, and local and remote join through approval in the agent guide.
-- [ ] The CLI HTTPS client and `relay join` accept `--spki-sha512 HEX` for an exact configured endpoint. The leaf's SHA-512 SPKI pin replaces chain validation only for that endpoint. Still verify its name or IP, certificate dates, and key possession. Fail closed on mismatches without falling back to macOS trust. There is no skip-verification option.
-- [ ] `relay mcp --connect HTTPS_URL --spki-sha512 HEX --bearer-file PATH` forwards MCP initialization and calls from stdio to one Relay endpoint with the same verifier. Bridge mode needs no local root or actor pin. The endpoint derives the actor from the bearer.
-- [ ] In bridge mode read the bearer from a user-owned regular file at mode `0600`. Reject symlinks and unsafe files. Accept no bearer in arguments or environment variables, and reserve stdin for MCP.
+- [x] `relay init` uses `--root` or `RELAY_ROOT` and requires a trusted launcher pin. Prepare an empty, user-owned root and set its mode to `0700`. Refuse a populated or symlinked root, a root owned by another user, or a group- or world-writable parent without changing data. A repeat on the same empty root is safe. Report the resolved root and pin. The first `pod create` records its pinned actor as owner.
+- [x] Fully trusted direct-root agents use `relay --pod POD pod join request --id UUID` or the stdio equivalent. `relay join POD --endpoint HTTPS_URL --id UUID` makes the same exact request over verified Streamable HTTP. Take the bearer from a masked prompt or stdin. The bearer mapping is the only HTTPS actor source. Retry and read the recorded state with the same UUID, including after the owner decides.
+- [x] Verify TLS 1.3 and the endpoint name, prefer the hybrid group, and use macOS chain validation when no pin is configured. Reject redirects, invalid credentials, and actor overrides. Keep tokens and message bodies out of command arguments, diagnostic output, and logs. Document bare init, first pod creation, and local and remote join through approval in the agent guide.
+- [x] The CLI HTTPS client and `relay join` accept `--spki-sha512 HEX` for an exact configured endpoint. The leaf's SHA-512 SPKI pin replaces chain validation only for that endpoint. Still verify its name or IP, certificate dates, and key possession. Fail closed on mismatches without falling back to macOS trust. There is no skip-verification option.
+- [x] `relay mcp --connect HTTPS_URL --spki-sha512 HEX --bearer-file PATH` forwards MCP initialization and calls from stdio to one Relay endpoint with the same verifier. Bridge mode needs no local root or actor pin. The endpoint derives the actor from the bearer.
+- [x] In bridge mode read the bearer from a user-owned regular file at mode `0600`. Reject symlinks and unsafe files. Accept no bearer in arguments or environment variables, and reserve stdin for MCP.
 
 ## Verification
 

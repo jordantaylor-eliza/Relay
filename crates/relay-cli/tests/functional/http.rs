@@ -24,18 +24,18 @@ use ureq::{
 
 use super::{ID, at, fails, output};
 
-const ALICE: &str = "19e7bdbb19b678b42e99bb97a2ebf2e76c56179deadaf00f28a6b58546daed72";
-const BOB: &str = "65ab5b22dfcceaed444b10941562a235c3434e3c9352386132c0a8f2acf19be4";
-const UNKNOWN: &str = "0863117fcf151ba5c5b309148dc277c77e8813a3636722a9ff1b89d1d3c20c63";
+pub(super) const ALICE: &str = "19e7bdbb19b678b42e99bb97a2ebf2e76c56179deadaf00f28a6b58546daed72";
+pub(super) const BOB: &str = "65ab5b22dfcceaed444b10941562a235c3434e3c9352386132c0a8f2acf19be4";
+pub(super) const UNKNOWN: &str = "0863117fcf151ba5c5b309148dc277c77e8813a3636722a9ff1b89d1d3c20c63";
 const MCP_PROTOCOL: &str = "2025-11-25";
 const ACCEPT: &str = "application/json, text/event-stream";
 const TEST_TIMEOUT: Duration = Duration::from_secs(25);
 
-struct Server {
+pub(super) struct Server {
     child: Child,
     stderr: mpsc::Receiver<String>,
-    url: String,
-    addr: SocketAddr,
+    pub(super) url: String,
+    pub(super) addr: SocketAddr,
 }
 
 impl Server {
@@ -125,7 +125,7 @@ fn mcp_message(method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params})
 }
 
-fn initialize() -> Value {
+pub(super) fn initialize() -> Value {
     mcp_message(
         "initialize",
         json!({
@@ -720,8 +720,20 @@ fn http_limits_request_size_and_time() {
 }
 
 fn native_tls(root: &Path) -> (Server, RootCertStore) {
-    let tokens = mapping(root);
     let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let server = start_with_certificate(root, &generated, "0.0.0.0");
+    assert!(server.addr.ip().is_unspecified());
+    let mut roots = RootCertStore::empty();
+    roots.add(generated.cert.der().clone()).unwrap();
+    (server, roots)
+}
+
+pub(super) fn start_with_certificate(
+    root: &Path,
+    generated: &rcgen::CertifiedKey<rcgen::KeyPair>,
+    bind: &str,
+) -> Server {
+    let tokens = mapping(root);
     let cert = root.join("cert.pem");
     let key = root.join("key.pem");
     fs::write(&cert, generated.cert.pem()).unwrap();
@@ -731,18 +743,15 @@ fn native_tls(root: &Path) -> (Server, RootCertStore) {
         &tokens,
         &[
             "--bind",
-            "0.0.0.0",
+            bind,
             "--tls-cert",
             cert.to_str().unwrap(),
             "--tls-key",
             key.to_str().unwrap(),
         ],
     );
-    assert!(server.addr.ip().is_unspecified());
     assert!(server.url.starts_with("https://"));
-    let mut roots = RootCertStore::empty();
-    roots.add(generated.cert.der().clone()).unwrap();
-    (server, roots)
+    server
 }
 
 fn connect_tls(

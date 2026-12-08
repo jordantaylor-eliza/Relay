@@ -1,6 +1,8 @@
 mod args;
+mod https;
 mod output;
 mod update;
+mod workspace;
 
 use std::{
     env,
@@ -54,7 +56,9 @@ fn run(cli: Cli) -> Result<(), Failure> {
     if cli.pod.is_some()
         && matches!(
             &cli.command,
-            Command::Pod(PodAction::Create { .. } | PodAction::List { .. })
+            Command::Init
+                | Command::Join { .. }
+                | Command::Pod(PodAction::Create { .. } | PodAction::List { .. })
                 | Command::Mcp(_)
                 | Command::External(_)
         )
@@ -62,6 +66,31 @@ fn run(cli: Cli) -> Result<(), Failure> {
         return Err(Failure::usage(
             "--pod selects a pod for roster or work operations",
         ));
+    }
+    if let Command::Mcp(args) = &cli.command {
+        if let Some(endpoint) = &args.connect {
+            reject_remote_local_options(&cli)?;
+            let bearer = args.bearer_file.as_deref().expect("required by clap");
+            return https::bridge(endpoint, &args.pin, bearer);
+        }
+        if args.pin.spki_sha512.is_some() || args.pin.spki_sha512_file.is_some() {
+            return Err(Failure::usage(
+                "SPKI pin options require --connect in MCP mode",
+            ));
+        }
+    }
+    if let Command::Join {
+        pod,
+        id,
+        endpoint,
+        pin,
+    } = &cli.command
+    {
+        reject_remote_local_options(&cli)?;
+        return write_output(
+            Output::PodJoin(https::join(endpoint, pin, pod, *id)?),
+            cli.json,
+        );
     }
     let config = if matches!(&cli.command, Command::Mcp(args) if args.http) {
         if cli.agent.is_some() {
@@ -89,6 +118,15 @@ fn run(cli: Cli) -> Result<(), Failure> {
         None => None,
     };
     let result = match cli.command {
+        Command::Init => {
+            let Config { root, agent } = config?;
+            let agent = agent
+                .ok_or_else(|| Failure::usage("pin an identity with --agent or RELAY_AGENT"))?;
+            Ok(Output::Initialized {
+                root: workspace::init(&root)?,
+                agent,
+            })
+        }
         Command::Mcp(args) => return serve_mcp(args, config?),
         Command::External(args) => Err(unavailable(&args)),
         Command::Inbox { watch: true, .. } => {
@@ -104,9 +142,22 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 })
         }
     }?;
+    write_output(result, cli.json)
+}
+
+fn reject_remote_local_options(cli: &Cli) -> Result<(), Failure> {
+    if cli.root.is_some() || cli.agent.is_some() {
+        return Err(Failure::usage(
+            "remote mode uses only the endpoint's bearer identity",
+        ));
+    }
+    Ok(())
+}
+
+fn write_output(result: Output, json: bool) -> Result<(), Failure> {
     let mut stdout = io::stdout().lock();
     result
-        .write(cli.json, &mut stdout)
+        .write(json, &mut stdout)
         .and_then(|()| stdout.flush())
         .map_err(|_| Failure::operation("could not write the result to stdout"))
 }
@@ -262,7 +313,12 @@ fn run_work(
             relay.thread(relay.work_thread(thread.as_ref())?, after)?,
         )),
         Command::Claim(claim) => claim.execute(relay, config),
-        Command::Mcp(_) | Command::External(_) | Command::Pod(_) | Command::Update => {
+        Command::Init
+        | Command::Join { .. }
+        | Command::Mcp(_)
+        | Command::External(_)
+        | Command::Pod(_)
+        | Command::Update => {
             unreachable!()
         }
     }

@@ -34,8 +34,12 @@ impl Client {
         if let Some(pin) = env_pin {
             command.env("RELAY_AGENT", pin);
         }
+        command.args(["mcp", "--json"]);
+        Self::connect(command)
+    }
+
+    pub(super) fn connect(mut command: Command) -> Self {
         let mut child = command
-            .args(["mcp", "--json"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

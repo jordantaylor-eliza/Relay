@@ -54,6 +54,21 @@ impl FromStr for PodSelector {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Prepare an empty private workspace for the pinned local identity.
+    Init,
+    /// Request access to a pod over HTTPS. Supply the bearer on stdin.
+    Join {
+        /// Exact pod ID.
+        pod: PodId,
+        /// Reuse this request UUID to retrieve its current state.
+        #[arg(long, value_name = "UUID")]
+        id: Uuid,
+        /// Relay Streamable HTTP endpoint.
+        #[arg(long, value_name = "HTTPS_URL")]
+        endpoint: String,
+        #[command(flatten)]
+        pin: SpkiPin,
+    },
     /// Update a managed macOS preview installation.
     Update,
     /// Append a message to a thread.
@@ -189,6 +204,22 @@ pub(crate) enum PodJoinAction {
 
 #[derive(Args)]
 pub(crate) struct McpArgs {
+    /// Bridge stdio to a verified Relay Streamable HTTP endpoint.
+    #[arg(
+        long,
+        conflicts_with = "http",
+        requires = "bearer_file",
+        value_name = "HTTPS_URL"
+    )]
+    pub connect: Option<String>,
+
+    /// Read the bearer from this user-owned 0600 file.
+    #[arg(long, requires = "connect", value_name = "FILE")]
+    pub bearer_file: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub pin: SpkiPin,
+
     /// Use Streamable HTTP at /mcp.
     #[arg(long, requires = "token_file")]
     pub http: bool,
@@ -216,6 +247,17 @@ pub(crate) struct McpArgs {
     /// Additional HTTP Host name or authority to accept. Repeat as needed.
     #[arg(long, requires = "http", value_name = "HOST[:PORT]")]
     pub allow_host: Vec<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct SpkiPin {
+    /// SHA-512 digest of the endpoint certificate's DER-encoded SPKI.
+    #[arg(long, conflicts_with = "spki_sha512_file", value_name = "HEX")]
+    pub spki_sha512: Option<String>,
+
+    /// Read the SHA-512 SPKI digest from a trusted file.
+    #[arg(long, value_name = "FILE")]
+    pub spki_sha512_file: Option<PathBuf>,
 }
 
 #[derive(Args)]
