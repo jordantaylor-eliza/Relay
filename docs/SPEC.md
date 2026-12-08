@@ -14,6 +14,7 @@ This is an implementation plan. Begin code changes, implementation PRs, and thei
 Backend selection, S3, sync, `inbox --watch`, the viewer, digests, context packs, pods, lessons, focus, summary, pin, exclude, and `session end` are outside pass one. Streamable HTTP is the first follow-up after pass one.
 
 Pods and roles are the next follow-up. See [§11](#11-pods-and-roles).
+The macOS desktop client follows in [§12](#12-desktop-client-tauri).
 
 ## 1. Crate layout
 
@@ -124,6 +125,11 @@ Stack PR 01 on `main` and each later PR on its predecessor. Use plain GitHub pul
 | 12 | Pod storage and local bootstrap | The host can create a pod with one owner. Scoped keys isolate the pod from pass-one operations. |
 | 11 | Pod roles and work routing | An owner steers and assigns work. Workers can collaborate and claim work. Role checks cover CLI, stdio, and HTTP. |
 | 13 (optional) | Two-machine pod smoke test | A remote worker claims and completes work over verified HTTPS. The owner sees the worker’s reply on the host. |
+| 14 | Authenticated pod discovery | MCP returns the caller's identity and current pod memberships, including access to a subpod without its parent. |
+| 15 | Desktop connection and pod list | The macOS app connects over verified HTTPS, stores the token in Keychain, and shows the authenticated actor's pods. |
+| 16 | Desktop thread and inbox | Members follow pod activity, read their own inbox and its claim state, and see membership changes on refresh. |
+| 17 | Desktop messaging and owner actions | Members send and reply. Owners steer and manage workers under the existing server rules. |
+| 18 | macOS packaging and smoke test | A signed, notarized universal build completes the owner and worker smoke test against a real Relay server. |
 
 ## 8. Risks and mitigations
 
@@ -348,3 +354,142 @@ group encryption, message signatures, and OAuth outside this stack. The
 [archived P2P design](archive/p2p-pods/docs/SPEC.md) uses explicit membership
 and ordered commits. This follow-up enforces both at the existing storage
 host.
+
+## 12. Desktop client (Tauri)
+
+### Users and v1 screens
+
+Give pod owners a macOS app to watch lanes and outcomes, follow stream activity,
+steer work, and grant or revoke workers. Workers can follow the conversation,
+read their assignments, and send or reply to current pod members.
+
+| Screen | v1 behavior |
+| --- | --- |
+| Connection | Configure one Relay HTTPS endpoint and bearer token. Show the agent ID returned by the server, connection state, and reconnect or forget controls. |
+| Pods and thread | List accessible pods and subpods with their purpose and the caller's role. Select a pod, follow its shared thread and stream events, and send or reply. An owner can steer a named stream. |
+| Inbox | Read the connected agent's inbox in the selected pod. Show each entry's lease holder, expiry, and state (unclaimed, active, expired, or released) and any last recorded result. |
+| Roster | Show the owner and workers for the selected pod. Owners can grant a worker by agent ID or confirm a permanent revocation. Credential provisioning and token rotation stay with the host operator. |
+
+### Transport and identity
+
+| Option | Trade-off |
+| --- | --- |
+| Link `relay-core` and `relay-storage` in Tauri | A trusted launcher can pin an agent against a local root and skip running a server. The app needs direct filesystem access, and the pin depends on who can launch the app or write the root. Remote use needs another transport. |
+| Connect to `relay mcp --http` from Rust | One client works with a Relay host on the same Mac or across the network. Relay keeps the root and enforces token identity, membership, and write ordering. An operator must provision the endpoint, certificate, and token. |
+| Support both behind a client trait | Keeps UI calls consistent and supports direct local access, at the cost of two implementations, two identity models, and twice the transport paths to verify. |
+
+Use the MCP client for v1. The Rust backend connects to an operator-managed
+server over verified HTTPS, including when the server runs on the same Mac.
+Keep HTTP-only loopback in the existing CLI/MCP workflows. Use the server's
+stateless Streamable HTTP profile exercised by the existing functional suite
+(`initialize` at MCP `2025-11-25`, `notifications/initialized`, `tools/list`,
+and `tools/call`). Send the bearer token with every request. Check that the
+required tools are present and show an upgrade message for an older Relay
+server. The server's token mapping supplies
+the actor on every request. Omit sender, claimer, and inbox recipient fields
+from desktop commands. A grant or revoke target is a separate field. A future
+direct-root mode would take its pin from a trusted launcher outside the UI.
+
+Add the read-only MCP tool `pod_list` in ticket 14. It takes no selector or
+actor arguments and returns the authenticated actor and a list of summaries
+with full pod ID, optional purpose, and effective role (`owner` or `worker`).
+Use a consistent snapshot of the existing records and membership checks.
+Include a subpod even if the caller lacks access to its parent. In that case
+the full `PARENT/CHILD` ID still names the accessible subpod. Return no summary
+for inaccessible pods, and return an empty list with the actor ID when the
+caller has no pods. The UI builds its navigation from that list. Continue to
+use `pod_show` for the selected roster and use a pod selector in every work
+call. The server authorizes each call even when a screen's role is stale.
+
+### UI and refresh
+
+Use a single window with React, TypeScript, Vite, local component state, and
+plain CSS. Vite bundles the frontend assets for the release WebView. Keep
+IPC commands specific to the app's workflows. [Tauri Vite setup](https://v2.tauri.app/start/frontend/vite/)
+
+| IPC commands | Rust backend responsibility |
+| --- | --- |
+| `connect`, `connection_status`, `disconnect`, `forget_connection` | Validate the endpoint, manage its Keychain credential and connection, and return safe status and server-supplied identity. |
+| `list_pods`, `read_pod`, `read_thread`, `read_inbox` | Call `pod_list`, `pod_show`, `thread`, and `inbox`. Decode Relay's JSON results into typed view data and keep thread sequence cursors lossless across IPC. |
+| `send`, `reply`, `steer`, `grant_worker`, `revoke_worker` | Validate inputs and call the corresponding typed Relay tools. For message writes, reuse the same UUID and unchanged request if the outcome of a write is uncertain. |
+
+Poll the selected views and the caller's pod list while the window is in the
+foreground. Start at five seconds between completed polls, back off on
+transport errors, and refresh immediately on focus, pod selection, explicit
+refresh, or a successful write. Use the thread's exclusive `after` cursor to
+append only new messages. Reread inbox entries to pick up changes to existing
+leases and results. Discard responses for an old connection or selection.
+Show a stale state on network failure and suspend writes until reconnected.
+Clear the affected view and its pending writes when access is lost, and clear
+all views on disconnect, credential replacement, or authentication failure.
+`inbox --watch` is unimplemented. A filesystem watcher would couple the app
+to local storage and miss remote changes. A push channel can follow once the
+server supports authorized subscriptions.
+
+### Security
+
+- Explicitly register custom commands in `AppManifest::commands` and list
+  their permissions in one capability for the bundled `main` WebView. Tauri
+  otherwise exposes registered app commands to every window and WebView by
+  default. Expose no generic MCP, shell, filesystem, HTTP, or Keychain IPC.
+  [Tauri capabilities](https://v2.tauri.app/security/capabilities/), [permissions](https://v2.tauri.app/security/permissions/)
+- Ship a restrictive production CSP for bundled assets and required Tauri IPC.
+  Block remote navigation, frames, scripts, and WebView network requests. Render
+  message bodies and purpose text as plain text. Keep dev-server allowances
+  confined to development. [Tauri CSP](https://v2.tauri.app/security/csp/)
+- Accept a token through a masked field for setup, clear it from the form on
+  submission, and keep access to it in Rust thereafter. Store it as a macOS
+  Keychain password item scoped to the app and exact normalized endpoint
+  after Relay accepts the connection.
+  Forgetting the connection deletes that item. Changing the endpoint requires
+  a freshly supplied token. Persist only non-secret connection settings outside
+  Keychain. Keep messages and drafts in memory. Logs, diagnostics, and error
+  messages must omit tokens, authorization headers, and message or result bodies.
+  [Apple Keychain services](https://developer.apple.com/documentation/security/keychain-services)
+- Use TLS 1.3 with hostname and certificate chain validation against macOS
+  trust roots. Prefer `X25519MLKEM768` via rustls with AWS-LC, matching the
+  native server, with verified classical TLS 1.3 fallback for compatibility.
+  Exercise the negotiated group using the app's transport. Reject certificate
+  errors, redirects, and endpoint URLs with user info, a query, or a fragment.
+  Send credentials only to the configured endpoint and bound request time and
+  response size. For a same-Mac endpoint, configure a certificate valid for
+  its configured name and trusted by macOS. Keep the Relay root and token
+  mappings under the operator's control. Use a dedicated root for the agents
+  and their pods because unscoped MCP operations retain pass-one permissions.
+  [Relay host setup](#one-mac-then-two-machines)
+
+### Build, distribution, and verification
+
+As of December 7, 2026, the latest stable core release is Tauri `2.13.0`.
+The Rust crate, CLI, and `@tauri-apps/api` are all at `2.13.0`. Use that
+baseline and lock the dependencies. [Tauri core releases](https://v2.tauri.app/release/core/#2130)
+
+Place the app in `apps/desktop` with a separate Cargo workspace in
+`apps/desktop/src-tauri`. Reuse `relay-schema` via a path dependency for
+messages and inbox records. In production the app uses `relay-core` and
+`relay-storage` through the server. Keep the existing Relay Rust matrix on
+Ubuntu and macOS. Add a macOS desktop job for locked Rust command and
+transport tests, frontend component tests with a mocked IPC boundary, and a
+universal build with `tauri build --target universal-apple-darwin`. Install
+both the Apple Silicon and Intel Rust targets. Run a short manual end-to-end
+smoke with the packaged WebView and a real server before release.
+[Tauri CLI build targets](https://v2.tauri.app/reference/cli/#build), [Tauri testing](https://v2.tauri.app/develop/tests/)
+
+Distribute a universal DMG directly to the team. Use Developer ID Application
+signing with the hardened runtime, submit to Apple's notary service, staple
+the ticket, and verify the app signature, Gatekeeper assessment, and staple
+before publication. Keep signing and notarization credentials in a protected
+release workflow. PR builds use no release credentials.
+[Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/), [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+### Deferred
+
+Defer push and notifications, automatic updates, multi-account setup, pod
+creation, direct-root mode, cross-agent inbox and claim dashboards, and claim
+or handoff writes. Operators can publish new signed, notarized DMGs for v1.
+When automatic updates are needed, Tauri's updater (`2.14.1` as of this
+review) supports an HTTPS update feed and verifies artifacts with an embedded
+public key. Back up its separate private signing key and define how to move
+users to a new signed DMG if that key is lost. Apple signing and notarization
+still apply.
+[Updater releases](https://v2.tauri.app/release/updater/#2141), [Tauri updater](https://v2.tauri.app/plugin/updater/)

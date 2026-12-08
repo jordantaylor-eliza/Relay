@@ -2,6 +2,8 @@
 
 These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP. Ticket 12 adds pod and subpod storage and local bootstrap. Ticket 11 adds roles and makes the parent owner an owner in each subpod. An optional two-machine smoke test follows in ticket 13.
 
+Tickets 14–18 cover the [macOS desktop client](../docs/SPEC.md#12-desktop-client-tauri).
+
 ## How to use
 
 - Start the stack on `main` after Jordan approves implementation. Base each PR on the preceding ticket's branch until that work merges.
@@ -29,6 +31,9 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | Integration | `crates/<crate>/tests/integration.rs` in library crates for real storage in a temporary directory and cross-crate calls, without launching `relay` | **Integration tests** runs `cargo test --workspace --locked --test integration` and `cargo test --workspace --locked --doc` for library doctests |
 | Functional | `crates/relay-cli/tests/functional.rs` for tests that run the built `relay` binary with `assert_cmd` and drive `relay mcp` over stdio or Streamable HTTP | **Functional tests** runs `cargo test -p relay-cli --locked --test functional` |
 
+Desktop Rust tests and UI component tests run in the macOS desktop job, as
+named in their tickets. The packaged macOS smoke is an end-to-end release check.
+
 ## Board
 
 | # | Ticket | Phase | Blocked by | Status |
@@ -46,9 +51,15 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | done |
 | 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | done |
 | 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | ready-for-agent |
+| 14 | [Expose authenticated pod discovery](14-authenticated-pod-discovery.md) | Desktop | 11 | ready-for-agent |
+| 15 | [Connect the macOS app and list pods](15-desktop-secure-connection.md) | Desktop | 14 | ready-for-agent |
+| 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | ready-for-agent |
+| 17 | [Send messages and manage workers from the macOS app](17-desktop-messaging-and-owner-actions.md) | Desktop | 16 | ready-for-agent |
+| 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | ready-for-agent |
 
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
+11 → 14 → 15 → 16 → 17 → 18
 ```
 
 Ticket 01 is the first implementation PR. The [archived P2P pods board](../docs/archive/p2p-pods/tickets/README.md) retains the previous tickets.
