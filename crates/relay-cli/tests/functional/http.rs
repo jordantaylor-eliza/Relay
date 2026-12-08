@@ -427,6 +427,7 @@ fn http_initializes_lists_tools_sends_and_claims() {
             "handoff",
             "inbox",
             "pod_grant",
+            "pod_list",
             "pod_revoke",
             "pod_show",
             "reply",
@@ -456,6 +457,73 @@ fn http_initializes_lists_tools_sends_and_claims() {
         output(&mut at(root.path()), &["inbox", "--recipient", "bob"]),
         json!([{"message":sent, "lease":lease}])
     );
+}
+
+// Ticket 14 AC 2, functional
+#[test]
+fn http_pod_list_uses_bearer_actor() {
+    let root = tempdir().unwrap();
+    let root = root.path();
+    output(
+        &mut at(root),
+        &["--agent", "alice", "pod", "create", "work"],
+    );
+    let server = Server::start(root, &mapping(root), &[]);
+    let client = client();
+    let list_as = |token| tool_output(call(&client, &server.url, token, "pod_list", json!({})));
+    assert_eq!(list_as(BOB), json!({"actor":"bob", "pods":[]}));
+    assert_eq!(
+        list_as(ALICE),
+        json!({"actor":"alice", "pods":[{"id":"work", "role":"owner"}]})
+    );
+    for args in [json!({"agent":"alice"}), json!({"pod":null})] {
+        super::pods::pod_mcp_denied(
+            call(&client, &server.url, BOB, "pod_list", args),
+            "invalid arguments",
+        );
+    }
+
+    let body = mcp_message("tools/call", json!({"name":"pod_list", "arguments":{}}));
+    let missing = client
+        .run(post(&server.url).body(body.to_string()).unwrap())
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(&client, &server.url, UNKNOWN, body).status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+// Ticket 14 AC 3, functional
+#[test]
+fn http_pod_list_redacts_storage_errors() {
+    let root = tempdir().unwrap();
+    let root = root.path();
+    output(
+        &mut at(root),
+        &["--agent", "alice", "pod", "create", "work"],
+    );
+    let record = root.join("pods/work/pod.json");
+    let server = Server::start(root, &mapping(root), &[]);
+    let client = client();
+
+    fs::write(&record, br#"{"sensitive-text":true}"#).unwrap();
+    let invalid = call(&client, &server.url, BOB, "pod_list", json!({}));
+    assert_eq!(invalid["isError"], true);
+    assert_eq!(
+        invalid["content"],
+        json!([{"type":"text", "text":"invalid or inconsistent record in Relay storage"}])
+    );
+
+    fs::remove_file(&record).unwrap();
+    fs::create_dir(&record).unwrap();
+    let unsafe_path = call(&client, &server.url, BOB, "pod_list", json!({}));
+    assert_eq!(unsafe_path["isError"], true);
+    assert_eq!(
+        unsafe_path["content"],
+        json!([{"type":"text", "text":"could not access Relay storage"}])
+    );
+    assert!(server.stderr.try_recv().is_err());
 }
 
 #[test]

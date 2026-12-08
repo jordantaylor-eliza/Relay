@@ -100,6 +100,10 @@ pub(super) struct PodInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct PodListInput {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct WorkerInput {
     #[schemars(with = "PodIdSchema")]
     pub pod: PodId,

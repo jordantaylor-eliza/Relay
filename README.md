@@ -16,7 +16,7 @@ The Rust `relay` CLI supports threads, inboxes, handoffs, and leased claims.
 and prefers the hybrid post-quantum key exchange `X25519MLKEM768`. Local pods and
 subpods have separate storage and rosters. Owners manage membership, steer work,
 and broadcast handoffs. Members can collaborate and claim work through the CLI
-or MCP.
+or MCP. Authenticated MCP clients can discover their current pods and subpods.
 
 The planned [macOS desktop client](docs/SPEC.md#12-desktop-client-tauri) will
 connect to Relay over verified HTTPS so pod members can read and reply, and
@@ -37,7 +37,7 @@ owners can steer work and manage membership.
 | 11 | [Enforce pod roles and route work](tickets/11-pod-roles.md) | done |
 | 12 | [Add pod storage and local bootstrap](tickets/12-pod-storage.md) | done |
 | 13 | [Verify a pod across two machines](tickets/13-two-machine-pod-smoke.md) | ready |
-| 14 | [Expose authenticated pod discovery](tickets/14-authenticated-pod-discovery.md) | ready |
+| 14 | [Expose authenticated pod discovery](tickets/14-authenticated-pod-discovery.md) | in progress |
 | 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | ready |
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | ready |
 | 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | ready |
@@ -129,6 +129,11 @@ Current members can read the roster and thread. Inbox reads and claims
 default to the pinned actor in a pod. MCP exposes the same work operations
 through the `pod` argument, and `pod_show`, `pod_grant`, and `pod_revoke`
 manage the roster. The last two also take an `agent` target.
+
+Call `pod_list` with `{}` to get the authenticated `actor` and their `pods`.
+Each summary includes the full `id`, the caller's `role`, and `purpose` when
+set. A worker with access to `relay/frontend` sees that full ID even without
+membership in `relay`.
 
 A CLI or stdio pin is trustworthy only when the launcher controls the
 identity and agent processes cannot choose another pin or edit the shared

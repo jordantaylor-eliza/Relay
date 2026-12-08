@@ -166,6 +166,7 @@ fn stdio_initializes_lists_tools_sends_and_claims() {
             "handoff",
             "inbox",
             "pod_grant",
+            "pod_list",
             "pod_revoke",
             "pod_show",
             "reply",
@@ -191,6 +192,38 @@ fn stdio_initializes_lists_tools_sends_and_claims() {
         json!([sent])
     );
     mcp.finish();
+}
+
+// Ticket 14 AC 2, functional
+#[test]
+fn stdio_pod_list_requires_pin_and_empty_arguments() {
+    let root = tempdir().unwrap();
+    let root = root.path();
+    output(
+        &mut at(root),
+        &["--agent", "alice", "pod", "create", "work"],
+    );
+
+    let mut unpinned = Client::start(root, None, None);
+    unpinned.tool_error("pod_list", json!({}), "require a pinned identity");
+    unpinned.finish();
+
+    let mut owner = Client::start(root, Some("alice"), None);
+    assert_eq!(
+        owner.call("pod_list", json!({})),
+        json!({"actor":"alice", "pods":[{"id":"work", "role":"owner"}]})
+    );
+    owner.finish();
+
+    let mut outsider = Client::start(root, None, Some("bob"));
+    assert_eq!(
+        outsider.call("pod_list", json!({})),
+        json!({"actor":"bob", "pods":[]})
+    );
+    for args in [json!({"actor":"alice"}), json!({"pod":"work"})] {
+        outsider.tool_error("pod_list", args, "invalid arguments");
+    }
+    outsider.finish();
 }
 
 // Ticket 08 AC 2, functional

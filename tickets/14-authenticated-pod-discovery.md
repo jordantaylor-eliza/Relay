@@ -4,7 +4,7 @@
 
 **Blocked by:** [11 (Pod roles and work routing)](11-pod-roles.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [Desktop transport and identity](../docs/SPEC.md#transport-and-identity)
 

@@ -4,7 +4,10 @@ mod claims;
 mod pods;
 
 pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
-pub use pods::{PodId, PodPurpose, PodRecord, PodView, PodWorker, WorkerState};
+pub use pods::{
+    PodDiscovery, PodId, PodPurpose, PodRecord, PodRole, PodSummary, PodView, PodWorker,
+    WorkerState,
+};
 
 use std::{collections::HashSet, sync::Arc};
 
