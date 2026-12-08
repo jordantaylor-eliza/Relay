@@ -1,6 +1,6 @@
 # Relay Rust CLI tickets
 
-These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP.
+These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP. Tickets 12 and 11 add pods and roles, with an optional two-machine smoke test in ticket 13. Ticket 11 keeps its original number and follows ticket 12 in the stack.
 
 ## How to use
 
@@ -20,7 +20,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | --- | --- | --- |
 | Unit | `#[cfg(test)]` modules in crate libraries for pure logic, without filesystem access or subprocesses | **Unit tests** runs `cargo test --workspace --locked --lib` |
 | Integration | `crates/<crate>/tests/integration.rs` in library crates for real storage in a temporary directory and cross-crate calls, without launching `relay` | **Integration tests** runs `cargo test --workspace --locked --test integration` and `cargo test --workspace --locked --doc` for library doctests |
-| Functional | `crates/relay-cli/tests/functional.rs` for tests that run the built `relay` binary with `assert_cmd` and drive `relay mcp` over stdio | **Functional tests** runs `cargo test -p relay-cli --locked --test functional` |
+| Functional | `crates/relay-cli/tests/functional.rs` for tests that run the built `relay` binary with `assert_cmd` and drive `relay mcp` over stdio or Streamable HTTP | **Functional tests** runs `cargo test -p relay-cli --locked --test functional` |
 
 ## Board
 
@@ -35,11 +35,13 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | 07 | [Run the 20-agent soak and review checklist coverage](07-twenty-agent-soak.md) | Pass one | 06 | done |
 | 08 | [Expose the pass-one MCP tools over stdio](08-relay-mcp-stdio.md) | Pass one | 07 | done |
 | 09 | [Document and verify pass-one usage](09-pass-one-usage-and-verification.md) | Pass one | 08 | done |
-| 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | needs-triage |
-| 11 | [Define roles within a pod](11-pod-roles.md) | Future | 09, 10, pods (ticket TBD) | needs scoping |
+| 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | done |
+| 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | ready-for-agent |
+| 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | ready-for-agent |
+| 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | ready-for-agent |
 
 ```
-01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10
+01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
 ```
 
 Ticket 01 is the first implementation PR. The [archived P2P pods board](../docs/archive/p2p-pods/tickets/README.md) retains the previous tickets.
