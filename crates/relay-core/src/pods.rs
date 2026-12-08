@@ -13,7 +13,7 @@ use relay_storage::{
 };
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::{CREATE, Error, Relay};
+use crate::{CREATE, Error, Relay, log_directory, sequence_name};
 
 /// A top-level pod name or a two-component parent/child name.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
@@ -217,6 +217,8 @@ pub struct PodSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<PodPurpose>,
     pub role: PodRole,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -287,6 +289,7 @@ impl StoredPod {
             id: self.id,
             purpose: self.purpose,
             role,
+            head: None,
         })
     }
 
@@ -400,6 +403,24 @@ impl Relay<LocalDirStorage> {
                 .collect(),
             None => read_all_pods(&locked, |pod| pod.into_summary(actor))?,
         };
+        for summary in &mut pods {
+            let id = &summary.id;
+            let scoped = PodData {
+                locked: &locked,
+                prefix: id.prefix(),
+                thread: &id.name,
+            };
+            let directory = log_directory(&id.name);
+            // A log slot commits before fan-out and meta.json, which can lag after an interruption.
+            if let Some(slot) = scoped.list(&directory)?.into_iter().max() {
+                summary.head = Some(
+                    slot.strip_suffix(".json")
+                        .and_then(|name| name.parse().ok())
+                        .filter(|&seq| sequence_name(seq) == slot)
+                        .ok_or_else(|| Error::InconsistentRecord(format!("{directory}/{slot}")))?,
+                );
+            }
+        }
         pods.sort_by_cached_key(|pod| pod.id.to_string());
         Ok(PodDiscovery {
             actor: actor.clone(),
