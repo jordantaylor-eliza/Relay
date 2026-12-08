@@ -130,9 +130,9 @@ pub fn tls_builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, Conne
 }
 
 #[derive(Debug)]
-struct PlatformWithoutDemo(Verifier);
+struct WithoutDemo(Arc<dyn ServerCertVerifier>);
 
-impl ServerCertVerifier for PlatformWithoutDemo {
+impl ServerCertVerifier for WithoutDemo {
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -141,6 +141,13 @@ impl ServerCertVerifier for PlatformWithoutDemo {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
+        let verified = self.0.verify_server_cert(
+            end_entity,
+            intermediates,
+            server_name,
+            ocsp_response,
+            now,
+        )?;
         let cert = SecCertificate::from_der(end_entity)
             .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
         let issuer = cert.issuer();
@@ -152,8 +159,7 @@ impl ServerCertVerifier for PlatformWithoutDemo {
                 CertificateError::ApplicationVerificationFailure,
             ));
         }
-        self.0
-            .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
+        Ok(verified)
     }
 
     fn verify_tls12_signature(
@@ -186,7 +192,7 @@ impl RelayClient {
             .map_err(|_| ConnectionError::Protocol)?;
         let tls = builder
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(PlatformWithoutDemo(verifier)))
+            .with_custom_certificate_verifier(Arc::new(WithoutDemo(Arc::new(verifier))))
             .with_no_client_auth();
         Self::with_tls(endpoint, token, tls)
     }
@@ -452,19 +458,31 @@ mod tests {
 
     // Ticket 34 AC 2, unit
     #[test]
-    fn ordinary_tls_rejects_demo_issuers_before_platform_verification() {
-        use rcgen::{CertificateParams, DnType, Issuer, KeyPair};
+    fn ordinary_tls_denies_trusted_demo_issuers() {
+        use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+        use rustls::{RootCertStore, client::WebPkiServerVerifier};
 
-        let verifier = PlatformWithoutDemo(Verifier::new(Arc::new(default_provider())).unwrap());
         for common_name in ["Relay Desktop Dev CA", "Relay Desktop Demo CA"] {
             let mut ca = CertificateParams::default();
+            ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
             ca.distinguished_name.push(DnType::CommonName, common_name);
-            let issuer = Issuer::new(ca, KeyPair::generate().unwrap());
+            let key = KeyPair::generate().unwrap();
+            let mut roots = RootCertStore::empty();
+            roots
+                .add(ca.self_signed(&key).unwrap().der().clone())
+                .unwrap();
+            let trusted = WebPkiServerVerifier::builder_with_provider(
+                Arc::new(roots),
+                Arc::new(default_provider()),
+            )
+            .build()
+            .unwrap();
+            let issuer = Issuer::new(ca, key);
             let leaf = CertificateParams::new(["localhost".to_owned()])
                 .unwrap()
                 .signed_by(&KeyPair::generate().unwrap(), &issuer)
                 .unwrap();
-            let error = verifier
+            let error = WithoutDemo(trusted)
                 .verify_server_cert(
                     leaf.der(),
                     &[],

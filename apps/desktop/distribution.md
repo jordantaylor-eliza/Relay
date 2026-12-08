@@ -62,7 +62,7 @@ scripts/dev-desktop.sh --packaged  # Build and open a local unsigned Relay.app.
 Both launch modes open the client. Connect it to your HTTPS host or reconnect
 to the endpoint already saved in Keychain.
 
-To run the demo, use OpenSSL and start a Tauri dev session with:
+To run the demo, use OpenSSL 3.5 or later and start a Tauri dev session with:
 
 ```sh
 scripts/dev-desktop.sh --demo --copy-owner-token
