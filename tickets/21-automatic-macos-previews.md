@@ -25,6 +25,6 @@ checksum-verified installation of the universal CLI for repository readers.
 
 | Acceptance | Layer | Verification |
 | --- | --- | --- |
-| Publish complete main previews only | — | CI `preview-cli` builds and smokes both slices; `desktop` validates DMG; review `publish-preview` gate and draft publication. First main CI release is pending. |
-| Authenticated, verified installer | — | CI `preview-cli`: `bash scripts/test-install-preview.sh`, `bash -n scripts/install-preview.sh`, `shellcheck scripts/install-preview.sh`; manual private GitHub API download check. |
+| Publish complete main previews only | — | CI `desktop` builds and checks both CLI slices, smokes the native slice, and validates DMG; review `publish-preview` gate and draft publication. First main CI release is pending. |
+| Authenticated, verified installer | — | CI `desktop`: `bash scripts/test-install-preview.sh`, `bash -n scripts/install-preview.sh`, `shellcheck scripts/install-preview.sh`; manual private GitHub API download check. |
 | README and board agree | — | Review `README.md` install instructions and compare its ticket table with `tickets/README.md`. |

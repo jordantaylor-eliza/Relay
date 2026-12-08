@@ -66,26 +66,34 @@ on a Mac to try Relay against a seeded HTTPS fixture.
 ## Install on macOS
 
 For a macOS 14 or newer preview, use a GitHub token with read access to this
-private repository's Contents. A fine-grained token with Contents: read works;
-if `gh` is already authenticated, `export RELAY_GITHUB_TOKEN="$(gh auth token)"`
-uses its token. Otherwise set `RELAY_GITHUB_TOKEN` in your shell. Download the
-installer completely before running it:
+private repository's Contents. A fine-grained token with Contents: read works.
+Set `RELAY_GITHUB_TOKEN` in your shell, or sign in with `gh auth login` first.
+The command downloads the installer completely before running it:
 
 ```sh
-umask 077
-relay_installer="$(mktemp)"
-printf 'header = "Authorization: Bearer %s"\n' "$RELAY_GITHUB_TOKEN" | \
-  curl -q -fsSL --proto '=https' --proto-redir '=https' --config - \
-  -H 'Accept: application/vnd.github.raw+json' \
-  'https://api.github.com/repos/jordantaylor-eliza/Relay/contents/scripts/install-preview.sh?ref=main' \
-  -o "$relay_installer" && bash "$relay_installer"
-rm -f "$relay_installer"
+(
+  set +x
+  set -e
+  umask 077
+  export RELAY_GITHUB_TOKEN="${RELAY_GITHUB_TOKEN:-$(gh auth token)}"
+  [[ "$RELAY_GITHUB_TOKEN" =~ ^[A-Za-z0-9_]+$ ]]
+  relay_installer="$(mktemp)"
+  trap 'rm -f "$relay_installer"' EXIT
+  printf 'header = "Authorization: Bearer %s"\n' "$RELAY_GITHUB_TOKEN" | \
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --config - \
+    -H 'Accept: application/vnd.github.raw+json' \
+    'https://api.github.com/repos/jordantaylor-eliza/Relay/contents/scripts/install-preview.sh?ref=main' \
+    -o "$relay_installer"
+  bash "$relay_installer"
+)
 ```
 
 The installer selects the latest complete published preview, verifies GitHub's
 SHA-256 asset digest, and installs to `~/.local/bin/relay` without sudo. Add
 `~/.local/bin` to `PATH`. Set `RELAY_INSTALL_DIR` to choose another directory.
-It refuses to overwrite unrelated or modified files and symlinks. Releases also
+It refuses to overwrite unrelated or modified files and symlinks. Concurrent
+installs are serialized; after a forcibly terminated install, remove the stale
+`.relay-preview-install.lock` directory only once no installer is running. Releases also
 contain the installer, CLI and unsigned DMG; downloading them requires Contents
 read access. The app is unsigned and not notarized; see the
 [desktop distribution guide](apps/desktop/distribution.md). The installer needs

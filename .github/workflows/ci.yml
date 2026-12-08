@@ -93,11 +93,7 @@ jobs:
           path: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
-  preview-cli:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Build and smoke universal CLI
+      - name: Build universal CLI
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           export MACOSX_DEPLOYMENT_TARGET=14.0
@@ -108,33 +104,37 @@ jobs:
           [[ "$archs" == "x86_64 arm64" || "$archs" == "arm64 x86_64" ]]
           codesign --force --sign - relay-macos-universal
           ./relay-macos-universal --version
-          bash -n scripts/install-preview.sh
+      - name: Verify preview installer
+        run: |
+          bash -n scripts/install-preview.sh scripts/test-install-preview.sh
           bash scripts/test-install-preview.sh
           command -v shellcheck >/dev/null || brew install shellcheck
-          shellcheck scripts/install-preview.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          shellcheck scripts/install-preview.sh scripts/test-install-preview.sh
+      - name: Upload universal CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: relay-cli-macos-universal
           path: relay-macos-universal
           if-no-files-found: error
 
   publish-preview:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [rust, desktop, preview-cli]
+    if: github.repository == 'jordantaylor-eliza/Relay' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
     concurrency:
-      group: preview-${{ github.sha }}
+      group: preview-publish
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: relay-macos-universal-unsigned
           path: dmg
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: relay-cli-macos-universal
           path: cli
@@ -158,14 +158,14 @@ jobs:
           resolved=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
           [[ "$resolved" == "$COMMIT" ]] || { echo "Tag does not match commit" >&2; exit 1; }
           if gh release view "$tag" --json isDraft -q .isDraft > draft; then
-            resolved=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
-            [[ "$resolved" == "$COMMIT" ]] || { echo "Tag does not match commit" >&2; exit 1; }
             # A published release is immutable for reruns; never replace live assets.
             [[ $(cat draft) == true ]] || exit 0
           else
-            gh release create "$tag" --target "$COMMIT" --draft --prerelease --title "Unsigned preview $COMMIT" --notes 'Unsigned macOS preview built by CI. The desktop app is not notarized.'
+            gh release create "$tag" --verify-tag --target "$COMMIT" --draft --prerelease --title "Unsigned preview $COMMIT" --notes 'Unsigned macOS preview built by CI. The desktop app is not notarized.'
           fi
           resolved=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
           [[ "$resolved" == "$COMMIT" ]] || { echo "Tag does not match commit" >&2; exit 1; }
           gh release upload "$tag" relay-macos-universal relay-macos-universal.dmg scripts/install-preview.sh --clobber
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          [[ "$head" == "$COMMIT" ]] || { echo "Main has advanced; leaving draft unpublished"; exit 0; }
           gh release edit "$tag" --draft=false

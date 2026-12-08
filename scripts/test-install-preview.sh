@@ -18,7 +18,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case $url in
-  *releases\?*) cat "$FIXTURE/releases" ;;
+  *page=1) cat "$FIXTURE/page1" ;;
+  *page=2) cat "$FIXTURE/page2" ;;
+  *page=3) printf "[]\n" ;;
   */assets/22) cp "$FIXTURE/binary" "$out" ;;
   *) echo "unexpected URL: $url" >&2; exit 1 ;;
 esac
@@ -26,15 +28,28 @@ MOCK
 chmod +x "$tmp/bin/"*
 printf 'fixture binary\n' > "$tmp/binary"
 digest=$(shasum -a 256 "$tmp/binary" | cut -d ' ' -f 1)
-cat > "$tmp/releases" <<JSON
-[{"draft":false,"prerelease":true,"tag_name":"preview-old","published_at":"2026-01-01","assets":[]},{"draft":false,"prerelease":true,"tag_name":"preview-new","published_at":"2026-02-01","assets":[{"name":"relay-macos-universal","state":"uploaded","id":22,"digest":"sha256:$digest"},{"name":"relay-macos-universal.dmg","state":"uploaded"}]}]
+cat > "$tmp/page1" <<JSON
+[{"draft":false,"prerelease":true,"tag_name":"preview-new","published_at":"2026-02-01","assets":[{"name":"relay-macos-universal","state":"uploaded","id":99,"digest":"sha256:$digest"},{"name":"relay-macos-universal.dmg","state":"uploaded"}]}]
+JSON
+cat > "$tmp/page2" <<JSON
+[{"draft":false,"prerelease":true,"tag_name":"preview-old","published_at":"2026-01-01","assets":[{"name":"relay-macos-universal","state":"uploaded","id":22,"digest":"sha256:$digest"},{"name":"relay-macos-universal.dmg","state":"uploaded"},{"name":"install-preview.sh","state":"uploaded"}]}]
 JSON
 export PATH="$tmp/bin:$PATH" FIXTURE="$tmp" RELAY_GITHUB_TOKEN=test RELAY_INSTALL_DIR="$tmp/install"
 bash "$root/scripts/install-preview.sh"
 [[ $(cat "$tmp/install/relay") == 'fixture binary' ]]
+rm "$tmp/install/.relay-preview-sha256"
+bash "$root/scripts/install-preview.sh"
+[[ $(cat "$tmp/install/.relay-preview-sha256") == "$digest" ]]
 printf 'modified\n' > "$tmp/install/relay"
 if bash "$root/scripts/install-preview.sh"; then echo 'modified target replaced' >&2; exit 1; fi
 [[ $(cat "$tmp/install/relay") == modified ]]
+rm -rf "$tmp/install"
+mkdir -p "$tmp/install/.relay-preview-install.lock"
+if bash "$root/scripts/install-preview.sh"; then echo 'concurrent install accepted' >&2; exit 1; fi
+rmdir "$tmp/install/.relay-preview-install.lock"
+ln -s "$tmp/binary" "$tmp/install/relay"
+if bash "$root/scripts/install-preview.sh"; then echo 'symlink target accepted' >&2; exit 1; fi
+[[ -L $tmp/install/relay ]]
 rm -rf "$tmp/install"
 printf 'corrupt\n' > "$tmp/binary"
 if bash "$root/scripts/install-preview.sh"; then echo 'checksum mismatch accepted' >&2; exit 1; fi
