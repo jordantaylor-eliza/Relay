@@ -6,7 +6,7 @@ specified current etag. A failed condition leaves the object intact.
 
 ## Etags and keys
 
-- The etag is SHA-256 over the exact stored bytes, expressed as quoted lowercase
+- The etag is SHA-512 over the exact stored bytes, expressed as quoted lowercase
   hex. Whitespace, field order, and trailing newlines are significant.
   A read with an exact matching etag returns `NotModified`.
 - Keys use `/` to separate nonempty components of up to 128 ASCII letters,

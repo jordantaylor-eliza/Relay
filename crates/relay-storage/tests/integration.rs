@@ -171,7 +171,7 @@ fn etag_follows_documented_formatting_rule() {
     let compact = storage.put(KEY, ORIGINAL, CREATE).unwrap();
     assert_eq!(
         compact,
-        "\"5041bf1f713df204784353e82f6a4a535931cb64f1f4b4a5aeaffcb720918b22\""
+        "\"e57bab1f76777f95cf747ce1017f3fb22ab870e9b070e7b641bce129147b0a239cd58c340dc44a9f2c551d84b4e6538ded3cab8b68931fa2643d0b19914edc5f\""
     );
 
     let formatted = br#"{ "x": 1 }"#;
@@ -180,7 +180,7 @@ fn etag_follows_documented_formatting_rule() {
         .unwrap();
     assert_eq!(
         spaced,
-        "\"330632fadbcdf670f09e3a147c16320a1948be72251d6d3828886728d97caad3\""
+        "\"523a78cc74dae02aa06f2dda359a2bd4c83b53c363aece9eebb3e730dd7f0354ec35cc5ad4f7f45df256b159085d9ab53e23319914286e14152126077dea7e41\""
     );
     assert_eq!(
         found(&storage, KEY),

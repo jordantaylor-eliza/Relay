@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use data_encoding::{BASE32_NOPAD, HEXLOWER};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha512};
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
@@ -177,7 +177,7 @@ impl Storage for LocalDirStorage {
 }
 
 fn etag_of(body: &[u8]) -> String {
-    format!("\"{}\"", HEXLOWER.encode(&Sha256::digest(body)))
+    format!("\"{}\"", HEXLOWER.encode(&Sha512::digest(body)))
 }
 
 fn encode_key(key: &str) -> Result<PathBuf, StorageError> {
