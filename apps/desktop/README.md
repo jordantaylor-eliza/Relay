@@ -26,8 +26,8 @@ before the selected view could load.
 
 The app follows macOS appearance by default. Under **Settings**, choose
 **System**, **Dark**, or **Light**. Relay remembers the appearance on this Mac.
-The main thread previews use the production Vite bundle with mocked IPC.
-[Dark](docs/thread-dark.png) · [Light](docs/thread-light.png)
+The IRC screenshots show the packaged macOS WebView with synthetic channel data.
+[Dark](docs/irc-dark.png) · [Light](docs/irc-light.png)
 
 The bundled [IBM Plex Mono](https://github.com/IBM/plex) font is available
 under the [SIL Open Font License](public/fonts/OFL-IBM-Plex.txt).
