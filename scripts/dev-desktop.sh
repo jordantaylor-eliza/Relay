@@ -131,6 +131,7 @@ if [[ ! -d $fixture ]]; then
       -subj '/CN=Relay Desktop Dev CA' \
       -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
       -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+      -addext 'subjectKeyIdentifier=hash' \
       -keyout ca.key -out ca.pem
     openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
       -keyout server.key -out server.csr
@@ -141,15 +142,15 @@ extendedKeyUsage=serverAuth
 subjectAltName=DNS:localhost
 authorityKeyIdentifier=keyid:always
 EOF
-    openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+    openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -set_serial "0x$(openssl rand -hex 16)" \
       -days 365 -extfile server.ext -out server.pem
-    rm ca.key ca.srl server.csr server.ext
+    rm ca.key server.csr server.ext
     for actor in dev-owner dev-worker; do
       openssl rand -hex 32 | tr -d '\n' > "$actor.token"
       openssl dgst -sha512 -r < "$actor.token" |
         awk -v actor="$actor" '{print $1, actor}' >> tokens
     done
-  ) >/dev/null 2>&1
+  ) >/dev/null
   seed >/dev/null
   mv "$staging" "$fixture"
   staging=
