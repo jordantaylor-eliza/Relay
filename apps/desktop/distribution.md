@@ -20,11 +20,13 @@ provenance, you can remove the quarantine attribute from this copy only with
 `xattr -dr com.apple.quarantine /Applications/Relay.app`, then open it again.
 [Apple guidance for opening apps](https://support.apple.com/en-us/102445)
 
-To update, quit Relay and replace Relay.app in Applications from the new DMG.
+To find a new DMG, select **Download update** in Settings. This opens the
+private GitHub Releases page in your browser; sign in with repository access.
+Quit Relay and replace Relay.app in Applications from the new DMG.
 Reopen it, choose **Reconnect** with a blank token, and confirm the expected actor. macOS may ask
 for Keychain access when the signing identity changes. If necessary, allow
 the verified copy to read the Relay item or select **Forget connection** and
-enter the token again. Relay does not update itself.
+enter the token again. Download and installation are manual.
 
 ## Connect to a Relay HTTPS host
 

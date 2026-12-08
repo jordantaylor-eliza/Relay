@@ -516,7 +516,11 @@ fn cli_renders_readable_text_with_escaped_controls() {
 }
 
 #[test]
-#[ignore = "red-test-AC-2"]
 fn update_refuses_unmanaged_binary_without_storage() {
-    fails(&mut relay(), &["update"], 1, "managed preview");
+    let message = if cfg!(target_os = "macos") {
+        "managed preview"
+    } else {
+        "requires macOS"
+    };
+    fails(&mut relay(), &["update"], 1, message);
 }

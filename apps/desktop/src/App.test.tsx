@@ -121,11 +121,22 @@ describe("Desktop appearance", () => {
   });
 });
 
-test.skip("opens the update download page while disconnected and reports failures (red-test-AC-1)", async () => {
+test("opens the update download page while disconnected and reports failures", async () => {
   ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
   ipc.mockRejectedValueOnce("failed");
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Download update" }));
   expect(ipc).toHaveBeenCalledWith("open_update_page");
   expect((await screen.findByRole("alert")).textContent).toContain("Could not open");
+});
+
+
+test("opens the download page from connected Settings", async () => {
+  ipc.mockResolvedValueOnce(session);
+  ipc.mockResolvedValueOnce(undefined);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download update" }));
+  await waitFor(() => expect(ipc).toHaveBeenCalledWith("open_update_page"));
+  expect(screen.getByText("worker-1")).toBeTruthy();
 });

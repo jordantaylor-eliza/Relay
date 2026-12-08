@@ -62,6 +62,10 @@ if [[ -e $target ]]; then
   [[ ! -f $marker ]] || previous=$(cat "$marker")
   [[ $current == "$actual" || ( -n $previous && $current == "$previous" ) ]] || { echo "Refusing to replace modified $target" >&2; exit 1; }
 fi
+if [[ -e $target && $current == "$actual" && $previous == "$actual" ]]; then
+  echo "Already installed $tag"
+  exit 0
+fi
 staged=$(mktemp "$install_dir/.relay-install.XXXXXXXX")
 marker_staged=$(mktemp "$install_dir/.relay-marker.XXXXXXXX")
 cp "$tmp/relay" "$staged"
