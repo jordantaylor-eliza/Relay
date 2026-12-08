@@ -1,6 +1,8 @@
 use std::io::{self, Write};
 
-use relay_core::{PodJoinPage, PodJoinRequest, PodJoinState, PodRecord, PodView, WorkerState};
+use relay_core::{
+    PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodRecord, PodView, WorkerState,
+};
 use relay_schema::{ClaimResult, InboxEntry, Lease, Message, MessageContent};
 use serde::Serialize;
 
@@ -152,7 +154,11 @@ fn write_join_request(out: &mut impl Write, request: &PodJoinRequest) -> io::Res
     match &request.state {
         PodJoinState::Pending {} => writeln!(out, "pending"),
         PodJoinState::Approved { actor, at, role } => {
-            writeln!(out, "approved as {role:?} by {actor} at {at}")
+            let role = match role {
+                PodJoinRole::Worker => "worker",
+                PodJoinRole::SubpodOwner => "subpod_owner",
+            };
+            writeln!(out, "approved as {role} by {actor} at {at}")
         }
         PodJoinState::Denied { actor, at, reason } => {
             write!(out, "denied by {actor} at {at}")?;
