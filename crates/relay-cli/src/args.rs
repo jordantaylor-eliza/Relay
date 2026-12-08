@@ -1,0 +1,169 @@
+use std::{ffi::OsString, num::NonZeroU64, path::PathBuf};
+
+use clap::{ArgGroup, Args, Parser, Subcommand, value_parser};
+use relay_core::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
+use relay_schema::Identifier;
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(
+    name = "relay",
+    version,
+    about = "Share messages and coordinate inbox work"
+)]
+pub(crate) struct Cli {
+    /// Local storage directory. Defaults to RELAY_ROOT.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub root: Option<PathBuf>,
+
+    /// Pin the write identity. Must agree with RELAY_AGENT if both are set.
+    #[arg(long, value_name = "AGENT")]
+    pub agent: Option<Identifier>,
+
+    /// Write a JSON result to stdout.
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// Append a message to a thread.
+    Send {
+        /// Thread to append to.
+        #[arg(long)]
+        thread: Identifier,
+        #[command(flatten)]
+        message: MessageArgs,
+    },
+    /// Read an agent's current inbox.
+    Inbox {
+        /// Inbox owner. Defaults to the pinned identity.
+        #[arg(long)]
+        recipient: Option<Identifier>,
+        #[arg(long, hide = true)]
+        watch: bool,
+    },
+    /// Read a thread in sequence order.
+    Thread {
+        /// Thread to read.
+        #[arg(long)]
+        thread: Identifier,
+        /// Return messages strictly after this sequence number.
+        #[arg(long, value_name = "SEQ")]
+        after: Option<u64>,
+    },
+    /// Append a reply to the parent message's thread.
+    Reply {
+        /// UUID of the message to reply to.
+        #[arg(long, value_name = "UUID")]
+        parent: Uuid,
+        #[command(flatten)]
+        message: MessageArgs,
+    },
+    /// Append a stream handoff to a thread.
+    #[command(group(ArgGroup::new("handoff_recipient").required(true).arg("to")))]
+    Handoff {
+        /// Thread to append to.
+        #[arg(long)]
+        thread: Identifier,
+        /// Stream to hand off.
+        #[arg(long)]
+        stream: Identifier,
+        #[command(flatten)]
+        message: MessageArgs,
+    },
+    /// Acquire a lease on an inbox entry, or act on a lease you hold.
+    Claim(Claim),
+    #[command(external_subcommand)]
+    External(Vec<OsString>),
+}
+
+#[derive(Args)]
+pub(crate) struct MessageArgs {
+    /// Sender. Defaults to the pinned identity.
+    #[arg(long)]
+    pub from: Option<Identifier>,
+
+    /// Recipient. Repeat for each additional recipient.
+    #[arg(long, value_name = "AGENT")]
+    pub to: Vec<Identifier>,
+
+    /// Message UUID. Supply the same UUID when retrying a write.
+    #[arg(long, value_name = "UUID")]
+    pub id: Option<Uuid>,
+
+    /// Message text.
+    #[arg(long)]
+    pub body: String,
+}
+
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+pub(crate) struct Claim {
+    #[command(flatten)]
+    pub target: ClaimTarget,
+    #[command(flatten)]
+    pub duration: LeaseDuration,
+    #[command(subcommand)]
+    pub action: Option<ClaimAction>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ClaimAction {
+    /// Extend a live lease.
+    Renew {
+        #[command(flatten)]
+        fence: LeaseFence,
+        #[command(flatten)]
+        duration: LeaseDuration,
+    },
+    /// Release a live lease.
+    Complete(LeaseFence),
+    /// Record a result under a live lease.
+    Write {
+        #[command(flatten)]
+        fence: LeaseFence,
+        /// Result text.
+        #[arg(long)]
+        body: String,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct ClaimTarget {
+    /// Inbox owner.
+    #[arg(long, required = true)]
+    pub recipient: Option<Identifier>,
+    /// UUID of the message in the inbox.
+    #[arg(long, required = true, value_name = "UUID")]
+    pub id: Option<Uuid>,
+    /// Lease holder. Defaults to the pinned identity.
+    #[arg(long)]
+    pub claimer: Option<Identifier>,
+}
+
+#[derive(Args)]
+pub(crate) struct LeaseFence {
+    #[command(flatten)]
+    pub target: ClaimTarget,
+    /// Epoch returned by claim.
+    #[arg(long)]
+    pub epoch: NonZeroU64,
+}
+
+#[derive(Args)]
+pub(crate) struct LeaseDuration {
+    /// Lease duration in whole minutes.
+    #[arg(
+        long,
+        value_name = "MINUTES",
+        value_parser = value_parser!(u32).range(1..=i64::from(MAX_LEASE_TTL_MINUTES)),
+        long_help = format!(
+            "Lease duration in whole minutes (1–{MAX_LEASE_TTL_MINUTES}, default {DEFAULT_LEASE_TTL_MINUTES})."
+        )
+    )]
+    pub ttl: Option<u32>,
+}
