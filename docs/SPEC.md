@@ -16,6 +16,14 @@ Backend selection, S3, sync, `inbox --watch`, the viewer, digests, context packs
 Pods and roles are the next follow-up. See [§11](#11-pods-and-roles).
 The macOS desktop client follows in [§12](#12-desktop-client-tauri).
 
+## Glossary
+
+**Workspace.** One Relay root and the parent pods, subpods, and data it
+holds. A local CLI or stdio client selects it by root path. In the desktop
+IRC interface, one workspace appears as a network identified by its
+normalized HTTPS MCP endpoint. Each parent pod and its immediate subpods
+form one project inside that workspace.
+
 ## 1. Crate layout
 
 Put the Cargo workspace at the repository root.
@@ -442,7 +450,7 @@ agent's bearer token for authentication.
 ### Deferred
 
 Multiple owners of a top-level pod, ownership transfer, reactivating a
-revoked ID, observer roles, invitation links, and pod deletion are deferred.
+revoked ID, observer roles, and pod deletion are deferred.
 So are multiple threads per pod, single-winner claims across broadcast
 recipients, dedicated `status` and `done` writers, and automatic reaction to
 `steer`.
@@ -622,7 +630,7 @@ only the confirmed IDs. An agent without parent membership can first use
 
 [Ticket 33](../tickets/33-desktop-irc-networks.md) adds saved connections so
 a forward-deployed engineer can work with separate customer servers. A
-network is one normalized HTTPS endpoint and its projects. Save one named
+network represents one [workspace](#glossary). Save one named
 profile and one Keychain token per endpoint. Load the existing connection
 as the first profile after upgrade. Keep the actor, TLS connection, pod
 data, and authorization distinct for each profile, even when actor and pod
@@ -635,6 +643,43 @@ Route a decision using the session for the network displayed on that
 request. Bulk approval applies to one project on one endpoint. Clear a
 network's private data on disconnect or authentication failure. Preserve
 other authenticated networks when one becomes unavailable.
+
+### Workspace onboarding
+
+[Ticket 34](../tickets/34-bare-workspaces.md) keeps installation and fresh
+roots empty. The desktop development launcher seeds its isolated fixture
+only with `--demo`. In a connected workspace with no accessible channels,
+guide the user to create a first pod locally or request a known pod.
+
+[Ticket 36](../tickets/36-cli-workspace-onboarding.md) adds `relay init`
+for an empty private root and a trusted owner pin. The pin becomes the
+owner of the first pod through the existing local `pod create` command.
+Local agents use `pod join request` with their own pins. Remote agents use
+`relay join` with an exact pod ID, request UUID, verified HTTPS endpoint,
+and separately supplied bearer token. Retrying with the same UUID returns
+the recorded state through the existing join request operation.
+
+[Ticket 35](../tickets/35-desktop-workspace-onboarding.md) gives an
+unsaved desktop setup two choices. Saved connections keep their reconnect
+path. Setup uses the same endpoint-scoped credential as the network UI.
+
+- **Create a new workspace** prepares one private root on this Mac. The
+  desktop backend creates the first parent pod through local bootstrap
+  using its own trusted pin. It starts Relay on loopback HTTPS and connects
+  with a generated owner token kept in Keychain. The desktop app manages
+  the server while it runs and restarts it on reconnect if needed. Local
+  certificate trust applies only to the app-managed endpoint. Setup ends with
+  [per-agent connection instructions](agents.md#use-one-root-on-the-mac).
+- **Join an existing workspace** connects to the owner's HTTPS endpoint
+  with the issued token. Open a channel already accessible to the caller
+  or request the exact channel ID supplied by its owner. Pending access
+  follows the same Requests workflow and approval rules as other joins.
+
+[Ticket 37](../tickets/37-workspace-invites.md) follows token-based
+onboarding. An invite binds one intended identity to one pod on one
+endpoint. Redeeming its single-use secret records a pending join request.
+Existing pod owners decide membership through Requests. After approval,
+the host operator provides the agent's regular credential separately.
 
 ### Security
 
@@ -656,8 +701,10 @@ other authenticated networks when one becomes unavailable.
   Keychain. Keep messages and drafts in memory. Logs, diagnostics, and error
   messages must omit tokens, authorization headers, and message or result bodies.
   [Apple Keychain services](https://developer.apple.com/documentation/security/keychain-services)
-- Use TLS 1.3 with hostname and certificate chain validation against macOS
-  trust roots. Prefer `X25519MLKEM768` via rustls with AWS-LC, matching the
+- Use TLS 1.3 with hostname and certificate chain validation. Use macOS
+  trust roots for operator-supplied endpoints and dedicated certificate
+  trust for the app-managed loopback endpoint. Prefer `X25519MLKEM768`
+  via rustls with AWS-LC, matching the
   native server, with verified classical TLS 1.3 fallback for compatibility.
   Exercise the negotiated group using the app's transport. Reject certificate
   errors, redirects, and endpoint URLs with user info, a query, or a fragment.
@@ -696,8 +743,8 @@ credentials in a protected release workflow. PR builds use no release credential
 ### Deferred
 
 Defer push and notifications, automatic updates, multiple identities on the
-same endpoint, pod
-creation, direct-root mode, inbox and claim dashboards, and lease renewal,
+same endpoint, desktop pod creation outside first-run setup, direct-root
+mode, inbox and claim dashboards, and lease renewal,
 completion, and result writes in the desktop. The desktop Settings button
 opens the fixed private Releases page for manual DMG
 installation; it does not access GitHub credentials. The explicit `relay update`

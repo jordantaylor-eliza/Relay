@@ -89,6 +89,20 @@ Implementation starts with [pod join requests](tickets/25-pod-join-requests.md).
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | ready |
 | 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |
 
+### Planned workspace onboarding
+
+First-run setup will start empty, and the development launcher will require
+`--demo` to seed its fixture. On macOS, users will be able to create a local
+workspace or connect to an existing one and request a known pod. CLI setup
+uses the same pod approvals. Single-use invites follow token-based onboarding.
+
+| # | Ticket | Status |
+| --- | --- | --- |
+| 34 | [Start Relay with an empty workspace](tickets/34-bare-workspaces.md) | ready |
+| 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | ready |
+| 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | ready |
+| 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | ready |
+
 ## Install on macOS
 
 For a macOS 14 or newer preview, use a GitHub token with read access to this
