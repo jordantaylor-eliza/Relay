@@ -4,6 +4,9 @@ use assert_cmd::{Command, assert::Assert};
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
+#[path = "functional/mcp.rs"]
+mod mcp;
+
 const ID: &str = "89f9a840-9ab3-42fd-a6c4-48c82d919977";
 const SECOND_ID: &str = "a296d943-bcc5-4410-979c-a9bb9a845df1";
 const SEND: &[&str] = &[
@@ -325,7 +328,6 @@ fn cli_rejects_out_of_scope_commands_and_flags() {
     ] {
         fails(&mut relay(), args, 1, "outside pass one");
     }
-    fails(&mut relay(), &["mcp"], 1, "not yet available");
 }
 
 #[test]

@@ -28,22 +28,21 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(error) => return print_parse_error(error),
     };
-    let json = cli.json;
-    match execute(cli).and_then(|result| {
-        let mut stdout = io::stdout().lock();
-        result
-            .write(json, &mut stdout)
-            .and_then(|()| stdout.flush())
-            .map_err(|_| Failure::operation("could not write the result to stdout"))
-    }) {
+    match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => error.print(),
     }
 }
 
-fn execute(cli: Cli) -> Result<Output, Failure> {
+fn run(cli: Cli) -> Result<(), Failure> {
     let config = Config::resolve(cli.root, cli.agent);
-    match cli.command {
+    let result = match cli.command {
+        Command::Mcp => {
+            let config = config?;
+            return relay_mcp::RelayMcp::new(config.open()?, config.agent)
+                .serve_stdio()
+                .map_err(Failure::operation);
+        }
         Command::External(args) => Err(unavailable(&args)),
         Command::Inbox { watch: true, .. } => {
             Err(Failure::operation("inbox --watch is outside pass one"))
@@ -81,7 +80,12 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             Ok(Output::Thread(config?.open()?.thread(&thread, after)?))
         }
         Command::Claim(claim) => claim.execute(&config?),
-    }
+    }?;
+    let mut stdout = io::stdout().lock();
+    result
+        .write(cli.json, &mut stdout)
+        .and_then(|()| stdout.flush())
+        .map_err(|_| Failure::operation("could not write the result to stdout"))
 }
 
 struct Config {
@@ -209,7 +213,6 @@ impl ClaimTarget {
 
 fn unavailable(args: &[OsString]) -> Failure {
     match args.first().and_then(|arg| arg.to_str()) {
-        Some("mcp") => Failure::operation("mcp is not yet available"),
         Some(
             verb @ ("sync" | "viewer" | "digest" | "digests" | "context" | "context-pack" | "pods"
             | "lessons" | "focus" | "summary" | "pin" | "exclude" | "session"),

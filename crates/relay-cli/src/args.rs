@@ -77,6 +77,8 @@ pub(crate) enum Command {
     },
     /// Acquire a lease on an inbox entry, or act on a lease you hold.
     Claim(Claim),
+    /// Serve Relay tools over MCP stdio.
+    Mcp,
     #[command(external_subcommand)]
     External(Vec<OsString>),
 }
