@@ -287,3 +287,40 @@ fn portable_paths_preserve_identifier_case_and_device_names() {
     }
     assert_eq!(found(&storage, "threads/demo/meta.json").body, ORIGINAL);
 }
+
+#[test]
+fn listing_returns_direct_objects_with_logical_names() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = LocalDirStorage::new(root.path()).unwrap();
+    assert!(storage.list("threads/Demo").unwrap().is_empty());
+    for key in [
+        "threads/Demo/meta.json",
+        "threads/Demo/Meta.json",
+        "threads/Demo/con.json",
+        "threads/Demo/log/entry.json",
+    ] {
+        storage.put(key, ORIGINAL, CREATE).unwrap();
+    }
+    let keys = root.path().join("threads");
+    let directory = fs::read_dir(keys).unwrap().next().unwrap().unwrap().path();
+    fs::write(directory.join(".relay-tmp-interrupted"), ORIGINAL).unwrap();
+    let mut names = storage.list("threads/Demo").unwrap();
+    names.sort_unstable();
+    assert_eq!(names, ["Meta.json", "con.json", "meta.json"]);
+    assert!(matches!(
+        storage.list("threads/../Demo"),
+        Err(StorageError::InvalidKey(_))
+    ));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.path(), directory.join("escape")).unwrap();
+        assert!(matches!(
+            storage.list("threads/Demo/escape"),
+            Err(StorageError::UnsafePath(_))
+        ));
+        assert!(matches!(
+            storage.list("threads/Demo"),
+            Err(StorageError::UnsafePath(_))
+        ));
+    }
+}

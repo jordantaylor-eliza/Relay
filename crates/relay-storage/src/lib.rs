@@ -47,6 +47,10 @@ pub trait Storage: Send + Sync {
     /// Return `NotModified` when the present object's etag exactly matches `if_none_match`.
     fn get(&self, key: &str, if_none_match: Option<&str>) -> Result<GetResult, StorageError>;
 
+    /// List the logical names of the immediate objects in a directory, in any order.
+    /// A missing directory has no objects.
+    fn list(&self, directory: &str) -> Result<Vec<String>, StorageError>;
+
     /// Store the serialized bytes when the condition holds and return their etag.
     ///
     /// The caller must supply a condition.
@@ -93,13 +97,13 @@ impl LocalDirStorage {
             .open(path)?)
     }
 
-    fn object_path(
+    fn directory_path(
         &self,
         relative: &Path,
         create_parents: bool,
     ) -> Result<Option<PathBuf>, StorageError> {
         let mut path = self.root.clone();
-        for directory in relative.parent().expect("validated relative key") {
+        for directory in relative {
             path.push(directory);
             match checked_metadata(&path)? {
                 Some(metadata) if metadata.is_dir() => {}
@@ -108,8 +112,19 @@ impl LocalDirStorage {
                 None => return Ok(None),
             }
         }
-        path.push(relative.file_name().expect("validated relative key"));
         Ok(Some(path))
+    }
+
+    fn object_path(
+        &self,
+        relative: &Path,
+        create_parents: bool,
+    ) -> Result<Option<PathBuf>, StorageError> {
+        let parent = relative.parent().expect("validated relative key");
+        let name = relative.file_name().expect("validated relative key");
+        Ok(self
+            .directory_path(parent, create_parents)?
+            .map(|path| path.join(name)))
     }
 }
 
@@ -133,6 +148,37 @@ impl Storage for LocalDirStorage {
         } else {
             Ok(GetResult::Found(StoredObject { body, etag }))
         }
+    }
+
+    fn list(&self, directory: &str) -> Result<Vec<String>, StorageError> {
+        let relative = encode_key(directory)?;
+        let lock = self.lock_file()?;
+        lock.lock_shared()?;
+
+        let Some(path) = self.directory_path(&relative, false)? else {
+            return Ok(Vec::new());
+        };
+        let mut names = Vec::new();
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name
+                .to_str()
+                .ok_or_else(|| StorageError::UnsafePath(path.clone()))?;
+            if name.starts_with(".relay-tmp-") {
+                continue;
+            }
+            match checked_metadata(&path)? {
+                Some(metadata) if metadata.is_dir() => {}
+                Some(metadata) if metadata.is_file() => {
+                    let name = decode_name(name).ok_or(StorageError::UnsafePath(path))?;
+                    names.push(name);
+                }
+                _ => return Err(StorageError::UnsafePath(path)),
+            }
+        }
+        Ok(names)
     }
 
     fn put(
@@ -178,6 +224,26 @@ impl Storage for LocalDirStorage {
 
 fn etag_of(body: &[u8]) -> String {
     format!("\"{}\"", HEXLOWER.encode(&Sha512::digest(body)))
+}
+
+fn decode_name(name: &str) -> Option<String> {
+    let logical = match name.strip_prefix('+') {
+        Some(encoded) => {
+            let (encoded, suffix) = match encoded.strip_suffix(".json") {
+                Some(stem) => (stem, ".json"),
+                None => (encoded, ""),
+            };
+            let bytes = BASE32_NOPAD
+                .decode(encoded.to_ascii_uppercase().as_bytes())
+                .ok()?;
+            String::from_utf8(bytes).ok()? + suffix
+        }
+        None => name.to_owned(),
+    };
+    if encode_key(&logical).ok()?.as_os_str() != name {
+        return None;
+    }
+    Some(logical)
 }
 
 fn encode_key(key: &str) -> Result<PathBuf, StorageError> {
