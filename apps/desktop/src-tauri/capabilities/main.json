@@ -12,6 +12,7 @@
     "allow-read-pod",
     "allow-read-thread",
     "allow-read-inbox",
+    "allow-open-update-page",
     "allow-send",
     "allow-reply",
     "allow-steer",

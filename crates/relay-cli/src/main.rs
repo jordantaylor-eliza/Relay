@@ -1,5 +1,6 @@
 mod args;
 mod output;
+mod update;
 
 use std::{
     env,
@@ -35,6 +36,14 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), Failure> {
+    if matches!(&cli.command, Command::Update) {
+        if cli.root.is_some() || cli.agent.is_some() || cli.pod.is_some() || cli.json {
+            return Err(Failure::usage(
+                "update does not accept Relay storage or output options",
+            ));
+        }
+        return update::run().map_err(Failure::operation);
+    }
     if cli.pod.is_some()
         && matches!(
             &cli.command,
@@ -173,7 +182,9 @@ fn run_work(
             relay.thread(relay.work_thread(thread.as_ref())?, after)?,
         )),
         Command::Claim(claim) => claim.execute(relay, config),
-        Command::Mcp(_) | Command::External(_) | Command::Pod(_) => unreachable!(),
+        Command::Mcp(_) | Command::External(_) | Command::Pod(_) | Command::Update => {
+            unreachable!()
+        }
     }
 }
 

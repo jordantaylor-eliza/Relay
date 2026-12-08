@@ -38,6 +38,9 @@ If acknowledgement is uncertain, wait for the view to refresh and choose
 **Retry write** to resend the same request. Changing pods or reconnecting
 discards the pending draft.
 
+Settings also offers **Download update**, which opens the private Releases page
+in your browser for manual DMG installation.
+
 See [macOS distribution and packaged smoke](distribution.md) to install or
 update Relay, start a local HTTPS fixture, or prepare a signed release.
 

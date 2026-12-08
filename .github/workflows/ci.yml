@@ -107,7 +107,7 @@ jobs:
       - name: Verify preview installer
         run: |
           bash -n scripts/install-preview.sh scripts/test-install-preview.sh
-          bash scripts/test-install-preview.sh
+          RELAY_TEST_BIN="$PWD/target/debug/relay" bash scripts/test-install-preview.sh
           command -v shellcheck >/dev/null || brew install shellcheck
           shellcheck scripts/install-preview.sh scripts/test-install-preview.sh
       - name: Upload universal CLI

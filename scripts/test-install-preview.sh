@@ -54,4 +54,31 @@ rm -rf "$tmp/install"
 printf 'corrupt\n' > "$tmp/binary"
 if bash "$root/scripts/install-preview.sh"; then echo 'checksum mismatch accepted' >&2; exit 1; fi
 [[ ! -e $tmp/install ]]
+if [[ -n ${RELAY_TEST_BIN:-} ]]; then
+  rm -rf "$tmp/install"
+  mkdir "$tmp/install"
+  cp "$RELAY_TEST_BIN" "$tmp/install/relay"
+  chmod +x "$tmp/install/relay"
+  cp "$tmp/install/relay" "$tmp/binary"
+  digest=$(shasum -a 256 "$tmp/binary" | cut -d ' ' -f 1)
+  printf '%s\n' "$digest" > "$tmp/install/.relay-preview-sha256"
+  cat > "$tmp/page2" <<JSON
+[{"draft":false,"prerelease":true,"tag_name":"preview-old","published_at":"2026-01-01","assets":[{"name":"relay-macos-universal","state":"uploaded","id":22,"digest":"sha256:$digest"},{"name":"relay-macos-universal.dmg","state":"uploaded"},{"name":"install-preview.sh","state":"uploaded"}]}]
+JSON
+  before=$(stat -f '%i' "$tmp/install/relay")
+  printf 'touch "%s"\n' "$tmp/bash-env-ran" > "$tmp/bash-env"
+  BASH_ENV="$tmp/bash-env" RELAY_INSTALL_DIR="$tmp/ignored" "$tmp/install/relay" update
+  [[ ! -e $tmp/bash-env-ran ]]
+  [[ $(stat -f '%i' "$tmp/install/relay") == "$before" ]]
+  printf corrupt > "$tmp/binary"
+  if "$tmp/install/relay" update; then echo 'CLI accepted checksum mismatch' >&2; exit 1; fi
+  [[ $(shasum -a 256 "$tmp/install/relay" | cut -d ' ' -f 1) == "$digest" ]]
+  printf 'replacement binary\n' > "$tmp/binary"
+  replacement=$(shasum -a 256 "$tmp/binary" | cut -d ' ' -f 1)
+  sed "s/$digest/$replacement/" "$tmp/page2" > "$tmp/next-page"
+  mv "$tmp/next-page" "$tmp/page2"
+  "$tmp/install/relay" update
+  [[ $(shasum -a 256 "$tmp/install/relay" | cut -d ' ' -f 1) == "$replacement" ]]
+  [[ $(cat "$tmp/install/.relay-preview-sha256") == "$replacement" ]]
+fi
 echo 'Installer fixture checks passed'
