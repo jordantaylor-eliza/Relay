@@ -161,6 +161,7 @@ button:enabled:hover { background: var(--raised); }
   border-color: var(--line);
   color: var(--ink);
   background: var(--selected);
+  box-shadow: inset 2px 0 var(--control-line);
 }
 
 .sidebar-content :is(.parent-pod, .group-label) { font-weight: 600; }

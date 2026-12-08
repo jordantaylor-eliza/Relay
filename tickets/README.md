@@ -56,7 +56,7 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | done |
 | 17 | [Send messages and manage workers from the macOS app](17-desktop-messaging-and-owner-actions.md) | Desktop | 16 | done |
 | 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | in-progress |
-| 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | in-progress |
+| 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | done |
 
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)

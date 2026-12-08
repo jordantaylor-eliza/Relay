@@ -4,13 +4,13 @@
 
 **Blocked by:** [17 (Desktop messaging and owner actions)](17-desktop-messaging-and-owner-actions.md)
 
-**Status:** in-progress
+**Status:** done
 
 **Spec:** [Desktop screens](../docs/SPEC.md#users-and-v1-screens), [UI and refresh](../docs/SPEC.md#ui-and-refresh)
 
-- [ ] System, Dark, and Light modes use high-contrast monochrome palettes. The app follows macOS by default, persists manual choices locally, and loads its bundled monospace font.
-- [ ] A collapsible sidebar shows the endpoint, selectable parent pods and subpods, and the authenticated actor and selected role. Activity, Tasks, Roster, and Settings remain reachable.
-- [ ] The selected thread shows message authors, times, date dividers, and a composer. Live, stale, and offline states follow polling. Existing send, reply, steer, membership, and credential workflows remain available.
+- [x] System, Dark, and Light modes use high-contrast monochrome palettes. The app follows macOS by default, persists manual choices locally, and loads its bundled monospace font.
+- [x] A collapsible sidebar shows the endpoint, selectable parent pods and subpods, and the authenticated actor and selected role. Activity, Tasks, Roster, and Settings remain reachable.
+- [x] The selected thread shows message authors, times, date dividers, and a composer. Live, stale, and offline states follow polling. Existing send, reply, steer, membership, and credential workflows remain available.
 - [x] Dark and light screenshots show the running frontend with synthetic pod data and are included in the PR and desktop docs.
 
 ## Verification
