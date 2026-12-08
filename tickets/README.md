@@ -53,7 +53,7 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | ready-for-agent |
 | 14 | [Expose authenticated pod discovery](14-authenticated-pod-discovery.md) | Desktop | 11 | done |
 | 15 | [Connect the macOS app and list pods](15-desktop-secure-connection.md) | Desktop | 14 | done |
-| 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | ready-for-agent |
+| 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | done |
 | 17 | [Send messages and manage workers from the macOS app](17-desktop-messaging-and-owner-actions.md) | Desktop | 16 | ready-for-agent |
 | 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | ready-for-agent |
 

@@ -1,10 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-
-type PodList = {
-  actor: string;
-  pods: { id: string; role: "owner" | "worker"; purpose: string | null }[];
-};
+import { errorMessage, type PodList } from "./ipc";
+import PodWorkspace from "./PodWorkspace";
 
 type ConnectionStatus =
   | { kind: "disconnected"; endpoint: string | null }
@@ -12,29 +9,18 @@ type ConnectionStatus =
 
 const emptyStatus: ConnectionStatus = { kind: "disconnected", endpoint: null };
 
-function errorMessage(error: unknown): string {
-  switch (error) {
-    case "invalidEndpoint": return "Enter a Relay HTTPS URL without credentials, a query, or a fragment.";
-    case "tokenRequired": return "Enter a token for this endpoint.";
-    case "invalidToken": return "Enter the 64-character lowercase hex token from your Relay operator.";
-    case "keychain": return "Could not access the saved connection in macOS Keychain.";
-    case "authentication": return "Relay rejected the token.";
-    case "unreachable": return "Could not reach Relay.";
-    case "missingTool": return "Upgrade the Relay server to use pod discovery.";
-    case "protocol": return "Relay returned an incompatible MCP response.";
-    case "requestTooLarge":
-    case "responseTooLarge": return "The Relay request or response exceeded the size limit.";
-    case "disconnected": return "Reconnect to Relay to refresh the pod list.";
-    default: return "The connection could not be updated.";
-  }
-}
-
 export default function App() {
   const [status, setStatus] = useState<ConnectionStatus>(emptyStatus);
   const [endpoint, setEndpoint] = useState("");
   const [pending, setPending] = useState<string | null>("Loading connection…");
   const [error, setError] = useState<string | null>(null);
   const password = useRef<HTMLInputElement>(null);
+  const inFlight = useRef<Promise<void> | null>(null);
+
+  const onConnectionLost = useCallback((failure: "authentication" | "disconnected") => {
+    setStatus((current) => ({ kind: "disconnected", endpoint: current.endpoint }));
+    setError(errorMessage(failure));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -95,14 +81,6 @@ export default function App() {
     });
   }
 
-  function refresh() {
-    if (status.kind !== "connected") return;
-    void run("Refreshing pods…", async () => ({
-      ...status,
-      listing: await invoke<PodList>("list_pods"),
-    }));
-  }
-
   const connected = status.kind === "connected";
   const savedEndpoint = endpoint === status.endpoint;
 
@@ -136,25 +114,7 @@ export default function App() {
         {error && <p className="error" role="alert">{error}</p>}
       </section>
       {connected && (
-        <section className="panel" aria-labelledby="pods-heading">
-          <div className="panel-heading">
-            <div>
-              <h2 id="pods-heading">Pods</h2>
-              <p className="agent">Signed in as <strong>{status.listing.actor}</strong></p>
-            </div>
-            <button type="button" disabled={pending !== null} onClick={refresh}>Refresh</button>
-          </div>
-          {status.listing.pods.length === 0 ? <p>This agent has no accessible pods.</p> : (
-            <ul className="pods">
-              {status.listing.pods.map((pod) => (
-                <li key={pod.id}>
-                  <div className="pod-heading"><strong>{pod.id}</strong><span>{pod.role}</span></div>
-                  {pod.purpose && <p>{pod.purpose}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <PodWorkspace initial={status.listing} inFlight={inFlight} onConnectionLost={onConnectionLost} />
       )}
     </main>
   );

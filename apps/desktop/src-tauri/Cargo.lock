@@ -2777,6 +2777,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
  "zeroize",

@@ -1,0 +1,50 @@
+export type PodList = {
+  actor: string;
+  pods: { id: string; role: "owner" | "worker"; purpose: string | null }[];
+};
+
+export type Roster = {
+  id: string;
+  owner: string;
+  workers: { agent: string; state: "active" | "revoked" }[];
+};
+
+type MessageContent = { body: string } & (
+  | { type: "send" }
+  | { type: "reply"; replyTo: string }
+  | { type: "handoff" | "steer" | "status" | "done"; stream: string }
+);
+
+export type ThreadMessage = {
+  id: string;
+  seq: string;
+  timestamp: string;
+  from: string;
+  content: MessageContent;
+};
+
+export type InboxItem = {
+  message: ThreadMessage;
+  lease: ({ expiresAt: string } & (
+    | { state: "active" | "expired"; holder: string }
+    | { state: "released"; holder: null }
+  )) | null;
+  lastResult: { holder: string; body: string } | null;
+};
+
+export function errorMessage(error: unknown): string {
+  switch (error) {
+    case "invalidEndpoint": return "Enter a Relay HTTPS URL without credentials, a query, or a fragment.";
+    case "tokenRequired": return "Enter a token for this endpoint.";
+    case "invalidToken": return "Enter the 64-character lowercase hex token from your Relay operator.";
+    case "keychain": return "Could not access the saved connection in macOS Keychain.";
+    case "authentication": return "Relay rejected the token.";
+    case "unreachable": return "Could not reach Relay.";
+    case "missingTool": return "Upgrade the Relay server to use desktop pod views.";
+    case "protocol": return "Relay returned an incompatible MCP response.";
+    case "requestTooLarge":
+    case "responseTooLarge": return "The Relay request or response exceeded the size limit.";
+    case "disconnected": return "Reconnect to Relay to refresh your pods.";
+    default: return "The connection could not be updated.";
+  }
+}
