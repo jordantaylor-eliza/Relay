@@ -18,6 +18,9 @@ use uuid::Uuid;
 const META: &str = "threads/demo/meta.json";
 const FIRST: &str = "threads/demo/log/00000000000000000000.json";
 
+#[path = "integration/pods.rs"]
+mod pods;
+
 // Ticket 12 AC 3 and AC 6, integration
 #[test]
 fn pod_storage_isolates_scopes() {
@@ -41,23 +44,27 @@ fn pod_storage_isolates_scopes() {
         let record_key = format!("{prefix}/pod.json");
         let mut record: Value = read(&storage, &record_key);
         let worker = name.replace('/', "_");
-        record["workers"] = json!([{"agent":worker,"state":"active"}]);
+        record["workers"] = json!([
+            {"agent":worker,"state":"active"},
+            {"agent":"worker","state":"active"}
+        ]);
         replace_record(&storage, &record_key, &record);
         let message = relay
-            .with_pod_data(&pod, &owner, |scoped, thread| {
+            .with_work(Some(&pod), Some(&owner), |scoped| -> Result<_, Error> {
                 let lock = fs::File::open(root.path().join(".relay-lock")).unwrap();
                 assert!(matches!(
                     lock.try_lock_shared(),
                     Err(fs::TryLockError::WouldBlock)
                 ));
+                let thread = scoped.work_thread(None)?;
                 assert!(scoped.thread(thread, None)?.is_empty());
-                assert!(scoped.inbox(&recipient)?.is_empty());
+                assert!(scoped.inbox(&owner)?.is_empty());
                 assert!(matches!(
                     scoped.reply(uuid, outgoing(&[], "wrong scope")),
                     Err(Error::ParentNotFound(_))
                 ));
                 assert!(matches!(
-                    scoped.claim(&recipient, uuid, &owner, None),
+                    scoped.claim(&owner, uuid, &owner, None),
                     Err(Error::InboxEntryNotFound(_))
                 ));
                 let mut request = outgoing(&["worker"], name);
@@ -65,13 +72,17 @@ fn pod_storage_isolates_scopes() {
                 let message = scoped.send(thread, request)?;
                 assert_eq!(message.seq, 0);
                 assert_eq!(scoped.thread(thread, None)?, vec![message.clone()]);
-                assert_eq!(scoped.inbox(&recipient)?[0].message, message);
-                let holder = id(&format!("holder_{}", name.replace('/', "_")));
-                let lease = scoped.claim(&recipient, uuid, &holder, None)?;
-                assert_eq!(lease.epoch.get(), 1);
-                scoped.claim_write(&recipient, uuid, &holder, lease.epoch, name)?;
                 assert!(scoped.thread(&id("wrong-thread"), None).is_err());
                 Ok(message)
+            })
+            .unwrap();
+        relay
+            .with_work(Some(&pod), Some(&recipient), |scoped| -> Result<_, Error> {
+                assert_eq!(scoped.inbox(&recipient)?[0].message, message);
+                let lease = scoped.claim(&recipient, uuid, &recipient, None)?;
+                assert_eq!(lease.epoch.get(), 1);
+                scoped.claim_write(&recipient, uuid, &recipient, lease.epoch, name)?;
+                Ok(())
             })
             .unwrap();
         let record: Value = read(&storage, &format!("{prefix}/pod.json"));
@@ -95,23 +106,24 @@ fn pod_storage_isolates_scopes() {
             let names: Vec<_> = view.subpods.iter().map(ToString::to_string).collect();
             assert_eq!(names, ["work/Front", "work/front", "work/work"]);
         }
-        assert_eq!(view.record.workers.len(), 1);
+        assert_eq!(view.record.workers.len(), 2);
         let worker = id(&name.replace('/', "_"));
         assert_eq!(view.record.workers[0].agent, worker);
         assert!(matches!(
-            relay.with_pod_data(&pod, &worker, |_, _| Ok(())),
-            Err(Error::PodAccessDenied)
+            relay.with_work(Some(&pod), Some(&worker), |scoped| scoped.inbox(&recipient)),
+            Err(Error::PodAccessDenied),
         ));
         relay
-            .with_pod_data(&pod, &owner, |scoped, thread| {
+            .with_work(Some(&pod), Some(&recipient), |scoped| -> Result<_, Error> {
                 assert_eq!(
-                    scoped.thread(thread, None)?[0].content,
+                    scoped.thread(scoped.work_thread(None)?, None)?[0].content,
                     MessageContent::Send { body: name.into() }
                 );
                 let inbox = scoped.inbox(&recipient)?;
                 assert_eq!(inbox.len(), 1);
                 assert_eq!(inbox[0].claim_result.as_ref().unwrap().body, name);
-                assert_eq!(scoped.reply(uuid, outgoing(&[], "reply"))?.seq, 1);
+                let reply = OutgoingMessage::new(recipient.clone(), vec![], "reply".into());
+                assert_eq!(scoped.reply(uuid, reply)?.seq, 1);
                 Ok(())
             })
             .unwrap();
@@ -148,7 +160,8 @@ fn pod_storage_rejects_unsafe_paths() {
     let parent = root.path().join("pods/relay");
     symlink(outside.path(), parent.join("threads")).unwrap();
     assert!(matches!(
-        relay.with_pod_data(&pod, &owner, |scoped, thread| scoped.thread(thread, None)),
+        relay.with_work(Some(&pod), Some(&owner), |scoped| scoped
+            .thread(scoped.work_thread(None)?, None)),
         Err(Error::Storage(StorageError::UnsafePath(_)))
     ));
     symlink(outside.path(), parent.join("subpods")).unwrap();
@@ -199,7 +212,12 @@ fn subpod_storage_fails_closed_on_inconsistent_records() {
         replace_record(&storage, child_key, &corrupt);
         assert!(relay.show_pod(&parent, &owner).is_err());
         assert!(relay.show_pod(&child, &owner).is_err());
-        assert!(relay.with_pod_data(&child, &owner, |_, _| Ok(())).is_err());
+        assert!(
+            relay
+                .with_work(Some(&child), Some(&owner), |scoped| scoped
+                    .thread(scoped.work_thread(None)?, None))
+                .is_err()
+        );
         assert_eq!(read::<Value>(&storage, child_key), corrupt);
     }
     replace_record(&storage, child_key, &valid);

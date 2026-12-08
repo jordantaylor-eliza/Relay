@@ -194,6 +194,56 @@ pub(super) fn assert_pod_scope(root: &Path) {
     super::pods::probe_mcp_pod_scope(|name, args| call(&client, &server.url, ALICE, name, args));
 }
 
+// Ticket 11 AC 1, functional
+#[test]
+fn pod_http_token_enforces_actor_and_scope() {
+    use super::pods::{exercise_mcp_pod_access, pod_mcp_denied, pod_mcp_output, seed_pod_scope};
+
+    let root = tempdir().unwrap();
+    let credentials = tempdir().unwrap();
+    let token_file = mapping(credentials.path());
+    writeln!(
+        OpenOptions::new().append(true).open(&token_file).unwrap(),
+        "{} carol",
+        digest(UNKNOWN)
+    )
+    .unwrap();
+    seed_pod_scope(root.path());
+    let server = Server::start(root.path(), &token_file, &[]);
+    let client = client();
+    let call_as = |actor: &str, tool: &str, args: Value| {
+        let token = match actor {
+            "alice" => ALICE,
+            "bob" => BOB,
+            "carol" => UNKNOWN,
+            _ => panic!("unexpected test identity"),
+        };
+        call(&client, &server.url, token, tool, args)
+    };
+    exercise_mcp_pod_access(call_as);
+    let pod = "work/work";
+    pod_mcp_denied(
+        call_as("carol", "pod_grant", json!({"pod":pod,"agent":"carol"})),
+        "access denied",
+    );
+    pod_mcp_output(call_as(
+        "alice",
+        "pod_grant",
+        json!({"pod":pod,"agent":"carol"}),
+    ));
+    let steer = pod_mcp_output(call_as(
+        "alice",
+        "steer",
+        json!({"pod":pod,"stream":"build","body":"New work"}),
+    ));
+    assert_eq!(steer["from"], "alice");
+    assert_eq!(steer["to"], json!(["carol"]));
+    assert_eq!(
+        pod_mcp_output(call_as("carol", "inbox", json!({"pod":pod}))),
+        json!([{"message":steer}])
+    );
+}
+
 #[test]
 fn http_defaults_to_loopback() {
     let root = tempdir().unwrap();
@@ -372,7 +422,18 @@ fn http_initializes_lists_tools_sends_and_claims() {
     names.sort_unstable();
     assert_eq!(
         names,
-        ["claim", "handoff", "inbox", "reply", "send", "thread"]
+        [
+            "claim",
+            "handoff",
+            "inbox",
+            "pod_grant",
+            "pod_revoke",
+            "pod_show",
+            "reply",
+            "send",
+            "steer",
+            "thread"
+        ]
     );
 
     let sent = tool_output(call(&client, &server.url, ALICE, "send", send_args()));

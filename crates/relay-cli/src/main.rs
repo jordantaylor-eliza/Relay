@@ -13,9 +13,9 @@ use clap::{
     Parser,
     error::{ContextKind, ContextValue, ErrorKind},
 };
-use relay_core::{Error as CoreError, OutgoingMessage, Relay};
+use relay_core::{Error as CoreError, OutgoingMessage, PodId, Relay, WorkerState};
 use relay_schema::Identifier;
-use relay_storage::{LocalDirStorage, StorageError};
+use relay_storage::{LocalDirStorage, Storage, StorageError};
 use uuid::Uuid;
 
 use crate::{
@@ -35,8 +35,15 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), Failure> {
-    if cli.pod.is_some() && !matches!(&cli.command, Command::Pod(PodAction::Show)) {
-        return Err(Failure::usage("--pod is only supported with pod show"));
+    if cli.pod.is_some()
+        && matches!(
+            &cli.command,
+            Command::Pod(PodAction::Create { .. }) | Command::Mcp(_) | Command::External(_)
+        )
+    {
+        return Err(Failure::usage(
+            "--pod selects a pod for roster or work operations",
+        ));
     }
     let config = if matches!(&cli.command, Command::Mcp(args) if args.http) {
         if cli.agent.is_some() {
@@ -54,56 +61,14 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Inbox { watch: true, .. } => {
             Err(Failure::operation("inbox --watch is outside pass one"))
         }
-        Command::Send { thread, message } => {
+        Command::Pod(action) => manage_pod(&config?, cli.pod.as_ref(), action),
+        command => {
             let config = config?;
-            let request = config.message(message)?;
-            Ok(Output::Message(config.open()?.send(&thread, request)?))
-        }
-        Command::Reply { parent, message } => {
-            let config = config?;
-            let request = config.message(message)?;
-            Ok(Output::Message(config.open()?.reply(parent, request)?))
-        }
-        Command::Handoff {
-            thread,
-            stream,
-            message,
-        } => {
-            let config = config?;
-            let request = config.message(message)?;
-            Ok(Output::Message(
-                config.open()?.handoff(&thread, &stream, request)?,
-            ))
-        }
-        Command::Inbox { recipient, .. } => {
-            let config = config?;
-            let recipient = recipient
-                .as_ref()
-                .or(config.agent.as_ref())
-                .ok_or_else(|| Failure::usage("inbox requires --recipient or a pinned identity"))?;
-            Ok(Output::Inbox(config.open()?.inbox(recipient)?))
-        }
-        Command::Thread { thread, after } => {
-            Ok(Output::Thread(config?.open()?.thread(&thread, after)?))
-        }
-        Command::Claim(claim) => claim.execute(&config?),
-        Command::Pod(action) => {
-            let config = config?;
-            let actor = config
-                .agent
-                .as_ref()
-                .ok_or_else(|| Failure::usage("pin an identity with --agent or RELAY_AGENT"))?;
-            match action {
-                PodAction::Create { id, purpose } => Ok(Output::PodCreated(
-                    config.open()?.create_pod(&id, actor, purpose)?,
-                )),
-                PodAction::Show => {
-                    let id = cli
-                        .pod
-                        .ok_or_else(|| Failure::usage("pod show requires --pod"))?;
-                    Ok(Output::Pod(config.open()?.show_pod(&id, actor)?))
-                }
-            }
+            config
+                .open()?
+                .with_work(cli.pod.as_ref(), config.agent.as_ref(), |relay| {
+                    run_work(relay, &config, command)
+                })
         }
     }?;
     let mut stdout = io::stdout().lock();
@@ -111,6 +76,105 @@ fn run(cli: Cli) -> Result<(), Failure> {
         .write(cli.json, &mut stdout)
         .and_then(|()| stdout.flush())
         .map_err(|_| Failure::operation("could not write the result to stdout"))
+}
+
+fn manage_pod(config: &Config, pod: Option<&PodId>, action: PodAction) -> Result<Output, Failure> {
+    let actor = config
+        .agent
+        .as_ref()
+        .ok_or_else(|| Failure::usage("pin an identity with --agent or RELAY_AGENT"))?;
+    let relay = config.open()?;
+    match action {
+        PodAction::Create { id, purpose } => {
+            Ok(Output::PodCreated(relay.create_pod(&id, actor, purpose)?))
+        }
+        PodAction::Show => {
+            let pod = pod.ok_or_else(|| Failure::usage("pod show requires --pod"))?;
+            Ok(Output::Pod(relay.show_pod(pod, actor)?))
+        }
+        PodAction::Grant { ref agent } | PodAction::Revoke { ref agent } => {
+            let pod =
+                pod.ok_or_else(|| Failure::usage("pod grant and pod revoke require --pod"))?;
+            let state = match action {
+                PodAction::Grant { .. } => WorkerState::Active,
+                _ => WorkerState::Revoked,
+            };
+            Ok(Output::PodUpdated(
+                relay.set_pod_worker(pod, actor, agent, state)?,
+            ))
+        }
+    }
+}
+
+fn run_work(
+    relay: &Relay<&dyn Storage>,
+    config: &Config,
+    command: Command,
+) -> Result<Output, Failure> {
+    match command {
+        Command::Send { thread, message } => {
+            let request = config.message(message)?;
+            Ok(Output::Message(
+                relay.send(relay.work_thread(thread.as_ref())?, request)?,
+            ))
+        }
+        Command::Reply {
+            parent,
+            thread,
+            message,
+        } => {
+            let request = config.message(message)?;
+            Ok(Output::Message(relay.reply_with_thread(
+                parent,
+                thread.as_ref(),
+                request,
+            )?))
+        }
+        Command::Handoff {
+            thread,
+            stream,
+            message,
+            all,
+        } => {
+            if !all && message.to.is_empty() {
+                return Err(Failure::usage("handoff requires --to or --all"));
+            }
+            let request = config.message(message)?;
+            if all && relay.pod_actor().is_none() {
+                return Err(CoreError::PodRequired.into());
+            }
+            let thread = relay.work_thread(thread.as_ref())?;
+            let committed = if all {
+                relay.handoff_all(&stream, request)?
+            } else {
+                relay.handoff(thread, &stream, request)?
+            };
+            Ok(Output::Message(committed))
+        }
+        Command::Steer {
+            thread,
+            stream,
+            message,
+        } => {
+            if let Some(thread) = &thread {
+                relay.work_thread(Some(thread))?;
+            }
+            let request = config.message(message)?;
+            Ok(Output::Message(relay.steer(&stream, request)?))
+        }
+        Command::Inbox { recipient, .. } => {
+            let recipient = recipient
+                .as_ref()
+                .or(config.agent.as_ref())
+                .ok_or_else(|| Failure::usage("inbox requires --recipient or a pinned identity"))?;
+            Ok(Output::Inbox(relay.inbox(recipient)?))
+        }
+        Command::Thread { thread, after } => Ok(Output::Thread(
+            relay.thread(relay.work_thread(thread.as_ref())?, after)?,
+        )),
+        Command::Claim(claim) => claim.execute(relay, config),
+        Command::Mcp(_) | Command::External(_) | Command::Pod(_) => unreachable!(),
+    }
 }
 
 fn serve_mcp(args: McpArgs, config: Config) -> Result<(), Failure> {
@@ -209,29 +273,29 @@ impl Config {
 }
 
 impl Claim {
-    fn execute(self, config: &Config) -> Result<Output, Failure> {
+    fn execute(self, relay: &Relay<&dyn Storage>, config: &Config) -> Result<Output, Failure> {
         match self.action {
-            None => self.target.apply(config, |relay, recipient, id, holder| {
+            None => self.target.apply(relay, config, |recipient, id, holder| {
                 relay
                     .claim(recipient, id, holder, self.duration.ttl)
                     .map(Output::Lease)
             }),
             Some(ClaimAction::Renew { fence, duration }) => {
-                fence.target.apply(config, |relay, recipient, id, holder| {
+                fence.target.apply(relay, config, |recipient, id, holder| {
                     relay
                         .renew(recipient, id, holder, fence.epoch, duration.ttl)
                         .map(Output::Lease)
                 })
             }
             Some(ClaimAction::Complete(fence)) => {
-                fence.target.apply(config, |relay, recipient, id, holder| {
+                fence.target.apply(relay, config, |recipient, id, holder| {
                     relay
                         .complete(recipient, id, holder, fence.epoch)
                         .map(Output::Lease)
                 })
             }
             Some(ClaimAction::Write { fence, body }) => {
-                fence.target.apply(config, |relay, recipient, id, holder| {
+                fence.target.apply(relay, config, |recipient, id, holder| {
                     relay
                         .claim_write(recipient, id, holder, fence.epoch, &body)
                         .map(Output::ClaimResult)
@@ -244,19 +308,16 @@ impl Claim {
 impl ClaimTarget {
     fn apply(
         &self,
+        relay: &Relay<&dyn Storage>,
         config: &Config,
-        operation: impl FnOnce(
-            &Relay<LocalDirStorage>,
-            &Identifier,
-            Uuid,
-            &Identifier,
-        ) -> Result<Output, CoreError>,
+        operation: impl FnOnce(&Identifier, Uuid, &Identifier) -> Result<Output, CoreError>,
     ) -> Result<Output, Failure> {
-        let (Some(recipient), Some(id)) = (&self.recipient, self.id) else {
+        let (Some(recipient), Some(id)) = (self.recipient.as_ref().or(relay.pod_actor()), self.id)
+        else {
             return Err(Failure::usage("claim requires --recipient and --id"));
         };
         let holder = config.actor(self.claimer.as_ref(), "--claimer")?;
-        Ok(operation(&config.open()?, recipient, id, holder)?)
+        Ok(operation(recipient, id, holder)?)
     }
 }
 
@@ -330,6 +391,9 @@ impl From<CoreError> for Failure {
     fn from(error: CoreError) -> Self {
         match error {
             CoreError::Validation(_) | CoreError::InvalidLeaseTtl => Self::usage(error.to_string()),
+            CoreError::PodPinRequired => Self::usage("pin an identity with --agent or RELAY_AGENT"),
+            CoreError::PodRequired => Self::usage("this operation requires --pod"),
+            CoreError::ThreadRequired => Self::usage("specify --thread or select a pod with --pod"),
             CoreError::Storage(StorageError::UnsafePath(_)) => {
                 Self::operation("unsafe path in the Relay storage directory")
             }

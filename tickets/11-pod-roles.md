@@ -4,24 +4,39 @@
 
 **Blocked by:** [12 (Pod storage and local bootstrap)](12-pod-storage.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Pods and roles](../docs/SPEC.md#11-pods-and-roles)
 
-**Open decision.** Decide whether a parent owner has implicit authority in
-subpods. The recommended default lets the parent owner act as an owner in
-every subpod, including steering and roster management. Subpod owners and
-workers receive no rights in the parent or sibling subpods from a subpod role.
-Membership is not inherited. Ticket 12 records the pinned creator as the
-owner of each successfully created subpod.
+**Owner decision.** The parent owner is also an owner in every subpod,
+with read, steer, broadcast, and roster management access. Subpod roles
+confer no access to the parent or siblings. Workers need a separate grant
+for each subpod. Subpods are optional and generic. Pod members can read the
+shared thread and only their own inbox.
 
-- [ ] Require a trusted CLI or stdio pin, or the existing HTTP token mapping, for every exposed pod operation. Reject spoofed actor, thread, and inbox arguments. Outsiders and revoked workers cannot access the pod even with a valid token. Ordinary reads and writes retain their pass-one behavior.
-- [ ] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages addressed to them.
-- [ ] Current members can send and reply within the pod and hand off a stream to one other member. Both roles can read their own inbox and use claim, renew, write, and complete there. Existing lease epoch rules apply.
-- [ ] Only the owner can steer and broadcast handoffs. Relay computes recipients from the roster, excludes the sender, and appends one stream message with one inbox entry per recipient. Reject an empty broadcast and an explicit recipient list on a broadcast.
-- [ ] Retrying a committed request preserves its sequence and original recipients and repairs fanout only for still-active recipients. Reject changes to a UUID-bound request and to the expanded recipients of an uncommitted reservation. Replay of a denied request cannot restore access.
-- [ ] Roster changes and protected reads and writes share a commit order. If revocation wins, a removed agent cannot use a previously issued epoch or commit a pending append or retry. Denied calls leave all protected state intact.
-- [ ] Document and exercise the one-Mac workflow with an owner and two workers. Explain when a local pin is trustworthy and how to use isolated loopback HTTP when agent processes can run arbitrary commands.
+## Defaults for owner approval
+
+- Use `relay --pod POD pod show|grant|revoke` and MCP `pod_show`,
+  `pod_grant`, and `pod_revoke`. Grant and revoke take a target agent ID.
+  Pod creation stays available through the host CLI.
+- Use `--pod POD` for CLI work and a `pod` argument on each MCP call.
+  An explicit thread must match the selected pod. Both interfaces default a
+  pod claim or inbox read to the authenticated actor.
+- Use `steer` and `handoff --all` in the CLI, and `steer` and
+  `handoff` with `all: true` in MCP.
+- Unauthorized pod operations return `pod access denied`. Missing pins,
+  conflicting identity or thread arguments, invalid recipients, and UUID
+  conflicts get specific errors. Roster reads list immediate subpod IDs.
+- Workers leave a pod through an owner revocation. Revoked agent IDs
+  remain recorded and require a fresh ID to return.
+
+- [x] Require a trusted CLI or stdio pin, or the existing HTTP token mapping, for every exposed pod operation. Reject spoofed actor, thread, and inbox arguments. Outsiders and revoked workers cannot access the pod even with a valid token. Ordinary reads and writes retain their pass-one behavior.
+- [x] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages addressed to them.
+- [x] Current members can send and reply within the pod and hand off a stream to one other member. Both roles can read their own inbox and use claim, renew, write, and complete there. Existing lease epoch rules apply.
+- [x] Only the owner can steer and broadcast handoffs. Relay computes recipients from the roster, excludes the sender, and appends one stream message with one inbox entry per recipient. Reject an empty broadcast and an explicit recipient list on a broadcast.
+- [x] Retrying a committed request preserves its sequence and original recipients and repairs fanout only for still-active recipients. Reject changes to a UUID-bound request and to the expanded recipients of an uncommitted reservation. Replay of a denied request cannot restore access.
+- [x] Roster changes and protected reads and writes share a commit order. If revocation wins, a removed agent cannot use a previously issued epoch or commit a pending append or retry. Denied calls leave all protected state intact.
+- [x] Document and exercise the one-Mac workflow with an owner and two workers. Explain when a local pin is trustworthy and how to use isolated loopback HTTP when agent processes can run arbitrary commands.
 
 ## Verification
 

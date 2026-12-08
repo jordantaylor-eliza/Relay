@@ -1,6 +1,6 @@
 # Relay Rust CLI tickets
 
-These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP. Ticket 12 adds pod and subpod storage and local bootstrap. Ticket 11 adds roles, with subpod authority inheritance as an open decision. An optional two-machine smoke test follows in ticket 13.
+These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP. Ticket 12 adds pod and subpod storage and local bootstrap. Ticket 11 adds roles and makes the parent owner an owner in each subpod. An optional two-machine smoke test follows in ticket 13.
 
 ## How to use
 
@@ -37,7 +37,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | 09 | [Document and verify pass-one usage](09-pass-one-usage-and-verification.md) | Pass one | 08 | done |
 | 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | done |
 | 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | done |
-| 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | ready-for-agent |
+| 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | done |
 | 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | ready-for-agent |
 
 ```

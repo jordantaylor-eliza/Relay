@@ -4,7 +4,7 @@ mod claims;
 mod pods;
 
 pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
-pub use pods::{PodData, PodId, PodPurpose, PodRecord, PodView, PodWorker, WorkerState};
+pub use pods::{PodId, PodPurpose, PodRecord, PodView, PodWorker, WorkerState};
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -13,6 +13,8 @@ use relay_storage::{GetResult, PutCondition, Storage, StorageError};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use time::UtcDateTime;
 use uuid::Uuid;
+
+use pods::PodAccess;
 
 const CREATE: PutCondition<'static> = PutCondition::IfNoneMatchStar;
 
@@ -34,6 +36,28 @@ pub enum Error {
     PodNotFound,
     #[error("pod access denied")]
     PodAccessDenied,
+    #[error("pod operations require a pinned identity")]
+    PodPinRequired,
+    #[error("this operation requires a pod selector")]
+    PodRequired,
+    #[error("thread must match the selected pod")]
+    PodThreadMismatch,
+    #[error("specify a thread or select a pod")]
+    ThreadRequired,
+    #[error("the pod owner is fixed")]
+    PodOwnerFixed,
+    #[error("unknown pod worker")]
+    PodWorkerNotFound,
+    #[error("revoked worker IDs cannot be granted again")]
+    PodWorkerRevoked,
+    #[error("pod recipients must be current members")]
+    PodRecipientNotMember,
+    #[error("a pod handoff requires exactly one other member")]
+    PodHandoffRecipient,
+    #[error("broadcast cannot include an explicit recipient list")]
+    BroadcastWithRecipients,
+    #[error("broadcast requires at least one other current member")]
+    EmptyBroadcast,
     #[error("invalid JSON record at {key}: {source}")]
     RecordJson {
         key: String,
@@ -87,6 +111,22 @@ struct AppendIntent {
     from: Identifier,
     to: Vec<Identifier>,
     content: MessageContent,
+    #[serde(default, skip_serializing_if = "Addressing::is_explicit")]
+    addressing: Addressing,
+}
+
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Addressing {
+    #[default]
+    Explicit,
+    Broadcast,
+}
+
+impl Addressing {
+    fn is_explicit(&self) -> bool {
+        *self == Self::Explicit
+    }
 }
 
 impl AppendIntent {
@@ -113,6 +153,7 @@ impl AppendIntent {
 pub struct Relay<S> {
     storage: S,
     now: Arc<dyn Fn() -> UtcDateTime + Send + Sync>,
+    pod: Option<PodAccess>,
 }
 
 impl<S: Storage> Relay<S> {
@@ -125,15 +166,36 @@ impl<S: Storage> Relay<S> {
         Self {
             storage,
             now: Arc::new(now),
+            pod: None,
         }
     }
 
+    /// Resolve an explicit thread or use the selected pod's thread.
+    pub fn work_thread<'a>(
+        &'a self,
+        thread: Option<&'a Identifier>,
+    ) -> Result<&'a Identifier, Error> {
+        match (&self.pod, thread) {
+            (Some(pod), Some(thread)) if pod.thread() != thread => Err(Error::PodThreadMismatch),
+            (Some(pod), _) => Ok(pod.thread()),
+            (None, Some(thread)) => Ok(thread),
+            (None, None) => Err(Error::ThreadRequired),
+        }
+    }
+
+    /// Default a pod inbox or claim target to its authenticated actor.
+    pub fn pod_actor(&self) -> Option<&Identifier> {
+        self.pod.as_ref().map(|pod| &pod.actor)
+    }
+
     pub fn send(&self, thread: &Identifier, request: OutgoingMessage) -> Result<Message, Error> {
+        self.check_pod_actor(&request.from)?;
         let intent = AppendIntent {
             thread: thread.clone(),
             from: request.from,
             to: request.to,
             content: MessageContent::Send { body: request.body },
+            addressing: Addressing::Explicit,
         };
         let log = self.read_log(thread)?;
         self.append(request.id, intent, log)
@@ -141,6 +203,21 @@ impl<S: Storage> Relay<S> {
 
     /// Reply to a committed message in the parent's thread.
     pub fn reply(&self, parent: Uuid, request: OutgoingMessage) -> Result<Message, Error> {
+        self.reply_with_thread(parent, None, request)
+    }
+
+    /// Reply with an optional check against the selected pod's thread.
+    pub fn reply_with_thread(
+        &self,
+        parent: Uuid,
+        thread: Option<&Identifier>,
+        request: OutgoingMessage,
+    ) -> Result<Message, Error> {
+        self.check_pod_actor(&request.from)?;
+        if let Some(thread) = thread {
+            self.pod.as_ref().ok_or(Error::PodRequired)?;
+            self.work_thread(Some(thread))?;
+        }
         let key = intent_key(parent);
         let Some((intent, _)) = self.read::<AppendIntent>(&key)? else {
             return Err(Error::ParentNotFound(parent));
@@ -161,6 +238,7 @@ impl<S: Storage> Relay<S> {
                 body: request.body,
                 reply_to: parent,
             },
+            addressing: Addressing::Explicit,
         };
         self.append(request.id, intent, log)
     }
@@ -171,6 +249,7 @@ impl<S: Storage> Relay<S> {
         stream: &Identifier,
         request: OutgoingMessage,
     ) -> Result<Message, Error> {
+        self.check_pod_actor(&request.from)?;
         if request.to.is_empty() {
             return Err(ValidationError::HandoffWithoutRecipient.into());
         }
@@ -182,9 +261,56 @@ impl<S: Storage> Relay<S> {
                 body: request.body,
                 stream: stream.clone(),
             },
+            addressing: Addressing::Explicit,
         };
         let log = self.read_log(thread)?;
         self.append(request.id, intent, log)
+    }
+
+    /// Append one owner-only handoff for all other current members.
+    pub fn handoff_all(
+        &self,
+        stream: &Identifier,
+        request: OutgoingMessage,
+    ) -> Result<Message, Error> {
+        let content = MessageContent::Handoff {
+            body: request.body,
+            stream: stream.clone(),
+        };
+        self.broadcast(request.id, request.from, request.to, content)
+    }
+
+    /// Append one owner-only steer message for all other current members.
+    pub fn steer(&self, stream: &Identifier, request: OutgoingMessage) -> Result<Message, Error> {
+        let content = MessageContent::Steer {
+            body: request.body,
+            stream: stream.clone(),
+        };
+        self.broadcast(request.id, request.from, request.to, content)
+    }
+
+    fn broadcast(
+        &self,
+        id: Uuid,
+        from: Identifier,
+        to: Vec<Identifier>,
+        content: MessageContent,
+    ) -> Result<Message, Error> {
+        let pod = self.pod.as_ref().ok_or(Error::PodRequired)?;
+        self.check_pod_actor(&from)?;
+        pod.record.require_owner(&pod.actor)?;
+        if !to.is_empty() {
+            return Err(Error::BroadcastWithRecipients);
+        }
+        let intent = AppendIntent {
+            thread: pod.thread().clone(),
+            from,
+            to,
+            content,
+            addressing: Addressing::Broadcast,
+        };
+        let log = self.read_log(pod.thread())?;
+        self.append(id, intent, log)
     }
 
     /// Read from the beginning with None, or strictly after the supplied sequence.
@@ -199,12 +325,14 @@ impl<S: Storage> Relay<S> {
 
     /// Read all visible entries for one recipient in timestamp, sequence, and UUID order.
     pub fn inbox(&self, agent: &Identifier) -> Result<Vec<InboxEntry>, Error> {
+        self.check_pod_actor(agent)?;
         let directory = inbox_directory(agent);
         let mut entries = Vec::new();
         for name in self.storage.list(&directory)? {
             let key = format!("{directory}/{name}");
             let entry: InboxEntry = self.require(&key)?;
             validate_inbox_entry(&entry, agent, &key)?;
+            self.check_pod_inbox(&entry, &key)?;
             entries.push(entry);
         }
         entries.sort_unstable_by_key(|entry| {
@@ -214,12 +342,56 @@ impl<S: Storage> Relay<S> {
         Ok(entries)
     }
 
+    fn prepare_pod_append(
+        &self,
+        pod: &PodAccess,
+        id: Uuid,
+        intent: &mut AppendIntent,
+        log: &[Message],
+    ) -> Result<(), Error> {
+        let key = intent_key(id);
+        let reserved = self.read::<AppendIntent>(&key)?.map(|(record, _)| record);
+        if log.iter().any(|message| message.id == id) {
+            let saved = reserved.ok_or(Error::InconsistentRecord(key))?;
+            if !intent.addressing.is_explicit() {
+                intent.to.clone_from(&saved.to);
+            }
+            return if saved == *intent {
+                Ok(())
+            } else {
+                Err(Error::IdConflict(id))
+            };
+        }
+        if !intent.addressing.is_explicit() {
+            intent.to = pod.record.recipients_except(&pod.actor);
+        }
+        if reserved.is_some_and(|saved| saved != *intent) {
+            return Err(Error::IdConflict(id));
+        }
+        if !intent.addressing.is_explicit() && intent.to.is_empty() {
+            return Err(Error::EmptyBroadcast);
+        }
+        if intent.addressing.is_explicit()
+            && matches!(&intent.content, MessageContent::Handoff { .. })
+            && (intent.to.len() != 1 || intent.to[0] == pod.actor)
+        {
+            return Err(Error::PodHandoffRecipient);
+        }
+        if !intent.to.iter().all(|agent| pod.record.is_member(agent)) {
+            return Err(Error::PodRecipientNotMember);
+        }
+        Ok(())
+    }
+
     fn append(
         &self,
         id: Uuid,
-        intent: AppendIntent,
+        mut intent: AppendIntent,
         mut log: Vec<Message>,
     ) -> Result<Message, Error> {
+        if let Some(pod) = &self.pod {
+            self.prepare_pod_append(pod, id, &mut intent, &log)?;
+        }
         let key = intent_key(id);
         if !self.write(&key, &intent, CREATE)? && self.require::<AppendIntent>(&key)? != intent {
             return Err(Error::IdConflict(id));
@@ -262,6 +434,7 @@ impl<S: Storage> Relay<S> {
     }
 
     fn read_log(&self, thread: &Identifier) -> Result<Vec<Message>, Error> {
+        self.work_thread(Some(thread))?;
         let directory = log_directory(thread);
         let mut names = self.storage.list(&directory)?;
         names.sort_unstable();
@@ -298,12 +471,44 @@ impl<S: Storage> Relay<S> {
         };
         let mut recipients = HashSet::new();
         for agent in message.to.iter().filter(|agent| recipients.insert(*agent)) {
+            if self
+                .pod
+                .as_ref()
+                .is_some_and(|pod| !pod.record.is_member(agent))
+            {
+                continue;
+            }
             let key = inbox_key(agent, message.id);
             if !self.write(&key, &entry, CREATE)?
                 && self.require::<InboxEntry>(&key)?.message != *message
             {
                 return Err(Error::InconsistentRecord(key));
             }
+        }
+        Ok(())
+    }
+
+    fn check_pod_inbox(&self, entry: &InboxEntry, key: &str) -> Result<(), Error> {
+        if let Some(pod) = &self.pod
+            && (&entry.message.thread != pod.thread()
+                || entry
+                    .lease
+                    .as_ref()
+                    .and_then(|lease| lease.holder.as_ref())
+                    .is_some_and(|holder| holder != &pod.actor)
+                || entry
+                    .claim_result
+                    .as_ref()
+                    .is_some_and(|result| result.holder != pod.actor))
+        {
+            return Err(Error::InconsistentRecord(key.into()));
+        }
+        Ok(())
+    }
+
+    fn check_pod_actor(&self, agent: &Identifier) -> Result<(), Error> {
+        if self.pod_actor().is_some_and(|actor| actor != agent) {
+            return Err(Error::PodAccessDenied);
         }
         Ok(())
     }

@@ -271,11 +271,10 @@ returned to clients remain. Revoked IDs stay recorded in the pod. Admit a
 returning worker under a fresh agent ID so an old lease cannot become usable
 again. The initial owner is fixed.
 
-**Open decision for ticket 11.** Decide whether a parent owner has implicit
-authority in subpods. The recommended default lets the parent owner act as
-an owner in every subpod, including steering and roster management.
-Subpod owners and workers receive no rights in the parent or sibling
-subpods from a subpod role. Membership is not inherited.
+The parent pod's owner is an owner of every subpod and can read, steer,
+broadcast, grant, and revoke there. Local bootstrap records that same
+owner in each child roster. A subpod role confers no access to the parent
+or sibling subpods. Grant workers access to each subpod separately.
 
 ### Storage and commit order
 
@@ -294,9 +293,8 @@ Within the pod prefix, reuse `threads/{name}/log/{seq}.json`,
 A pod UUID lookup starts within that prefix. The same names and UUIDs in
 another pod or the pass-one namespace refer to independent objects.
 Pass-one operations without a pod selector keep their current behavior and
-cannot address those keys. Ticket 12 exposes local bootstrap and CLI
-inspection by the recorded owner. Enable member operations when ticket 11
-enforces the full permissions table.
+cannot address those keys. Bootstrap stays local to the host. CLI, stdio,
+and HTTP work and roster operations enforce the permissions table.
 
 Use the existing root lock to order roster changes against pod operations.
 Check the actor, derive the recipients, and commit protected writes under

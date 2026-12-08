@@ -7,7 +7,7 @@ pub use http::HttpServer;
 
 use std::sync::Arc;
 
-use relay_core::{Error as CoreError, OutgoingMessage, Relay};
+use relay_core::{Error as CoreError, OutgoingMessage, Relay, WorkerState};
 use relay_schema::{ClaimResult, Identifier, Lease};
 use relay_storage::LocalDirStorage;
 use rmcp::{
@@ -23,7 +23,10 @@ use rmcp::{
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
-use input::{ClaimInput, HandoffInput, InboxInput, ReplyInput, SendInput, ThreadInput};
+use input::{
+    ClaimInput, HandoffInput, InboxInput, PodInput, ReplyInput, SendInput, SteerInput, ThreadInput,
+    WorkerInput,
+};
 
 /// A Relay MCP server with an optional fixed write identity.
 #[derive(Clone)]
@@ -98,8 +101,10 @@ impl RelayMcp {
     )]
     async fn send(&self, args: JsonObject) -> CallToolResult {
         self.run(args, |relay, input: SendInput, pin| {
-            let request = outgoing(pin, input.from, input.to, input.id, input.body)?;
-            Ok(relay.send(&input.thread, request)?)
+            relay.with_work(input.pod.as_ref(), pin, |relay| {
+                let request = outgoing(pin, input.from, input.to, input.id, input.body)?;
+                Ok(relay.send(relay.work_thread(input.thread.as_ref())?, request)?)
+            })
         })
         .await
     }
@@ -110,10 +115,12 @@ impl RelayMcp {
     )]
     async fn inbox(&self, args: JsonObject) -> CallToolResult {
         self.run(args, |relay, input: InboxInput, pin| {
-            let recipient = input.recipient.as_ref().or(pin).ok_or_else(|| {
-                ToolError("specify recipient or configure a pinned identity".into())
-            })?;
-            Ok(relay.inbox(recipient)?)
+            relay.with_work(input.pod.as_ref(), pin, |relay| {
+                let recipient = input.recipient.as_ref().or(pin).ok_or_else(|| {
+                    ToolError("specify recipient or configure a pinned identity".into())
+                })?;
+                Ok(relay.inbox(recipient)?)
+            })
         })
         .await
     }
@@ -123,8 +130,10 @@ impl RelayMcp {
         input_schema = schema_for_input::<ThreadInput>().expect("thread has an object schema")
     )]
     async fn thread(&self, args: JsonObject) -> CallToolResult {
-        self.run(args, |relay, input: ThreadInput, _pin| {
-            Ok(relay.thread(&input.thread, input.after)?)
+        self.run(args, |relay, input: ThreadInput, pin| {
+            relay.with_work(input.pod.as_ref(), pin, |relay| {
+                Ok(relay.thread(relay.work_thread(input.thread.as_ref())?, input.after)?)
+            })
         })
         .await
     }
@@ -135,8 +144,10 @@ impl RelayMcp {
     )]
     async fn reply(&self, args: JsonObject) -> CallToolResult {
         self.run(args, |relay, input: ReplyInput, pin| {
-            let request = outgoing(pin, input.from, input.to, input.id, input.body)?;
-            Ok(relay.reply(input.parent, request)?)
+            relay.with_work(input.pod.as_ref(), pin, |relay| {
+                let request = outgoing(pin, input.from, input.to, input.id, input.body)?;
+                Ok(relay.reply_with_thread(input.parent, input.thread.as_ref(), request)?)
+            })
         })
         .await
     }
@@ -147,8 +158,27 @@ impl RelayMcp {
     )]
     async fn handoff(&self, args: JsonObject) -> CallToolResult {
         self.run(args, |relay, input: HandoffInput, pin| {
-            let request = outgoing(pin, input.from, input.to, input.id, input.body)?;
-            Ok(relay.handoff(&input.thread, &input.stream, request)?)
+            relay.with_work(input.pod.as_ref(), pin, |relay| {
+                if input.all && input.to.is_some() {
+                    return Err(CoreError::BroadcastWithRecipients.into());
+                }
+                if input.all && relay.pod_actor().is_none() {
+                    return Err(CoreError::PodRequired.into());
+                }
+                let request = outgoing(
+                    pin,
+                    input.from,
+                    input.to.unwrap_or_default(),
+                    input.id,
+                    input.body,
+                )?;
+                let thread = relay.work_thread(input.thread.as_ref())?;
+                Ok(if input.all {
+                    relay.handoff_all(&input.stream, request)?
+                } else {
+                    relay.handoff(thread, &input.stream, request)?
+                })
+            })
         })
         .await
     }
@@ -159,33 +189,87 @@ impl RelayMcp {
     )]
     async fn claim(&self, args: JsonObject) -> CallToolResult {
         self.run(args, |relay, input: ClaimInput, pin| {
-            let holder = actor(pin, input.claimer(), "claimer")?;
-            let output = match &input {
-                ClaimInput::Claim {
-                    recipient, id, ttl, ..
-                } => ClaimOutput::Lease(relay.claim(recipient, *id, holder, *ttl)?),
-                ClaimInput::Renew {
-                    recipient,
-                    id,
-                    epoch,
-                    ttl,
-                    ..
-                } => ClaimOutput::Lease(relay.renew(recipient, *id, holder, *epoch, *ttl)?),
-                ClaimInput::Complete {
-                    recipient,
-                    id,
-                    epoch,
-                    ..
-                } => ClaimOutput::Lease(relay.complete(recipient, *id, holder, *epoch)?),
-                ClaimInput::Write {
-                    recipient,
-                    id,
-                    epoch,
-                    body,
-                    ..
-                } => ClaimOutput::Result(relay.claim_write(recipient, *id, holder, *epoch, body)?),
-            };
-            Ok(output)
+            let (pod, recipient, claimer) = input.scope();
+            relay.with_work(pod, pin, |relay| {
+                let recipient = recipient.or(relay.pod_actor()).ok_or_else(|| {
+                    ToolError("invalid arguments; claim requires recipient outside a pod".into())
+                })?;
+                let holder = actor(pin, claimer, "claimer")?;
+                Ok(match &input {
+                    ClaimInput::Claim { id, ttl, .. } => {
+                        ClaimOutput::Lease(relay.claim(recipient, *id, holder, *ttl)?)
+                    }
+                    ClaimInput::Renew { id, epoch, ttl, .. } => {
+                        ClaimOutput::Lease(relay.renew(recipient, *id, holder, *epoch, *ttl)?)
+                    }
+                    ClaimInput::Complete { id, epoch, .. } => {
+                        ClaimOutput::Lease(relay.complete(recipient, *id, holder, *epoch)?)
+                    }
+                    ClaimInput::Write {
+                        id, epoch, body, ..
+                    } => ClaimOutput::Result(
+                        relay.claim_write(recipient, *id, holder, *epoch, body)?,
+                    ),
+                })
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "As pod owner, steer a stream and notify all other current members. Reuse id when retrying.",
+        input_schema = schema_for_input::<SteerInput>().expect("steer has an object schema")
+    )]
+    async fn steer(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: SteerInput, pin| {
+            relay.with_work(Some(&input.pod), pin, |relay| {
+                relay.work_thread(input.thread.as_ref())?;
+                let request = outgoing(pin, input.from, vec![], input.id, input.body)?;
+                Ok(relay.steer(&input.stream, request)?)
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read the selected pod's roster, purpose, and immediate subpod IDs as a member.",
+        input_schema = schema_for_input::<PodInput>().expect("pod_show has an object schema")
+    )]
+    async fn pod_show(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodInput, pin| {
+            Ok(relay.show_pod(&input.pod, pin.ok_or(CoreError::PodPinRequired)?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "As pod owner, grant worker access to an agent ID.",
+        input_schema = schema_for_input::<WorkerInput>().expect("pod_grant has an object schema")
+    )]
+    async fn pod_grant(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: WorkerInput, pin| {
+            Ok(relay.set_pod_worker(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                &input.agent,
+                WorkerState::Active,
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "As pod owner, permanently revoke a worker's access.",
+        input_schema = schema_for_input::<WorkerInput>().expect("pod_revoke has an object schema")
+    )]
+    async fn pod_revoke(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: WorkerInput, pin| {
+            Ok(relay.set_pod_worker(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                &input.agent,
+                WorkerState::Revoked,
+            )?)
         })
         .await
     }

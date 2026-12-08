@@ -49,33 +49,57 @@ export RELAY_ROOT="$relay_demo/storage"
 export RELAY_AGENT=sender
 ```
 
-## Create and inspect local pods
+## Work in a pod on one Mac
 
-A trusted launcher pins the identity for pod commands. Anyone who can
-choose another identity or edit the storage directory can impersonate an
-agent. Use local pod commands with trusted processes.
-
-Create a top-level pod and three optional subpods for work lanes. Run the
-example in a subshell so the identity in the rest of the walkthrough stays
-the same.
+A trusted launcher can run a pod owner and two workers against the same
+local storage directory. This example creates a top-level pod and a frontend
+subpod. Run it in a subshell to keep the identity from the other examples.
 
 ```sh
 (
-  export RELAY_AGENT=lead
-  relay pod create relay
-  relay pod create relay/frontend --purpose 'Lane: frontend'
-  relay pod create relay/backend
-  relay pod create relay/infrastructure
-  relay --pod relay pod show
-  relay --pod relay/frontend pod show
+  unset RELAY_AGENT
+  relay --agent lead pod create relay
+  relay --agent lead pod create relay/frontend --purpose 'Lane: frontend'
+  relay --agent lead --pod relay pod grant ada
+  relay --agent lead --pod relay/frontend pod grant ada
+  relay --agent lead --pod relay/frontend pod grant zoe
+  relay --agent ada --pod relay/frontend send --to lead --body 'Ready'
+  relay --agent ada --pod relay/frontend steer --stream review --body 'Change direction'
+  relay --agent lead --pod relay/frontend steer --stream review --body 'Review the checkout flow'
+  relay --agent ada --pod relay/frontend thread
+  job="$(relay --agent lead --pod relay/frontend handoff --stream review \
+    --to zoe --body 'Take the review' --json | jq -r .id)"
+  relay --agent zoe --pod relay/frontend claim --id "$job"
+  relay --agent lead --pod relay/frontend pod revoke zoe
+  relay --agent zoe --pod relay/frontend claim write --id "$job" --epoch 1 --body 'Late result'
+  relay --agent zoe --pod relay/frontend thread
+  relay --agent lead --pod relay/frontend pod show
 )
 ```
 
-Outcomes use the same naming rules. For example, the owner could create
-`relay/outcome-a` with `--purpose 'Outcome: ship billing'` and
-`relay/outcome-b` with the purpose omitted. Purpose is optional descriptive
-text. Each subpod has independent storage and its own roster. Pod commands
-currently support local creation and owner inspection.
+Ada's steer and both of Zoe's commands after revocation return
+`pod access denied`. The owner can steer the subpod and both workers receive
+that message in their own inboxes. Grant access to each subpod separately.
+Each pod or subpod has one shared thread and its own roster and inboxes.
+Use optional subpods for lanes or outcomes and `--purpose` for a description.
+
+Use `handoff --to AGENT` for a single recipient. Owners can use
+`handoff --all` to deliver one assignment to each other current member.
+Current members can read the roster and thread. Inbox reads and claims
+default to the pinned actor in a pod. MCP exposes the same work operations
+through the `pod` argument, and `pod_show`, `pod_grant`, and `pod_revoke`
+manage the roster. The last two also take an `agent` target.
+
+A CLI or stdio pin is trustworthy only when the launcher controls the
+identity and agent processes cannot choose another pin or edit the shared
+directory. For agents that run arbitrary commands, run the loopback MCP
+server under a separate OS account or give each agent a sandbox that keeps
+the Relay directory, token mappings, service configuration, and other
+agents' credentials out of reach. Give each agent only its own bearer
+token and configure its MCP client to use `http://127.0.0.1:3000/mcp`.
+Keep this root dedicated to those agents and their pods because unscoped
+operations still share pass-one data among authenticated clients.
+[Streamable HTTP setup](#streamable-http-with-bearer-tokens)
 
 ## Send, read, reply, and hand off
 
@@ -171,11 +195,11 @@ jq -n --arg bin "$relay_bin" --arg root "$RELAY_ROOT" --arg agent "$RELAY_AGENT"
 ### Streamable HTTP with bearer tokens
 
 `relay mcp --http` serves `/mcp` on `127.0.0.1:3000` by default. It uses the
-same six tools and `--root` or `RELAY_ROOT` as stdio. Each HTTP request needs
-its own `Authorization: Bearer <token>` header. A token pins the write identity
-and any supplied `from` or `claimer` must match. An authenticated client can
-still read any inbox or thread. Only issue tokens to clients you trust with the
-entire storage root.
+same tools and `--root` or `RELAY_ROOT` as stdio. Each HTTP request needs its
+own `Authorization: Bearer <token>` header. The token supplies the actor and
+any supplied `from` or `claimer` must match. Select a pod with the `pod` tool
+argument to apply its membership and inbox restrictions. Unscoped reads and
+writes keep the existing pass-one permissions.
 
 Generate 32 random bytes as 64 lowercase hex characters with `openssl rand`.
 The required `--token-file` path has no default. Each nonblank line contains
@@ -202,8 +226,12 @@ relay --root "$RELAY_ROOT" mcp --http --token-file "$relay_private/tokens"
 Enter the original token from `grok.token` into your client's secret settings
 and remove the temporary plaintext copy once it is stored there. HTTP uses the
 token mapping for identity even if the server inherits `RELAY_AGENT`.
+For multiple agents, generate a separate token and append its digest and
+agent ID to the private mapping for each one before starting the server.
+Pod revocation checks the live roster on the next call. The token remains
+valid for the agent's other pods.
 
-Relay uses stateless Streamable HTTP with JSON replies for the six tools. It
+Relay uses stateless Streamable HTTP with JSON replies. It
 rejects requests with an `Origin` header. The bind IP, `localhost`, `127.0.0.1`,
 and `[::1]` are allowed in `Host`. To accept another name, pass `--allow-host
 HOST`. Requests have a 1 MiB body cap and a 15-second response deadline. A
@@ -254,12 +282,12 @@ relay --root "$RELAY_ROOT" mcp --http --token-file "$relay_private/tokens" \
 
 Pass one covers local JSON storage, threads, one-shot inbox reads, replies,
 handoffs, claims, and stdio MCP. Windows is unsupported. Backend selection, S3,
-sync, inbox watch, the viewer, digests, context packs, pods, lessons, focus,
+sync, inbox watch, the viewer, digests, context packs, lessons, focus,
 summary, pin, exclude, and `session end` are outside pass one.
 [Relay Rust CLI specification](docs/SPEC.md#pass-one-scope)
 
-Ticket 10 adds Streamable HTTP with optional native TLS. Ticket 11 tracks
-pod roles. [Streamable HTTP](tickets/10-mcp-streamable-http.md),
+Ticket 10 adds Streamable HTTP with optional native TLS. Ticket 11 adds
+pod roles and membership. [Streamable HTTP](tickets/10-mcp-streamable-http.md),
 [Pod roles](tickets/11-pod-roles.md)
 
 ## Run the checks and tests
