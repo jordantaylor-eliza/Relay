@@ -13,6 +13,8 @@ This is an implementation plan. Begin code changes, implementation PRs, and thei
 
 Backend selection, S3, sync, `inbox --watch`, the viewer, digests, context packs, pods, lessons, focus, summary, pin, exclude, and `session end` are outside pass one. Streamable HTTP is the first follow-up after pass one.
 
+Pod roles are future work tracked in [ticket 11](../tickets/11-pod-roles.md).
+
 ## 1. Crate layout
 
 Put the Cargo workspace at the repository root.
