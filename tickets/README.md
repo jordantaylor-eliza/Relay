@@ -37,7 +37,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | 09 | [Document and verify pass-one usage](09-pass-one-usage-and-verification.md) | Pass one | 08 | done |
 | 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | done |
 | 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | done |
-| 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | in-progress |
+| 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | done |
 | 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | ready-for-agent |
 
 ```

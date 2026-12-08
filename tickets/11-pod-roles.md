@@ -4,7 +4,7 @@
 
 **Blocked by:** [12 (Pod storage and local bootstrap)](12-pod-storage.md)
 
-**Status:** in-progress
+**Status:** done
 
 **Spec:** [Pods and roles](../docs/SPEC.md#11-pods-and-roles)
 
@@ -30,13 +30,13 @@ shared thread and only their own inbox.
 - Workers leave a pod through an owner revocation. Revoked agent IDs
   remain recorded and require a fresh ID to return.
 
-- [ ] Require a trusted CLI or stdio pin, or the existing HTTP token mapping, for every exposed pod operation. Reject spoofed actor, thread, and inbox arguments. Outsiders and revoked workers cannot access the pod even with a valid token. Ordinary reads and writes retain their pass-one behavior.
-- [ ] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages addressed to them.
-- [ ] Current members can send and reply within the pod and hand off a stream to one other member. Both roles can read their own inbox and use claim, renew, write, and complete there. Existing lease epoch rules apply.
-- [ ] Only the owner can steer and broadcast handoffs. Relay computes recipients from the roster, excludes the sender, and appends one stream message with one inbox entry per recipient. Reject an empty broadcast and an explicit recipient list on a broadcast.
-- [ ] Retrying a committed request preserves its sequence and original recipients and repairs fanout only for still-active recipients. Reject changes to a UUID-bound request and to the expanded recipients of an uncommitted reservation. Replay of a denied request cannot restore access.
-- [ ] Roster changes and protected reads and writes share a commit order. If revocation wins, a removed agent cannot use a previously issued epoch or commit a pending append or retry. Denied calls leave all protected state intact.
-- [ ] Document and exercise the one-Mac workflow with an owner and two workers. Explain when a local pin is trustworthy and how to use isolated loopback HTTP when agent processes can run arbitrary commands.
+- [x] Require a trusted CLI or stdio pin, or the existing HTTP token mapping, for every exposed pod operation. Reject spoofed actor, thread, and inbox arguments. Outsiders and revoked workers cannot access the pod even with a valid token. Ordinary reads and writes retain their pass-one behavior.
+- [x] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages addressed to them.
+- [x] Current members can send and reply within the pod and hand off a stream to one other member. Both roles can read their own inbox and use claim, renew, write, and complete there. Existing lease epoch rules apply.
+- [x] Only the owner can steer and broadcast handoffs. Relay computes recipients from the roster, excludes the sender, and appends one stream message with one inbox entry per recipient. Reject an empty broadcast and an explicit recipient list on a broadcast.
+- [x] Retrying a committed request preserves its sequence and original recipients and repairs fanout only for still-active recipients. Reject changes to a UUID-bound request and to the expanded recipients of an uncommitted reservation. Replay of a denied request cannot restore access.
+- [x] Roster changes and protected reads and writes share a commit order. If revocation wins, a removed agent cannot use a previously issued epoch or commit a pending append or retry. Denied calls leave all protected state intact.
+- [x] Document and exercise the one-Mac workflow with an owner and two workers. Explain when a local pin is trustworthy and how to use isolated loopback HTTP when agent processes can run arbitrary commands.
 
 ## Verification
 
