@@ -39,6 +39,11 @@ updates, and release setup. The first signed run and smoke are pending.
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
 on a Mac to try Relay against a seeded HTTPS fixture.
 
+The next desktop work adds scoped pod join requests, delegated subpod
+owners, and an IRC-style workspace. The plan includes multi-project channel
+groups, an owner approval overview, and separate saved customer endpoints.
+Implementation starts with [pod join requests](tickets/25-pod-join-requests.md).
+
 | # | Ticket | Status |
 | --- | --- | --- |
 | 01 | [Replace the TypeScript scaffold with a Cargo workspace and Rust CI](tickets/01-cargo-workspace-and-rust-ci.md) | done |
@@ -64,6 +69,15 @@ on a Mac to try Relay against a seeded HTTPS fixture.
 | 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | in progress |
 | 22 | [Run Relay on Grok Bot's cloud computer](tickets/22-grok-bot-command-connector.md) | in progress |
 | 23 | [Add explicit update controls](tickets/23-explicit-update-controls.md) | in progress |
+| 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | ready |
+| 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | ready |
+| 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | ready |
+| 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
+| 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
+| 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | ready |
+| 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | ready |
+| 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | ready |
+| 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
