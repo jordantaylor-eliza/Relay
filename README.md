@@ -367,11 +367,9 @@ openssl s_client -brief -connect relay.example.com:443 -servername relay.example
 
 ### Grok Bot command connector
 
-Grok documents that its hosted computer runs Linux and that its Command
-connector launches on that computer. The published docs give desktop app
-architectures. Check the hosted computer with `uname -sm` before choosing a
-build. [Grok Bot deployment](https://docs.grok.com/grok-bot/deployment),
-[Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp)
+Grok's deployment docs identify the hosted OS as Linux and leave its CPU
+architecture unspecified. Run `uname -sm` on the hosted computer before
+choosing a build. [Grok Bot deployment](https://docs.grok.com/grok-bot/deployment)
 
 1. Sign in to GitHub on your own machine and download the artifact for a
    trusted commit from its [CI workflow run](https://github.com/jordantaylor-eliza/Relay/actions/workflows/ci.yml).
@@ -391,9 +389,12 @@ build. [Grok Bot deployment](https://docs.grok.com/grok-bot/deployment),
    printf '%s\n' "$HOME/.local/bin/relay" "$HOME/.local/share/relay-grok"
    ```
 
-3. In the connector form, enter **Name** `Relay (cloud)`, **Type** `Command`,
-   and **Command** `/usr/bin/env`. Enter these four **Arguments** in order,
-   replacing `/home/you` with the actual absolute home path printed above.
+3. In the Grok Bot desktop app, open **Connect apps** → **Add a custom
+   connector**. Enter **Name** `Relay (cloud)`, **Type** `Command`, and
+   **Command** `/usr/bin/env`. Enter these four **Arguments** in order,
+   substituting your hosted home directory for `/home/you`.
+   [Grok Bot connector setup](https://docs.grok.com/grok-bot/computer-and-apps),
+   [Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp)
 
    ```text
    RELAY_ROOT=/home/you/.local/share/relay-grok

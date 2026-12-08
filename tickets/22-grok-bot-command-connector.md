@@ -18,9 +18,9 @@ separate root.
 
 ## Acceptance
 
-- [ ] CI produces runnable static Linux CLI artifacts for x86_64 and aarch64.
+- [x] CI produces runnable static Linux CLI artifacts for x86_64 and aarch64.
 - [ ] The documented command starts stdio and pins identity through the trusted launcher.
-- [ ] The README documents private transfer, architecture detection and separate cloud storage, and matches the board.
+- [x] The README documents private transfer, architecture detection and separate cloud storage, and matches the board.
 
 ## Verification
 
