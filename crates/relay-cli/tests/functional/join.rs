@@ -339,7 +339,7 @@ fn pod_join_cli_and_stdio_reject_actor_overrides() {
     );
     assert!(!String::from_utf8_lossy(&result.get_output().stderr).contains("sensitive-text"));
     fails(
-        &mut at(root)
+        at(root)
             .env("RELAY_AGENT", "guest")
             .args(["--agent", "lead"]),
         &request,
