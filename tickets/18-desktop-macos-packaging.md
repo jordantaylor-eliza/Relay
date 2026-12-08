@@ -1,6 +1,6 @@
 # 18 Package and smoke-test the macOS app
 
-**What to build:** Build the universal DMG in macOS CI. Add a protected release workflow that signs with Developer ID Application, notarizes and staples the DMG, and verifies the artifact. Document host TLS and token setup, installation, updating by DMG, and the end-to-end smoke procedure.
+**What to build:** Build the universal DMG in macOS CI. Add an owner-only manual release workflow on `main` that signs with Developer ID Application, notarizes and staples the DMG, and verifies the artifact. Document release setup, host TLS and token setup, installation, updating by DMG, and the end-to-end smoke procedure.
 
 **Blocked by:** [17 (Desktop messaging and owner actions)](17-desktop-messaging-and-owner-actions.md)
 
@@ -8,7 +8,8 @@
 
 **Spec:** [Build, distribution, and verification](../docs/SPEC.md#build-distribution-and-verification)
 
-- [ ] The macOS desktop job builds the universal DMG without release credentials. The protected release workflow signs with the hardened runtime, notarizes, staples, and verifies the artifact before distribution. Confirm Apple Silicon and Intel slices, Gatekeeper acceptance and a valid staple.
+- [ ] The macOS release job runs only on manual dispatch of `main` and fails before reading release secrets unless the original actor and triggering actor are both `jordantaylor-eliza`. Missing secrets fail the job before checkout.
+- [ ] The macOS desktop job builds the universal DMG without release credentials. The owner-only release workflow signs with the hardened runtime, notarizes, staples, and verifies the artifact before distribution. Confirm Apple Silicon and Intel slices, Gatekeeper acceptance and a valid staple.
 - [ ] The documented setup connects the installed release to a real HTTPS Relay server with distinct owner and worker tokens. The app shows the connected actor and their pods. Reopening the app uses the saved Keychain token. Forget removes that token and requires fresh setup.
 - [x] A worker reads the thread and their inbox's lease state, sends a message, and replies. The owner sees the activity, steers a stream, grants and revokes worker membership, and the revoked worker loses access on refresh. Record a redacted result from the packaged WebView.
 
@@ -16,7 +17,8 @@
 
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
-| The artifact has both architectures, release signing, notarization, and a valid staple. | — | macOS desktop **Universal DMG** runs `npm --prefix apps/desktop run tauri -- build --ci --target universal-apple-darwin --bundles dmg --no-sign -- --locked` and checks the mounted app for exactly `arm64` and `x86_64` with `lipo -archs`. Protected **macOS release** runs **Sign app and disk image**, **Notarize and staple the DMG**, and **Verify macOS distribution** for `codesign --verify --deep --strict --all-architectures`, `spctl --assess`, and `xcrun stapler validate` before artifact upload. |
+| Only the owner's dispatch or rerun on `main` can reach signing. Signing requires all six environment secrets. | — | Local `actionlint` and **Release scope review** verify manual dispatch, the `main` ref, pinned actions, read-only contents access, and a single job referencing `release`. **Owner gate matrix** runs **Require repository owner** with matching, mismatched, and missing identities. **Release secret preflight** runs **Require release secrets** with all six dummy values, each value missing in turn, and none of the values. Failure output lists only the missing secret names. |
+| The artifact has both architectures, release signing, notarization, and a valid staple. | — | macOS desktop **Universal DMG** runs `npm --prefix apps/desktop run tauri -- build --ci --target universal-apple-darwin --bundles dmg --no-sign -- --locked` and checks the mounted app for exactly `arm64` and `x86_64` with `lipo -archs`. Owner-dispatched **macOS release** runs **Sign app and disk image**, **Notarize and staple the DMG**, and **Verify macOS distribution** for `codesign --verify --deep --strict --all-architectures`, `spctl --assess`, and `xcrun stapler validate` before artifact upload. |
 | The packaged app connects, restores, and forgets credentials on macOS. | — | Manual [**Packaged macOS smoke**](../apps/desktop/distribution.md#packaged-macos-smoke), **Connect and restore** and **Forget**. Use an unsigned build while signing setup is pending and a signed DMG before distribution. |
 | The packaged app supports the planned member and owner workflows and reflects revocation. | — | Manual [**Packaged macOS smoke**](../apps/desktop/distribution.md#packaged-macos-smoke), **Worker reads and writes**, **Owner reads and writes**, and **Worker loses access**. Seed the pod, subpod, and active lease with the CLI. Use the original worker token after revocation. |
 
@@ -39,5 +41,6 @@ also built and verified both slices of its unsigned artifact.
 | Owner reads and writes | Pass. The owner saw both worker entries, posted a steer, granted a test observer, and confirmed the worker's lane revocation. The roster showed the observer as active and the worker as revoked. |
 | Worker loses access | Pass. The original worker token still opened the parent. After **Refresh**, the lane and its thread, inbox, and write controls were absent. |
 
-Ticket 18 remains in progress pending Developer ID signing, notarization,
-Gatekeeper and staple verification, and smoke sign-off on the signed DMG.
+Ticket 18 remains in progress until the owner's first release run produces a
+verified Developer ID signed, notarized, and stapled DMG and the signed app
+passes the packaged smoke.

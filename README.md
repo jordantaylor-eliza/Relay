@@ -30,9 +30,10 @@ while the app is in the foreground and after an acknowledged write. The header
 shows whether polling is live, stale, or offline. macOS CI builds an unsigned
 universal DMG for Apple Silicon and Intel. The unsigned
 package passed the [single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
-including Keychain restore and worker revocation. See the
+including Keychain restore and worker revocation. Signed builds require a
+manual dispatch on `main` by the repository owner. See the
 [desktop distribution guide](apps/desktop/distribution.md) for installation,
-updates, and signed release setup.
+updates, and release setup. The first signed run and smoke are pending.
 
 | # | Ticket | Status |
 | --- | --- | --- |

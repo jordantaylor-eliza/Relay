@@ -58,6 +58,9 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | in-progress |
 | 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | done |
 
+Ticket 18 stays in progress until the repository owner's first signed release
+run and packaged smoke pass.
+
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
 11 → 14 → 15 → 16 → 17 → 18
