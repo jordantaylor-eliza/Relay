@@ -32,9 +32,9 @@ struct Demo {
 }
 
 impl Demo {
-    fn load() -> Result<Option<Self>, Box<dyn std::error::Error>> {
-        #[cfg(not(feature = "custom-protocol"))]
-        if let [flag, path] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
+    fn load(args: &[std::ffi::OsString]) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        if tauri::is_dev()
+            && let [flag, path] = args
             && flag == "--demo-ca"
         {
             use rustls::pki_types::{CertificateDer, pem::PemObject};
@@ -308,9 +308,10 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             revoke_worker
         ])
         .setup(|app| {
+            let args: Vec<_> = std::env::args_os().skip(1).collect();
             app.manage(Mutex::new(Connection {
                 credentials: Credentials(MacKeychain),
-                demo: Demo::load()?,
+                demo: Demo::load(&args)?,
                 session: None,
             }));
             let dev_url = if tauri::is_dev() {
@@ -324,6 +325,14 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
                 .build()?;
             Ok(())
         })
+}
+
+// Ticket 34 AC 2, unit
+#[cfg(all(test, not(dev)))]
+#[test]
+fn packaged_app_ignores_demo_ca_argument() {
+    let args = ["--demo-ca".into(), "missing-demo-ca.pem".into()];
+    assert!(Demo::load(&args).unwrap().is_none());
 }
 
 #[cfg(test)]
