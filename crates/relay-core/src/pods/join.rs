@@ -210,6 +210,10 @@ impl Relay<LocalDirStorage> {
         actor: &Identifier,
         id: Uuid,
     ) -> Result<PodJoinRequest, Error> {
+        const MAX_REQUESTS_PER_AGENT: usize = 10;
+        if id.is_nil() {
+            return Err(Error::PodJoinInvalidId);
+        }
         let locked = self.storage.lock_exclusive()?;
         let (mut record, etag) = require_pod(&locked, pod)?;
         if let Some(request) = record.join_requests.iter().find(|request| request.id == id) {
@@ -224,6 +228,15 @@ impl Relay<LocalDirStorage> {
         }
         if let Some(existing) = record.pending_join(actor) {
             return Err(Error::PodJoinPending(existing));
+        }
+        if record
+            .join_requests
+            .iter()
+            .filter(|request| &request.requester == actor)
+            .nth(MAX_REQUESTS_PER_AGENT - 1)
+            .is_some()
+        {
+            return Err(Error::PodJoinConflict);
         }
         let request = PodJoinRequest {
             pod: pod.clone(),

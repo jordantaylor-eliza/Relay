@@ -309,17 +309,19 @@ Promotion of an active worker and ownership transfer are deferred. A revoked
 delegate remains recorded and needs a fresh agent ID to return to the scope.
 Revoking an owner leaves their earlier decisions in effect.
 
-Relay permits one pending request per agent per pod. The pod and request UUID
-identify the record. Resubmitting that UUID as its original requester returns
-the recorded state, including a terminal state. A new
+Relay permits one pending request per agent per pod. The pod and non-nil
+request UUID identify the record. Resubmitting that UUID as its original
+requester returns the recorded state, including a terminal state. A new
 UUID while pending returns the existing request ID to the requester and
 reports a conflict. Pending requests do not expire on a timer. Denial and
 withdrawal close the request and let an eligible agent reapply with a fresh
-UUID. A direct grant for an agent with a pending request conflicts. An owner
-can still grant workers who have no pending request. Before deciding or
-replaying a decision, Relay checks the actor's current authority and the
-request's scope. An exact retry by the same authorized decision maker returns
-the original outcome. A conflicting or stale decision leaves state intact.
+UUID. New requests conflict after ten denials or withdrawals by the same
+agent in one pod. A direct grant for an agent with a pending request
+conflicts. An owner can still grant workers who have no pending request.
+Before deciding or replaying a decision, Relay checks the actor's current
+authority and the request's scope. An exact retry by the same authorized
+decision maker returns the original outcome. A conflicting or stale decision
+leaves state intact.
 
 The request record keeps the target pod, UUID, requester, server creation
 time, and terminal state. A terminal transition records its actor and time,

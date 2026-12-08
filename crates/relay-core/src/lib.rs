@@ -58,6 +58,8 @@ pub enum Error {
     PodDelegateNotFound,
     #[error("agent is ineligible to request access to this pod")]
     PodJoinIneligible,
+    #[error("pod join request ID must be a non-nil UUID")]
+    PodJoinInvalidId,
     #[error("pod join request conflicts with the current state")]
     PodJoinConflict,
     #[error("a pod join request is already pending with ID {0}")]

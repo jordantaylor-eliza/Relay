@@ -409,6 +409,46 @@ fn pod_join_request_and_decision_retries_are_idempotent() {
     );
 }
 
+// Ticket 25 AC 4, integration
+#[test]
+fn pod_join_limits_submissions_without_changing_record() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let (parent, child, _) = project(&relay);
+    let applicant = id("applicant");
+    let first = request(&relay, &parent, "applicant");
+    let denied = relay
+        .decide_pod_join(&parent, &id("lead"), first.id, Deny(None))
+        .unwrap();
+    for _ in 1..10 {
+        let join = request(&relay, &parent, "applicant");
+        relay
+            .withdraw_pod_join(&parent, &applicant, join.id)
+            .unwrap();
+    }
+
+    let path = root.path().join("pods/project/pod.json");
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(
+        relay.submit_pod_join(&parent, &applicant, Uuid::new_v4()),
+        Err(Error::PodJoinConflict)
+    ));
+    assert!(matches!(
+        relay.submit_pod_join(&parent, &id("other"), Uuid::nil()),
+        Err(Error::PodJoinInvalidId)
+    ));
+    assert_eq!(
+        relay
+            .submit_pod_join(&parent, &applicant, first.id)
+            .unwrap(),
+        denied
+    );
+    assert_eq!(fs::read(path).unwrap(), before);
+
+    request(&relay, &parent, "other");
+    request(&relay, &child, "applicant");
+}
+
 // Ticket 25 AC 5, integration
 #[test]
 fn pod_join_audit_projects_only_authorized_records() {
@@ -446,11 +486,16 @@ fn pod_join_audit_projects_only_authorized_records() {
         })
     );
     assert!(!format!("{denied:?}").contains(reason));
-    for _ in 0..101 {
-        let join = request(&creator, &child, "applicant");
-        relay
-            .withdraw_pod_join(&child, &applicant, join.id)
-            .unwrap();
+    for index in 0..101 {
+        request(&creator, &child, &format!("guest_{index}"));
+    }
+    for index in 0..10 {
+        let pod = format!("scope_{index}").parse().unwrap();
+        relay.create_pod(&pod, &lead, None).unwrap();
+        for _ in 0..10 {
+            let join = request(&creator, &pod, "applicant");
+            relay.withdraw_pod_join(&pod, &applicant, join.id).unwrap();
+        }
     }
     let list = |scope: Option<&PodId>, actor, cursor| relay.list_pod_joins(scope, &actor, cursor);
     for actor in ["worker", "outsider", "applicant"] {
@@ -487,7 +532,7 @@ fn pod_join_audit_projects_only_authorized_records() {
             .unwrap()
             .requests
             .len(),
-        4
+        3
     );
     let shown = serde_json::to_value(relay.show_pod(&child, &id("worker")).unwrap()).unwrap();
     let discovery = serde_json::to_value(relay.list_pods(&delegate).unwrap()).unwrap();
