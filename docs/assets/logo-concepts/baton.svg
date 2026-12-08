@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 32 32">
+  <title>Baton</title>
+  <g fill="none" stroke="#008579" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-width="4" d="M4 16v7l5 5h7M28 16V9l-5-5h-7"/>
+    <path stroke-width="5.5" d="m11 21 10-10"/>
+  </g>
+</svg>

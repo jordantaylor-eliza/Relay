@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 32 32">
+  <title>Lane split</title>
+  <path fill="none" stroke="#008579" stroke-width="3.5" stroke-linejoin="round"
+    d="M7 16h6l7-9h5M13 16l7 9h5"/>
+  <g fill="#008579">
+    <rect x="2" y="12" width="9" height="8" rx="1.5"/>
+    <rect x="22" y="3" width="8" height="8" rx="1.5"/>
+    <rect x="22" y="21" width="8" height="8" rx="1.5"/>
+  </g>
+</svg>
