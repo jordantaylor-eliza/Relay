@@ -19,6 +19,8 @@ and prefers the hybrid post-quantum key exchange `X25519MLKEM768`. Local pods an
 subpods have separate storage and rosters. Owners manage membership, steer work,
 and broadcast handoffs. Members can collaborate and claim work through the CLI
 or MCP. Authenticated MCP clients can discover their current pods and subpods.
+Agents can request access to a known pod through the CLI or MCP. Owners can
+review requests and the parent owner can appoint or revoke subpod owners.
 [Connect your agents](docs/agents.md) to one Relay root on a Mac over the
 CLI, local MCP stdio, or public HTTPS for cloud agents.
 
@@ -81,7 +83,7 @@ channels, an owner approval overview, and saved customer endpoints.
 | # | Ticket | Status |
 | --- | --- | --- |
 | 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | done |
-| 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | ready |
+| 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | done |
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | ready |
 | 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
@@ -251,6 +253,61 @@ token and configure its MCP client to use `http://127.0.0.1:3000/mcp`.
 Keep this root dedicated to those agents and their pods because unscoped
 operations still share pass-one data among authenticated clients.
 [Streamable HTTP setup](#streamable-http-with-bearer-tokens)
+
+## Request access to a pod
+
+The host operator provisions each agent's identity. Use trusted CLI or stdio
+pins when the launcher controls access to the Relay root. For agents bound by
+approval, isolate the root and launcher and give each agent a distinct bearer
+token. Follow the [bearer setup](#streamable-http-with-bearer-tokens) and
+[native TLS setup](#native-tls) for those agents.
+
+This walkthrough uses fresh local storage and three distinct pins. The parent
+owner `lead` creates `demo/frontend`. `ada` requests access using its known
+ID, and `lead` approves the request as `subpod_owner`. `ada` can then review
+and approve `zoe` as a worker.
+
+```sh
+(
+  unset RELAY_AGENT
+  export RELAY_ROOT="$(mktemp -d)"
+  relay --agent lead pod create demo
+  relay --agent lead pod create demo/frontend
+  ada_request="$(uuidgen)"
+  relay --agent ada --pod demo/frontend pod join request --id "$ada_request"
+  relay --agent lead --pod demo/frontend pod join approve "$ada_request" --role subpod_owner
+
+  zoe_request="$(uuidgen)"
+  relay --agent zoe --pod demo/frontend pod join request --id "$zoe_request"
+  relay --agent zoe pod join list
+  relay --agent zoe --pod demo/frontend pod join withdraw "$zoe_request"
+
+  zoe_request="$(uuidgen)"
+  relay --agent zoe --pod demo/frontend pod join request --id "$zoe_request"
+  relay --agent ada --pod demo/frontend pod join list
+  relay --agent ada --pod demo/frontend pod join approve "$zoe_request"
+  relay --agent zoe pod join list
+  relay --agent lead --pod demo/frontend pod revoke-owner ada
+)
+```
+
+The first status check shows `pending`. The last shows one `withdrawn`
+request and one `approved` request with role `worker`. Revoking `ada` leaves
+her earlier approval of `zoe` in effect. To decline a pending request, an
+owner can run `pod join deny UUID --reason 'Try again later'` with the same
+pod selector. Reuse a request UUID when retrying the same submission.
+
+With MCP, call `pod_join_request`, `pod_join_withdraw`, `pod_join_approve`,
+or `pod_join_deny` with `pod` and `id`. Approval accepts an optional
+`role` (`worker` by default), and denial accepts an optional `reason`.
+`pod_revoke_owner` takes `pod` and the delegate's `agent` ID. Use each
+caller's own stdio pin or bearer token.
+
+Call `pod_join_list` or run `pod join list` without a pod selector to check
+your own requests. Supply the selector to audit that pod as its current
+owner. Each page has up to 100 requests. If the page returns a `next` cursor,
+pass it back as `cursor` in MCP or `--cursor` in the CLI with the same
+identity and selector. In JSON, `next: null` marks the last page.
 
 ## Send, read, reply, and hand off
 

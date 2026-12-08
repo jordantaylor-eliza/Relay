@@ -6,6 +6,8 @@ use tempfile::tempdir;
 
 #[path = "functional/http.rs"]
 mod http;
+#[path = "functional/join.rs"]
+mod join;
 #[path = "functional/mcp.rs"]
 mod mcp;
 #[path = "functional/pods.rs"]

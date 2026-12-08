@@ -4,15 +4,15 @@
 
 **Blocked by:** [25 (Pod join requests and approvals)](25-pod-join-requests.md), [14 (Authenticated pod discovery)](14-authenticated-pod-discovery.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Join requests and delegated ownership](../docs/SPEC.md#join-requests-and-delegated-ownership)
 
-- [ ] `relay --pod POD pod join request --id UUID`, `withdraw UUID`, `approve UUID [--role worker|subpod_owner]`, and `deny UUID [--reason TEXT]` use the shared core. Expose the same operations through `pod_join_request`, `pod_join_withdraw`, `pod_join_approve`, and `pod_join_deny`. Each MCP action takes `pod` and `id` plus the applicable optional role or reason.
-- [ ] `relay --pod POD pod join list` and `pod_join_list` with `pod` return the current owner's scoped audit, including pending requests. Omit the selector to return only the caller's own requests across scopes. Both forms support paging. `relay --pod POD pod revoke-owner AGENT` and `pod_revoke_owner` remove a delegated owner under the parent owner's authority. The target `agent` field identifies the delegate to remove.
-- [ ] The trusted local CLI or stdio pin and the HTTP bearer mapping are the sole actor sources. Reject missing credentials, actor or requester arguments, invalid inputs, and attempts to read or decide in the wrong scope. Return safe errors without tokens, authorization headers, message bodies, denial reasons, or raw record data in diagnostics. Keep the existing verified TLS 1.3 path and hybrid preference.
-- [ ] `pod_list` keeps reporting effective `owner` or `worker`. `pod_show` retains the immutable `owner` field and lists active delegated owners separately. Neither returns request records or denial reasons. A pending request stays out of membership results until approval commits. Existing member operations and unscoped tools retain their contracts.
-- [ ] Document an authenticated agent requesting a known child, a delegated owner approving it, the parent owner selecting a role and revoking a delegate, and the requester checking status or withdrawing. Credential provisioning stays with the host operator.
+- [x] `relay --pod POD pod join request --id UUID`, `withdraw UUID`, `approve UUID [--role worker|subpod_owner]`, and `deny UUID [--reason TEXT]` use the shared core. Expose the same operations through `pod_join_request`, `pod_join_withdraw`, `pod_join_approve`, and `pod_join_deny`. Each MCP action takes `pod` and `id` plus the applicable optional role or reason.
+- [x] `relay --pod POD pod join list` and `pod_join_list` with `pod` return the current owner's scoped audit, including pending requests. Omit the selector to return only the caller's own requests across scopes. Both forms support paging. `relay --pod POD pod revoke-owner AGENT` and `pod_revoke_owner` remove a delegated owner under the parent owner's authority. The target `agent` field identifies the delegate to remove.
+- [x] The trusted local CLI or stdio pin and the HTTP bearer mapping are the sole actor sources. Reject missing credentials, actor or requester arguments, invalid inputs, and attempts to read or decide in the wrong scope. Return safe errors without tokens, authorization headers, message bodies, denial reasons, or raw record data in diagnostics. Keep the existing verified TLS 1.3 path and hybrid preference.
+- [x] `pod_list` keeps reporting effective `owner` or `worker`. `pod_show` retains the immutable `owner` field and lists active delegated owners separately. Neither returns request records or denial reasons. A pending request stays out of membership results until approval commits. Existing member operations and unscoped tools retain their contracts.
+- [x] Document an authenticated agent requesting a known child, a delegated owner approving it, the parent owner selecting a role and revoking a delegate, and the requester checking status or withdrawing. Credential provisioning stays with the host operator.
 
 ## Verification
 
