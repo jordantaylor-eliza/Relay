@@ -184,19 +184,17 @@ pub struct ThreadMeta {
     pub updated_at: UtcDateTime,
 }
 
-mod utc_timestamp {
+/// Serde adapter for Relay's canonical RFC 3339 UTC timestamps.
+pub mod utc_timestamp {
     use super::{Deserialize, Deserializer, Serializer, UtcDateTime, de, ser};
     use time::format_description::well_known::Rfc3339;
 
-    pub(super) fn serialize<S: Serializer>(
-        value: &UtcDateTime,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(value: &UtcDateTime, serializer: S) -> Result<S::Ok, S::Error> {
         let text = value.format(&Rfc3339).map_err(ser::Error::custom)?;
         serializer.serialize_str(&text)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<UtcDateTime, D::Error> {
         let text = String::deserialize(deserializer)?;

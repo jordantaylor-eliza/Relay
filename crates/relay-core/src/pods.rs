@@ -1,4 +1,11 @@
-use std::{collections::HashSet, fmt, str::FromStr, sync::Arc};
+mod join;
+
+pub use join::{
+    InvalidPodJoinDenialReason, PodJoinCursor, PodJoinDecision, PodJoinDenialReason, PodJoinPage,
+    PodJoinRequest, PodJoinRole, PodJoinState,
+};
+
+use std::{fmt, str::FromStr, sync::Arc};
 
 use relay_schema::{Identifier, ValidationError};
 use relay_storage::{
@@ -97,7 +104,7 @@ impl TryFrom<String> for PodPurpose {
     type Error = InvalidPodPurpose;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.len() > 256 || value.trim().is_empty() || value.chars().any(char::is_control) {
+        if !valid_pod_text(&value) {
             return Err(InvalidPodPurpose);
         }
         Ok(Self(value))
@@ -112,6 +119,11 @@ impl FromStr for PodPurpose {
     }
 }
 
+fn valid_pod_text(value: &str) -> bool {
+    value.len() <= 256 && !value.trim().is_empty() && !value.chars().any(char::is_control)
+}
+
+/// The public roster. Join requests and delegate revocation history stay in storage.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PodRecord {
@@ -120,8 +132,26 @@ pub struct PodRecord {
     pub parent: Option<Identifier>,
     pub owner: Identifier,
     pub workers: Vec<PodWorker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegated_owners: Vec<Identifier>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<PodPurpose>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StoredPod {
+    id: PodId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<Identifier>,
+    owner: Identifier,
+    workers: Vec<PodWorker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<PodPurpose>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    delegated_owners: Vec<PodWorker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    join_requests: Vec<PodJoinRequest>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -166,24 +196,40 @@ pub enum PodRole {
     Worker,
 }
 
-impl PodRecord {
+impl StoredPod {
     fn decode(bytes: &[u8], expected: &PodId) -> Result<Self, Error> {
-        let key = expected.record_key();
-        let record: Self = serde_json::from_slice(bytes).map_err(|source| Error::RecordJson {
-            key: key.clone(),
-            source,
-        })?;
-        let mut seen = HashSet::with_capacity(record.workers.len());
+        let invalid = || Error::InconsistentRecord(expected.record_key());
+        let record: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
         if &record.id != expected
             || record.parent != expected.parent
-            || record
-                .workers
-                .iter()
-                .any(|worker| worker.agent == record.owner || !seen.insert(&worker.agent))
+            || (record.parent.is_none() && !record.delegated_owners.is_empty())
+            || !record.valid_membership()
         {
-            return Err(Error::InconsistentRecord(key));
+            return Err(invalid());
         }
         Ok(record)
+    }
+
+    fn put(&self, storage: &LockedLocalDir<'_>, condition: PutCondition<'_>) -> Result<(), Error> {
+        let key = self.id.record_key();
+        let bytes = serde_json::to_vec(self).map_err(|_| Error::InconsistentRecord(key.clone()))?;
+        storage.put(&key, &bytes, condition)?;
+        Ok(())
+    }
+
+    fn into_roster(self) -> PodRecord {
+        PodRecord {
+            id: self.id,
+            parent: self.parent,
+            owner: self.owner,
+            workers: self.workers,
+            delegated_owners: self
+                .delegated_owners
+                .into_iter()
+                .filter_map(|owner| (owner.state == WorkerState::Active).then_some(owner.agent))
+                .collect(),
+            purpose: self.purpose,
+        }
     }
 
     pub(crate) fn is_member(&self, agent: &Identifier) -> bool {
@@ -191,7 +237,12 @@ impl PodRecord {
     }
 
     fn role(&self, agent: &Identifier) -> Option<PodRole> {
-        if &self.owner == agent {
+        if &self.owner == agent
+            || self
+                .delegated_owners
+                .iter()
+                .any(|owner| &owner.agent == agent && owner.state == WorkerState::Active)
+        {
             return Some(PodRole::Owner);
         }
         self.workers
@@ -210,7 +261,7 @@ impl PodRecord {
     }
 
     pub(crate) fn require_owner(&self, actor: &Identifier) -> Result<(), Error> {
-        if &self.owner != actor {
+        if self.role(actor) != Some(PodRole::Owner) {
             return Err(Error::PodAccessDenied);
         }
         Ok(())
@@ -218,9 +269,14 @@ impl PodRecord {
 
     pub(crate) fn recipients_except(&self, actor: &Identifier) -> Vec<Identifier> {
         let mut recipients: Vec<_> = std::iter::once(&self.owner)
-            .chain(self.workers.iter().filter_map(|worker| {
-                (worker.state == WorkerState::Active).then_some(&worker.agent)
-            }))
+            .chain(
+                self.workers
+                    .iter()
+                    .chain(&self.delegated_owners)
+                    .filter_map(|member| {
+                        (member.state == WorkerState::Active).then_some(&member.agent)
+                    }),
+            )
             .filter(|agent| *agent != actor)
             .cloned()
             .collect();
@@ -230,7 +286,7 @@ impl PodRecord {
 }
 
 pub(crate) struct PodAccess {
-    pub(crate) record: PodRecord,
+    pub(crate) record: StoredPod,
     pub(crate) actor: Identifier,
 }
 
@@ -252,22 +308,21 @@ impl Relay<LocalDirStorage> {
         if let Some(parent) = id.parent_id() {
             require_pod(&locked, &parent)?.0.require_owner(actor)?;
         }
-        let record = PodRecord {
+        let record = StoredPod {
             id: id.clone(),
             parent: id.parent.clone(),
             owner: actor.clone(),
             workers: Vec::new(),
             purpose,
+            delegated_owners: Vec::new(),
+            join_requests: Vec::new(),
         };
-        let key = id.record_key();
-        let bytes = serde_json::to_vec(&record).map_err(|source| Error::RecordJson {
-            key: key.clone(),
-            source,
-        })?;
-        match locked.put(&key, &bytes, CREATE) {
-            Ok(_) => Ok(record),
-            Err(StorageError::PreconditionFailed(_)) => Err(Error::PodAlreadyExists),
-            Err(error) => Err(error.into()),
+        match record.put(&locked, CREATE) {
+            Ok(()) => Ok(record.into_roster()),
+            Err(Error::Storage(StorageError::PreconditionFailed(_))) => {
+                Err(Error::PodAlreadyExists)
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -290,30 +345,16 @@ impl Relay<LocalDirStorage> {
             }
             subpods.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
         }
-        Ok(PodView { record, subpods })
+        Ok(PodView {
+            record: record.into_roster(),
+            subpods,
+        })
     }
 
     /// List an authenticated actor's current memberships in a single storage snapshot.
     pub fn list_pods(&self, actor: &Identifier) -> Result<PodDiscovery, Error> {
         let locked = self.storage.lock_exclusive()?;
-        let mut pods = Vec::new();
-        for id in list_pod_ids(&locked, "pods", None)? {
-            let parent = read_pod(&locked, &id)?;
-            let directory = format!("{}/subpods", id.prefix());
-            for child in list_pod_ids(&locked, &directory, Some(&id.name))? {
-                let Some((record, _)) = read_pod(&locked, &child)? else {
-                    continue;
-                };
-                let (parent_record, _) = parent
-                    .as_ref()
-                    .ok_or_else(|| Error::InconsistentRecord(child.record_key()))?;
-                check_parent_owner(&record, parent_record)?;
-                pods.extend(record.into_summary(actor));
-            }
-            if let Some((record, _)) = parent {
-                pods.extend(record.into_summary(actor));
-            }
-        }
+        let mut pods = read_all_pods(&locked, |pod| pod.into_summary(actor))?;
         pods.sort_by_cached_key(|pod| pod.id.to_string());
         Ok(PodDiscovery {
             actor: actor.clone(),
@@ -332,15 +373,23 @@ impl Relay<LocalDirStorage> {
         let locked = self.storage.lock_exclusive()?;
         let (mut record, etag) = require_pod(&locked, id)?;
         record.require_owner(actor)?;
-        if agent == &record.owner {
+        if agent == &record.owner
+            || record
+                .delegated_owners
+                .iter()
+                .any(|owner| &owner.agent == agent)
+        {
             return Err(Error::PodOwnerFixed);
+        }
+        if state == WorkerState::Active && record.pending_join(agent).is_some() {
+            return Err(Error::PodJoinConflict);
         }
         match record
             .workers
             .iter_mut()
             .find(|worker| &worker.agent == agent)
         {
-            Some(worker) if worker.state == state => return Ok(record),
+            Some(worker) if worker.state == state => return Ok(record.into_roster()),
             Some(worker) if worker.state == WorkerState::Revoked => {
                 return Err(Error::PodWorkerRevoked);
             }
@@ -351,13 +400,8 @@ impl Relay<LocalDirStorage> {
                 state,
             }),
         }
-        let key = id.record_key();
-        let bytes = serde_json::to_vec(&record).map_err(|source| Error::RecordJson {
-            key: key.clone(),
-            source,
-        })?;
-        locked.put(&key, &bytes, PutCondition::IfMatch(&etag))?;
-        Ok(record)
+        record.put(&locked, PutCondition::IfMatch(&etag))?;
+        Ok(record.into_roster())
     }
 
     /// Use pass-one storage or run authorized work in a pod while holding the root lock.
@@ -396,6 +440,31 @@ impl Relay<LocalDirStorage> {
     }
 }
 
+fn read_all_pods<T>(
+    storage: &LockedLocalDir<'_>,
+    mut project: impl FnMut(StoredPod) -> Option<T>,
+) -> Result<Vec<T>, Error> {
+    let mut pods = Vec::new();
+    for id in list_pod_ids(storage, "pods", None)? {
+        let parent = read_pod(storage, &id)?;
+        let directory = format!("{}/subpods", id.prefix());
+        for child in list_pod_ids(storage, &directory, Some(&id.name))? {
+            let Some((record, _)) = read_pod(storage, &child)? else {
+                continue;
+            };
+            let (parent_record, _) = parent
+                .as_ref()
+                .ok_or_else(|| Error::InconsistentRecord(child.record_key()))?;
+            check_parent_owner(&record, parent_record)?;
+            pods.extend(project(record));
+        }
+        if let Some((record, _)) = parent {
+            pods.extend(project(record));
+        }
+    }
+    Ok(pods)
+}
+
 fn list_pod_ids(
     storage: &LockedLocalDir<'_>,
     directory: &str,
@@ -418,16 +487,16 @@ fn list_pod_ids(
 fn read_pod(
     storage: &LockedLocalDir<'_>,
     id: &PodId,
-) -> Result<Option<(PodRecord, String)>, Error> {
+) -> Result<Option<(StoredPod, String)>, Error> {
     let key = id.record_key();
     match storage.get(&key, None)? {
-        GetResult::Found(object) => Ok(Some((PodRecord::decode(&object.body, id)?, object.etag))),
+        GetResult::Found(object) => Ok(Some((StoredPod::decode(&object.body, id)?, object.etag))),
         GetResult::Missing => Ok(None),
         GetResult::NotModified => Err(Error::InconsistentRecord(key)),
     }
 }
 
-fn require_pod(storage: &LockedLocalDir<'_>, id: &PodId) -> Result<(PodRecord, String), Error> {
+fn require_pod(storage: &LockedLocalDir<'_>, id: &PodId) -> Result<(StoredPod, String), Error> {
     let (record, etag) = read_pod(storage, id)?.ok_or(Error::PodNotFound)?;
     if let Some(parent) = id.parent_id() {
         let (parent, _) = read_pod(storage, &parent)?
@@ -437,7 +506,7 @@ fn require_pod(storage: &LockedLocalDir<'_>, id: &PodId) -> Result<(PodRecord, S
     Ok((record, etag))
 }
 
-fn check_parent_owner(child: &PodRecord, parent: &PodRecord) -> Result<(), Error> {
+fn check_parent_owner(child: &StoredPod, parent: &StoredPod) -> Result<(), Error> {
     // Bootstrap pins the creator as owner, and only the parent owner can create a child.
     if child.owner != parent.owner {
         return Err(Error::InconsistentRecord(child.id.record_key()));
@@ -502,7 +571,7 @@ mod tests {
                 {"agent": "worker_TWO", "state": "revoked"}
             ]
         });
-        assert!(PodRecord::decode(&serde_json::to_vec(&valid).unwrap(), &pod).is_ok());
+        assert!(StoredPod::decode(&serde_json::to_vec(&valid).unwrap(), &pod).is_ok());
         for (pointer, invalid) in [
             ("/id", json!("../alpha")),
             ("/owner", json!("../lead")),
@@ -513,26 +582,99 @@ mod tests {
         ] {
             let mut record = valid.clone();
             *record.pointer_mut(pointer).unwrap() = invalid;
-            assert!(PodRecord::decode(&serde_json::to_vec(&record).unwrap(), &pod).is_err());
+            assert!(StoredPod::decode(&serde_json::to_vec(&record).unwrap(), &pod).is_err());
         }
         let mut unknown = valid.clone();
         unknown["token"] = json!("unexpected");
-        assert!(PodRecord::decode(&serde_json::to_vec(&unknown).unwrap(), &pod).is_err());
+        assert!(StoredPod::decode(&serde_json::to_vec(&unknown).unwrap(), &pod).is_err());
         let mut unknown_worker_field = valid;
         unknown_worker_field["workers"][0]["owner"] = json!(true);
         assert!(
-            PodRecord::decode(&serde_json::to_vec(&unknown_worker_field).unwrap(), &pod).is_err()
+            StoredPod::decode(&serde_json::to_vec(&unknown_worker_field).unwrap(), &pod).is_err()
         );
-        assert!(PodRecord::decode(b"{", &pod).is_err());
+        assert!(StoredPod::decode(b"{", &pod).is_err());
+    }
+
+    // Ticket 25 AC 6, unit
+    #[test]
+    fn pod_record_accepts_legacy_and_rejects_invalid_join_state() {
+        let child: PodId = "project/child".parse().unwrap();
+        let mut record =
+            json!({"id":"project/child", "parent":"project", "owner":"lead", "workers":[]});
+        let decode = |record: &serde_json::Value| {
+            StoredPod::decode(&serde_json::to_vec(record).unwrap(), &child)
+        };
+        let legacy = decode(&record).unwrap();
+        assert!(legacy.delegated_owners.is_empty());
+        assert!(legacy.join_requests.is_empty());
+
+        record["delegated_owners"] = json!([{"agent":"delegate", "state":"active"}]);
+        record["join_requests"] = json!([
+            {
+                "pod":"project/child", "id":"b6752897-5efd-41dc-9f7a-59685e601217",
+                "requester":"delegate", "created_at":"2026-12-07T18:00:00Z",
+                "state":{"status":"approved","actor":"lead","at":"2026-12-07T18:01:00Z","role":"subpod_owner"}
+            },
+            {
+                "pod":"project/child", "id":"19bcd8a0-cd50-4a32-bf33-69079165d84a",
+                "requester":"applicant", "created_at":"2026-12-07T18:01:00Z",
+                "state":{"status":"pending"}
+            }
+        ]);
+        assert!(decode(&record).is_ok());
+        for (pointer, invalid) in [
+            ("/parent", json!("other")),
+            ("/delegated_owners", json!([])),
+            ("/workers", json!([{"agent":"delegate", "state":"revoked"}])),
+            (
+                "/workers",
+                json!([{"agent":"applicant", "state":"revoked"}]),
+            ),
+            ("/join_requests/0/pod", json!("project/sibling")),
+            ("/join_requests/0/requester", json!("lead")),
+            ("/join_requests/0/state/actor", json!("worker")),
+            ("/join_requests/0/state/role", json!("worker")),
+            ("/join_requests/0/state/at", json!("2026-12-07T17:59:00Z")),
+            (
+                "/join_requests/1/id",
+                record["join_requests"][0]["id"].clone(),
+            ),
+            (
+                "/join_requests/1/state",
+                json!({"status":"pending","reason":"unexpected"}),
+            ),
+            (
+                "/join_requests/1/state",
+                json!({"status":"withdrawn","actor":"lead","at":"2026-12-07T18:01:00Z"}),
+            ),
+            (
+                "/join_requests/1/state",
+                json!({"status":"denied","actor":"applicant","at":"2026-12-07T18:01:00Z"}),
+            ),
+        ] {
+            let mut broken = record.clone();
+            *broken.pointer_mut(pointer).unwrap() = invalid;
+            assert!(decode(&broken).is_err(), "accepted bad field {pointer}");
+        }
+        let mut duplicate = record["join_requests"][1].clone();
+        duplicate["id"] = json!("f4aa3b30-2cc6-4407-8bd7-df85758599da");
+        record["join_requests"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate);
+        assert!(decode(&record).is_err());
+
+        let top_level = br#"{"id":"project","owner":"lead","workers":[],"delegated_owners":[{"agent":"delegate","state":"active"}]}"#;
+        assert!(StoredPod::decode(top_level, &"project".parse().unwrap()).is_err());
     }
 
     #[test]
     fn pod_record_must_match_key() {
         let record = br#"{"id":"alpha","owner":"lead","workers":[]}"#;
-        assert!(PodRecord::decode(record, &"alpha".parse().unwrap()).is_ok());
+        assert!(StoredPod::decode(record, &"alpha".parse().unwrap()).is_ok());
         for wrong_id in ["ALPHA", "beta", "beta/alpha"] {
             assert!(matches!(
-                PodRecord::decode(record, &wrong_id.parse().unwrap()),
+                StoredPod::decode(record, &wrong_id.parse().unwrap()),
                 Err(Error::InconsistentRecord(_))
             ));
         }
@@ -544,7 +686,7 @@ mod tests {
         let mut record = json!({"id": "alpha", "owner": "lead", "workers": []});
         for allowed in ["Lane: frontend".into(), "é".repeat(128)] {
             record["purpose"] = json!(allowed);
-            let decoded = PodRecord::decode(&serde_json::to_vec(&record).unwrap(), &pod).unwrap();
+            let decoded = StoredPod::decode(&serde_json::to_vec(&record).unwrap(), &pod).unwrap();
             assert_eq!(decoded.purpose.unwrap().as_str(), allowed);
         }
         for invalid in [
@@ -555,7 +697,7 @@ mod tests {
             json!(true),
         ] {
             record["purpose"] = invalid;
-            assert!(PodRecord::decode(&serde_json::to_vec(&record).unwrap(), &pod).is_err());
+            assert!(StoredPod::decode(&serde_json::to_vec(&record).unwrap(), &pod).is_err());
         }
     }
 }
