@@ -55,6 +55,7 @@ export default function App() {
 
   async function run(label: string, update: () => Promise<ConnectionStatus>) {
     if (pending) return;
+    if (password.current) password.current.value = "";
     setPending(label);
     setError(null);
     setStatus({ kind: "disconnected", endpoint: status.endpoint });
@@ -72,8 +73,12 @@ export default function App() {
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const token = password.current?.value || null;
-    if (password.current) password.current.value = "";
     void run("Connecting…", () => invoke("connect", { endpoint, token }));
+  }
+
+  function editEndpoint(value: string) {
+    if (password.current) password.current.value = "";
+    setEndpoint(value);
   }
 
   function disconnect() {
@@ -84,7 +89,6 @@ export default function App() {
   }
 
   function forget() {
-    if (password.current) password.current.value = "";
     void run("Forgetting connection…", async () => {
       await invoke("forget_connection");
       return emptyStatus;
@@ -117,7 +121,7 @@ export default function App() {
             <label htmlFor="endpoint">Relay HTTPS endpoint</label>
             <input id="endpoint" type="text" inputMode="url" spellCheck={false}
               placeholder="https://relay.example.com/mcp" required
-              value={endpoint} onChange={(event) => setEndpoint(event.currentTarget.value)} />
+              value={endpoint} onChange={(event) => editEndpoint(event.currentTarget.value)} />
             <label htmlFor="token">Bearer token</label>
             <input id="token" ref={password} type="password" autoComplete="off"
               spellCheck={false} aria-describedby={savedEndpoint ? "saved-token" : undefined} />

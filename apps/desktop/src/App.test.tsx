@@ -55,6 +55,21 @@ describe("Connection and pod list", () => {
     expect(screen.queryByRole("heading", { name: "Pods" })).toBeNull();
   });
 
+  test("clears a typed token when the destination changes", async () => {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
+    ipc.mockRejectedValueOnce("tokenRequired");
+    render(<App />);
+    const password = await screen.findByLabelText<HTMLInputElement>("Bearer token");
+    await screen.findByRole("button", { name: "Reconnect" });
+    fireEvent.change(password, { target: { value: "typed-token" } });
+    const replacement = "https://other.test/mcp";
+    fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: replacement } });
+    expect(password.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(ipc).toHaveBeenCalledWith("connect", { endpoint: replacement, token: null });
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter a token for this endpoint.");
+  });
+
   test("displays the actor with no memberships and can forget the saved endpoint", async () => {
     ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
     ipc.mockResolvedValueOnce(undefined);
