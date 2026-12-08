@@ -36,7 +36,7 @@ describe("Connection and pod list", () => {
     expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: "setup-token" });
     expect(await screen.findByText("worker-1")).toBeTruthy();
     expect(screen.getByRole("button", { name: "#root/child" }).title)
-      .toBe(`worker · ${session.listing.pods[0].purpose}`);
+      .toBe(`#root/child · worker · ${session.listing.pods[0].purpose}`);
     expect(container.querySelector("img")).toBeNull();
   });
 

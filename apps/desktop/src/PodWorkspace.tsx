@@ -19,7 +19,7 @@ function Message({ message }: { message: ThreadMessage }) {
   return (
     <div className="message">
       <Time timestamp={message.timestamp} />
-      <strong className="nick">{message.from}</strong>
+      <strong className="nick" title={message.from}>{message.from}</strong>
       <p className="message-body">
         {"stream" in content && (
           <span className="event-kind">
@@ -94,16 +94,19 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
                 {pods.map((pod) => {
                   const lane = pod.id !== parent;
                   const isUnread = unread.has(pod.id);
+                  const description = [isUnread && "Unread messages", `#${pod.id}`, pod.role, pod.purpose]
+                    .filter(Boolean).join(" · ");
                   return (
                     <li key={pod.id}>
                       <button type="button" aria-pressed={selected === pod.id}
                         aria-describedby={isUnread ? "unread-description" : undefined}
                         className={lane ? "lane" : "parent-pod"}
-                        title={pod.purpose ? `${pod.role} · ${pod.purpose}` : pod.role}
+                        title={description}
                         onClick={() => {
                           setView("thread");
                           actions.current?.select(pod.id);
-                        }}>{`#${pod.id}`}{isUnread && <span className="unread" aria-hidden="true">●</span>}</button>
+                        }}><span className="channel-name">#{pod.id}</span>
+                        {isUnread && <span className="unread" aria-hidden="true">●</span>}</button>
                     </li>
                   );
                 })}
@@ -392,7 +395,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
           <ul className="nick-list" role="list">
             {nicks.map(({ agent, marker, role }) => (
               <li key={agent} className="nick-entry">
-                <span className="nick"><span className="mode" aria-hidden="true">{marker}</span>{agent}</span>
+                <span className="nick" title={agent}><span className="mode" aria-hidden="true">{marker}</span>{agent}</span>
                 <span className="visually-hidden">{role}</span>
                 {owner && marker === "+" && (
                   <button type="button" className="revoke-link" disabled={locked || revoke !== null}

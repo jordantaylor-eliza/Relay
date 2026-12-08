@@ -118,7 +118,7 @@ button:enabled:hover { background: var(--raised); }
 
 .workspace {
   display: grid;
-  grid-template-columns: clamp(10rem, 21vw, 16rem) minmax(0, 1fr);
+  grid-template-columns: clamp(10rem, 22vw, 16rem) minmax(0, 1fr);
   height: calc(100dvh - 2 * var(--inset));
   margin: var(--inset);
   border: 1px solid var(--line);
@@ -166,9 +166,11 @@ button:enabled:hover { background: var(--raised); }
 
 .sidebar-content :is(.parent-pod, .group-label) { font-weight: 600; }
 .group-label { color: var(--muted); padding: 0.35rem 0.65rem; overflow-wrap: anywhere; }
-.channel-group .lane { padding-inline-start: 1.6rem; }
+.sidebar-content .channel-group button { display: flex; align-items: center; gap: 0.35rem; }
+.channel-group .lane { padding-inline-start: 1.05rem; }
+.channel-name, .nick { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-content button[aria-describedby="unread-description"] { color: var(--ink); font-weight: 600; }
-.unread { float: right; margin-inline-start: 0.35rem; }
+.unread { flex: none; margin-inline-start: auto; }
 
 .sidebar-footer { padding-block: 0.5rem; border-top: 1px solid var(--line); }
 .identity { display: flex; align-items: center; gap: 0.55rem; margin: 0.55rem; overflow-wrap: anywhere; }
@@ -227,14 +229,14 @@ button:enabled:hover { background: var(--raised); }
 .date-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .thread-message, .membership-notice { padding: 0.3rem 0; }
 .thread-row { display: flex; align-items: start; gap: 0.45rem; }
-.message { display: grid; grid-template-columns: 5ch minmax(0, 1fr) minmax(0, 2.5fr); flex: 1; min-width: 0; gap: 0.6rem; align-items: baseline; }
+.message { display: grid; grid-template-columns: 5ch minmax(0, 14ch) minmax(0, 1fr); flex: 1; min-width: 0; gap: 0.6rem; align-items: baseline; }
 .message time, .event-kind, .membership-notice, .mode { color: var(--muted); }
 .message-body { white-space: pre-wrap; }
 .event-kind { display: block; font-size: 0.85rem; }
 .membership-notice time { margin-inline-end: 0.6rem; }
 .handoff .message-body { border-inline-start: 1px solid var(--control-line); padding-inline-start: 0.6rem; }
-.reply-link, .revoke-link { padding: 0 0.25rem; color: var(--muted); border-color: transparent; font-size: 0.82rem; }
-.roster { width: clamp(10rem, 19vw, 14rem); flex: none; overflow: auto; padding: 0.8rem; border-inline-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.reply-link, .revoke-link { flex: none; white-space: nowrap; padding: 0 0.25rem; color: var(--muted); border-color: transparent; font-size: 0.82rem; }
+.roster { width: clamp(10rem, 22vw, 15rem); flex: none; overflow: auto; padding: 0.8rem; border-inline-start: 1px solid var(--line); overflow-wrap: anywhere; }
 .nick-list { list-style: none; margin: 0.5rem 0 0; padding: 0; }
 .nick-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 0.35rem; margin-bottom: 0.35rem; }
 .mode { display: inline-block; width: 2ch; }
@@ -243,11 +245,11 @@ button:enabled:hover { background: var(--raised); }
 .composer { padding: 0.55rem 0.7rem; border: 1px dotted var(--control-line); border-radius: 5px; margin-top: 0.65rem; }
 .compose-line { display: flex; gap: 0.45rem; margin-top: 0.45rem; }
 .compose-line input { min-width: 0; margin: 0; }
+.compose-line .primary { flex: none; white-space: nowrap; padding: 0.45rem 0.8rem; }
 .compose-fields { max-height: 8rem; overflow: auto; padding: 0.35rem; font-size: 0.86rem; }
 .compose-fields label { margin-top: 0.25rem; }
 .compose-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; font-size: 0.86rem; }
 .compose-toolbar .field-note { margin-left: auto; }
-.compose-toolbar .primary { padding: 0.45rem 0.8rem; }
 .recipients legend { padding: 0; font-weight: 600; color: var(--muted); }
 .recipients label { display: inline-flex; align-items: baseline; gap: 0.35rem; margin-right: 0.85rem; overflow-wrap: anywhere; }
 .recipients input { width: auto; margin: 0; accent-color: var(--ink); }
