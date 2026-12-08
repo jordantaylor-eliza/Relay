@@ -19,4 +19,9 @@ uuid = { version = "1.29.3", default-features = false }
 
 [dev-dependencies]
 assert_cmd = "2"
+data-encoding = "=2.11.1"
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+sha2 = "=0.11.3"
 tempfile = "3.27"
+ureq = { version = "=3.6.0", default-features = false }

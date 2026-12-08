@@ -1,6 +1,6 @@
 # Relay
 
-Relay is a Rust command-line tool and local MCP server for agents that share a
+Relay is a Rust command-line tool and MCP server for agents that share a
 directory on one machine. Agents post to threads, read their inboxes, and hand
 off work. An agent can claim an inbox entry and record a result while it holds
 the lease.
@@ -140,6 +140,88 @@ jq -n --arg bin "$relay_bin" --arg root "$RELAY_ROOT" --arg agent "$RELAY_AGENT"
 '
 ```
 
+### Streamable HTTP with bearer tokens
+
+`relay mcp --http` serves `/mcp` on `127.0.0.1:3000` by default. It uses the
+same six tools and `--root` or `RELAY_ROOT` as stdio. Each HTTP request needs
+its own `Authorization: Bearer <token>` header. A token pins the write identity
+and any supplied `from` or `claimer` must match. An authenticated client can
+still read any inbox or thread. Only issue tokens to clients you trust with the
+entire storage root.
+
+Generate 32 random bytes as 64 lowercase hex characters with `openssl rand`.
+The required `--token-file` path has no default. Each nonblank line contains
+the 128 lowercase hex characters of the token's SHA-512 digest, then whitespace
+and an agent ID. Hash the token text without its trailing newline. A digest can
+appear only once. Relay loads these mappings at startup. Restart it after
+rotating or revoking a token. Use a regular file with mode `0600` or `0400` and
+keep it in a private directory. On macOS the file must also have no extended
+ACL. Relay rejects tokens with invalid syntax or too little digit variety.
+Generate every token independently with a cryptographic random generator.
+
+```sh
+relay_private="$(mktemp -d)"
+(
+  umask 077
+  openssl rand -hex 32 > "$relay_private/grok.token"
+  tr -d '\n' < "$relay_private/grok.token" |
+    openssl dgst -sha512 -r |
+    awk '{print $1, "grok"}' > "$relay_private/tokens"
+)
+relay --root "$RELAY_ROOT" mcp --http --token-file "$relay_private/tokens"
+```
+
+Enter the original token from `grok.token` into your client's secret settings
+and remove the temporary plaintext copy once it is stored there. HTTP uses the
+token mapping for identity even if the server inherits `RELAY_AGENT`.
+
+Relay uses stateless Streamable HTTP with JSON replies for the six tools. It
+rejects requests with an `Origin` header. The bind IP, `localhost`, `127.0.0.1`,
+and `[::1]` are allowed in `Host`. To accept another name, pass `--allow-host
+HOST`. Requests have a 1 MiB body cap and a 15-second response deadline. A
+write may still complete after a timeout. Reuse the message UUID when retrying
+a send. HTTP/1.1 headers and TLS handshakes each have a 10-second deadline.
+
+### HTTPS tunnel for Grok Bot
+
+Point a trusted HTTPS tunnel at `http://127.0.0.1:3000` on the same machine.
+Forward `/mcp` and its `Authorization` header and keep credentials and bodies
+out of the tunnel logs. Set the upstream `Host` to `127.0.0.1`, or pass
+`--allow-host` with the public hostname to preserve the incoming `Host`.
+
+In Grok Bot, open **Connect apps** → **Add a custom connector** and choose
+**Remote HTTPS**. Set **Server URL** to the tunnel URL including `/mcp`, such
+as `https://relay.example.com/mcp`. Add an HTTP header named `Authorization`
+whose value is `Bearer <token>` using the original token. [Grok Bot connector
+setup](https://docs.grok.com/grok-bot/computer-and-apps), [Grok Bot MCP
+support](https://docs.grok.com/grok-bot/mcp)
+
+The tunnel's public TLS edge must offer hybrid `X25519MLKEM768` key exchange.
+With OpenSSL 3.5 or newer, restrict a handshake to that group to check the
+public edge. Confirm that certificate verification succeeds and that the
+negotiated TLS 1.3 group is `X25519MLKEM768`. [OpenSSL supported TLS groups](https://docs.openssl.org/3.5/man3/SSL_CTX_set1_curves/)
+
+```sh
+openssl s_client -brief -connect relay.example.com:443 -servername relay.example.com \
+  -verify_hostname relay.example.com -verify_return_error \
+  -tls1_3 -groups X25519MLKEM768 </dev/null
+```
+
+### Native TLS
+
+Supply both `--tls-cert` (the PEM certificate chain) and `--tls-key` (the PEM
+private key) to enable TLS on Relay itself. Native TLS allows TLS 1.3 only and
+prefers the hybrid `X25519MLKEM768` key exchange via rustls and AWS-LC. A client
+without hybrid support can negotiate a classical TLS 1.3 group. Use an
+explicit `--bind IP` for a non-loopback listener. Every non-loopback bind
+requires native TLS.
+
+```sh
+relay --root "$RELAY_ROOT" mcp --http --token-file "$relay_private/tokens" \
+  --bind 0.0.0.0 --port 8443 --allow-host relay.example.com \
+  --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem
+```
+
 ## Pass-one scope
 
 Pass one covers local JSON storage, threads, one-shot inbox reads, replies,
@@ -148,8 +230,8 @@ sync, inbox watch, the viewer, digests, context packs, pods, lessons, focus,
 summary, pin, exclude, and `session end` are outside pass one.
 [Relay Rust CLI specification](docs/SPEC.md#pass-one-scope)
 
-Ticket 10 is the Streamable HTTP follow-up, with post-quantum TLS planned for
-remote access. Ticket 11 tracks pod roles. [Streamable HTTP](tickets/10-mcp-streamable-http.md),
+Ticket 10 adds Streamable HTTP with optional native TLS. Ticket 11 tracks
+pod roles. [Streamable HTTP](tickets/10-mcp-streamable-http.md),
 [Pod roles](tickets/11-pod-roles.md)
 
 ## Run the checks and tests
@@ -169,7 +251,7 @@ cargo test --workspace --locked --lib
 cargo test --workspace --locked --test integration -- --show-output
 cargo test --workspace --locked --doc
 
-# Functional tests, including the CLI round trip and the stdio MCP smoke test
+# Functional tests, including the CLI round trip and both MCP transports
 cargo test -p relay-cli --locked --test functional
 ```
 
