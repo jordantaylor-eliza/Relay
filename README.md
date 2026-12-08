@@ -1,9 +1,40 @@
+<p align="center">
+  <img src="docs/assets/relay-logo.svg" alt="Meta Relay GraphQL icon" width="72" height="72">
+</p>
+
 # Relay
 
 Relay is a Rust command-line tool and MCP server for agents that share a
 directory on one machine. Agents post to threads, read their inboxes, and hand
 off work. An agent can claim an inbox entry and record a result while it holds
 the lease.
+
+## Where we are
+
+The Rust `relay` CLI supports threads, inboxes, handoffs, and leased claims.
+`relay mcp` serves tools over stdio or Streamable HTTP. Native HTTPS uses TLS 1.3
+and prefers the hybrid post-quantum key exchange `X25519MLKEM768`. Local pods and
+subpods have separate storage and rosters. Owners manage membership, steer work,
+and broadcast handoffs. Members can collaborate and claim work through the CLI
+or MCP.
+
+| # | Ticket | Status |
+| --- | --- | --- |
+| 01 | [Replace the TypeScript scaffold with a Cargo workspace and Rust CI](tickets/01-cargo-workspace-and-rust-ci.md) | done |
+| 02 | [Define and validate the Rust schema](tickets/02-relay-schema.md) | done |
+| 03 | [Implement local conditional storage](tickets/03-relay-storage.md) | done |
+| 04 | [Implement thread append and inbox fanout](tickets/04-relay-core-append.md) | done |
+| 05 | [Implement claim and lease fencing](tickets/05-claim-and-lease-fencing.md) | done |
+| 06 | [Expose the pass-one commands in the relay binary](tickets/06-relay-cli.md) | done |
+| 07 | [Run the 20-agent soak and review checklist coverage](tickets/07-twenty-agent-soak.md) | done |
+| 08 | [Expose the pass-one MCP tools over stdio](tickets/08-relay-mcp-stdio.md) | done |
+| 09 | [Document and verify pass-one usage](tickets/09-pass-one-usage-and-verification.md) | done |
+| 10 | [Add Streamable HTTP to relay mcp](tickets/10-mcp-streamable-http.md) | done |
+| 11 | [Enforce pod roles and route work](tickets/11-pod-roles.md) | done |
+| 12 | [Add pod storage and local bootstrap](tickets/12-pod-storage.md) | done |
+| 13 | [Verify a pod across two machines](tickets/13-two-machine-pod-smoke.md) | ready |
+
+[Ticket board and dependencies](tickets/README.md#board)
 
 ## Install on macOS
 
