@@ -1,0 +1,95 @@
+use relay_desktop::{configure, navigation_allowed};
+use serde_json::json;
+use tauri::{
+    WebviewWindow, WebviewWindowBuilder,
+    ipc::{CallbackFn, InvokeBody, InvokeResponseBody},
+    test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder},
+    webview::InvokeRequest,
+};
+
+fn invoke(
+    webview: &WebviewWindow<MockRuntime>,
+    origin: &str,
+    command: &str,
+) -> Result<InvokeResponseBody, serde_json::Value> {
+    get_ipc_response(
+        webview,
+        InvokeRequest {
+            cmd: command.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: origin.parse().unwrap(),
+            body: InvokeBody::Json(json!({})),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.into(),
+        },
+    )
+}
+
+// Ticket 15 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
+#[test]
+fn production_ipc_is_main_webview_only() {
+    let mut app = configure(mock_builder())
+        .build(tauri::generate_context!())
+        .unwrap();
+    #[allow(deprecated)]
+    app.run_iteration(|_, _| {});
+    let main = tauri::Manager::get_webview_window(&app, "main").unwrap();
+    let other = WebviewWindowBuilder::new(&app, "other", Default::default())
+        .build()
+        .unwrap();
+    let bundled = "tauri://localhost/";
+    let remote = "https://relay.test/mcp";
+    let capability: serde_json::Value =
+        serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    assert_eq!(capability["webviews"], json!(["main"]));
+    assert!(capability.get("windows").is_none());
+    assert!(capability.get("remote").is_none());
+    let release = tauri::Manager::config(&app);
+    let csp = release.app.security.csp.as_ref().unwrap().to_string();
+    assert!(csp.contains("connect-src ipc:"));
+    assert!(csp.contains("frame-src 'none'"));
+    assert!(!csp.contains("http"));
+    assert!(!csp.contains("unsafe-inline"));
+
+    assert!(invoke(&main, bundled, "disconnect").is_ok());
+    for command in [
+        "connect",
+        "connection_status",
+        "disconnect",
+        "forget_connection",
+        "list_pods",
+    ] {
+        for (webview, url) in [(&other, bundled), (&main, remote)] {
+            let error = invoke(webview, url, command).err().expect("IPC denied");
+            assert!(
+                error.as_str().unwrap().contains("not allowed"),
+                "{command}: {error}"
+            );
+        }
+        #[cfg(feature = "custom-protocol")]
+        assert!(invoke(&main, "http://127.0.0.1:1420/", command).is_err());
+    }
+    for command in [
+        "plugin:window|close",
+        "plugin:event|listen",
+        "generic_mcp",
+        "get_token",
+    ] {
+        assert!(invoke(&main, bundled, command).is_err(), "{command}");
+    }
+
+    assert!(navigation_allowed(&bundled.parse().unwrap(), None));
+    for url in [
+        remote,
+        "http://127.0.0.1:1420",
+        "tauri://localhost/unknown",
+        "tauri://localhost/?remote",
+        "tauri://localhost:90/",
+        "file:///tmp/index.html",
+        "about:blank",
+        "data:text/html,remote",
+    ] {
+        assert!(!navigation_allowed(&url.parse().unwrap(), None), "{url}");
+    }
+}

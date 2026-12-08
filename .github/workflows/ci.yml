@@ -37,3 +37,34 @@ jobs:
           cargo test --workspace --locked --doc
       - name: Functional tests
         run: cargo test -p relay-cli --locked --test functional
+
+  desktop:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Load the pinned Rust toolchain
+        run: cargo --version
+      - name: Cache desktop Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Frontend tests and bundle
+        run: |
+          npm ci --prefix apps/desktop
+          npm --prefix apps/desktop test
+          npm --prefix apps/desktop run build
+      - name: Desktop format
+        run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --all --check
+      - name: Build Relay HTTPS fixture
+        run: cargo build --locked -p relay-cli
+      - name: Rust command, transport, and release IPC tests
+        run: |
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib --test transport
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features custom-protocol --test ipc

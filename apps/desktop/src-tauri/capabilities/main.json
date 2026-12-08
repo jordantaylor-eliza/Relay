@@ -1,0 +1,13 @@
+{
+  "identifier": "main",
+  "description": "Relay connection and pod discovery for the bundled main WebView.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": [
+    "allow-connect",
+    "allow-connection-status",
+    "allow-disconnect",
+    "allow-forget-connection",
+    "allow-list-pods"
+  ]
+}
