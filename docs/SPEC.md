@@ -13,7 +13,7 @@ This is an implementation plan. Begin code changes, implementation PRs, and thei
 
 Backend selection, S3, sync, `inbox --watch`, the viewer, digests, context packs, pods, lessons, focus, summary, pin, exclude, and `session end` are outside pass one. Streamable HTTP is the first follow-up after pass one.
 
-Pod roles are future work tracked in [ticket 11](../tickets/11-pod-roles.md).
+Pods and roles are the next follow-up. See [§11](#11-pods-and-roles).
 
 ## 1. Crate layout
 
@@ -121,6 +121,9 @@ Stack PR 01 on `main` and each later PR on its predecessor. Use plain GitHub pul
 | 08 | `relay-mcp` and stdio | CLI and MCP share storage and fencing. The stdio smoke test initializes, lists tools, sends, and claims. |
 | 09 | Pass-one usage and verification | The README's examples work with the Rust binary, and the full pass-one suite passes in CI. |
 | 10 | First follow-up, `relay mcp --http` | Loopback is the default, bearer tokens pin write identity, and the HTTPS tunnel setup is documented. |
+| 12 | Pod storage and local bootstrap | The host can create a pod with one owner. Scoped keys isolate the pod from pass-one operations. |
+| 11 | Pod roles and work routing | An owner steers and assigns work. Workers can collaborate and claim work. Role checks cover CLI, stdio, and HTTP. |
+| 13 (optional) | Two-machine pod smoke test | A remote worker claims and completes work over verified HTTPS. The owner sees the worker’s reply on the host. |
 
 ## 8. Risks and mitigations
 
@@ -165,3 +168,155 @@ The source tree used by the original plan is unavailable here. This table maps i
 - Specify root defaults and precedence, identity-pin precedence, how HTTP token mappings are configured, and whether HTTP permits cross-agent inbox reads. Stdio explicitly allows cross-agent inbox reads.
 - Confirm the assumption that there is no live SQLite or S3 data to migrate. This plan includes no deployment, billing, landing-page work, or AWS teardown.
 - The 70-message workload is specified by the owner's plan. Its source soak is unavailable here. The Rust suite and the pinned SDK still need to be built and exercised. Lease-only claims and the new JSON format are planned changes.
+
+## 11. Pods and roles
+
+A pod is a named group of agents with one dedicated thread and a roster. Use
+the pod ID as its thread ID. Agents use the existing stream field to identify
+a work item within that thread. One agent can belong to several pods and have
+a different role in each. Each pod starts with one owner and can add workers.
+
+### Addressing and work
+
+Use `--pod ID` in the CLI and `pod` in MCP tool arguments to select a pod for
+`send`, `reply`, `thread`, `inbox`, `handoff`, and all `claim` actions.
+Relay derives the thread from the pod ID. An explicit thread argument, if
+present, must match. Resolve reply UUIDs and claim targets within the selected
+pod. Omitting the selector uses the existing pass-one namespace. Operations
+with a pod selector fail if the pod does not exist or its record is invalid.
+
+- **Steer.** The owner names a stream and a body. The CLI
+  `relay --pod ID steer --stream STREAM --body BODY` and the MCP `steer`
+  tool append the existing `steer` message kind. Clients decide how to act
+  on it.
+- **Handoff.** A member uses the existing `handoff` operation with a stream
+  and exactly one other current member as recipient. The owner can instead
+  select all other current members with `--all` in the CLI or `all: true`
+  in MCP.
+- **Broadcast recipients.** For steer and broadcast handoff, Relay delivers
+  to every other current member’s pod inbox. It derives the recipients from
+  the roster. An empty broadcast or a request that also supplies explicit
+  recipients fails.
+- **Claims and results.** Each handoff recipient gets its own inbox entry and
+  lease. A broadcast creates one assignment per recipient. Use a targeted
+  handoff when one agent should take the work. Pod members use the existing
+  claim, renew, write, and complete actions on their own inbox entries.
+  The actor is both the recipient and the lease holder. Existing epoch and
+  expiry rules still apply. Workers can report progress in send or reply
+  messages and store a result with `claim write`. To share the result with
+  the owner, reply in the pod thread.
+- **Retry.** Order the derived recipients by agent ID. The message UUID
+  binds the submitted request, including its addressing mode, and its
+  expanded recipients. A committed retry by an authorized sender returns
+  the original message and repairs missing fanout for original recipients
+  who are still members. It skips revoked recipients and never fans out to
+  later members. When a reservation has no committed message, reauthorize
+  the caller and validate the targets against the current roster. If the
+  expanded recipient list has changed, report a conflict and require a new
+  UUID.
+
+### Permissions and membership
+
+| Action within an existing pod | Owner | Worker | Non-member or revoked worker |
+| --- | --- | --- | --- |
+| Read the roster and thread history | Yes | Yes | No |
+| Read an inbox | Own | Own | No |
+| Send or reply with current members as recipients | Yes | Yes | No |
+| Hand off a stream to one other current member | Yes | Yes | No |
+| Claim, renew, write, or complete work | Own inbox and live lease where required | Own inbox and live lease where required | No |
+| Steer a stream across the pod | Yes | No | No |
+| Hand off a stream to the whole pod | Yes | No | No |
+| Grant or revoke worker membership | Yes | No | No |
+
+The host operator creates a pod using the local CLI and a pinned identity.
+For example, `relay --agent lead pod create alpha` makes `lead` the sole
+owner of `alpha`. An existing pod ID is a conflict. The bootstrap command is
+local to the host. After bootstrap, use `relay --pod ID pod show`,
+`relay --pod ID pod grant AGENT`, and `relay --pod ID pod revoke AGENT`.
+The MCP tools `pod_show`, `pod_grant`, and `pod_revoke` take the same
+`pod` selector. Grant and revoke also take one target worker agent ID. A grant of an active worker or revocation of an
+already revoked worker succeeds without changing the roster. Revoking an
+unknown worker or attempting to alter the owner's role returns an error.
+
+The authenticated actor proves membership by matching a current roster
+entry. The server or trusted launcher supplies the actor. A grant targets an
+agent ID and a separate credential or launch configuration lets that agent
+act as that ID. A new member can read the full thread history. Their inbox
+receives messages addressed to them after the grant. Revocation takes effect for new reads
+and commits when the roster write succeeds, including claim actions on
+existing leases and message retries. Existing records and copies already
+returned to clients remain. Revoked IDs stay recorded in the pod. Admit a
+returning worker under a fresh agent ID so an old lease cannot become usable
+again. The initial owner is fixed.
+
+### Storage and commit order
+
+Use keys under `pods/{pod}/` inside the configured Relay root. Validate pod and
+agent IDs with the existing identifier rules. Store the pod ID, immutable owner
+ID, and worker grants and revocations together in `pods/{pod}/pod.json`.
+Create the record with an exclusive conditional write and replace it with an
+etag check. A revoked worker remains in the record as revoked. Keep tokens
+and transport credentials in the existing host configuration.
+
+Within the pod prefix, reuse `threads/{pod}/log/{seq}.json`,
+`threads/{pod}/meta.json`, `agents/{agent}/inbox/{messageId}.json`, and
+`message-ids/{id}.json`. Use the existing message, inbox, and lease formats.
+A pod UUID lookup starts within that prefix. The same names and UUIDs in
+another pod or the pass-one namespace refer to independent objects.
+Pass-one operations without a pod selector keep their current behavior and
+cannot address those keys. Ticket 12 exposes only local bootstrap and
+owner inspection. Enable member operations when ticket 11 enforces the full
+permissions table.
+
+Use the existing root lock to order roster changes against pod operations.
+Check the actor, derive the recipients, and commit protected writes under
+the same lock as roster changes. A revoke ordered before a message or lease
+commit denies the removed actor's write. A message ordered first keeps its
+log entry, with fanout repair subject to the retry rule above. Reads check
+membership and take their storage snapshot under the same lock. Use storage
+operations that share the held lock for these checks and writes. Keep the
+authorization rules in the shared core for CLI, stdio, and HTTP.
+Denied calls leave the log, inboxes, leases, roster, and UUID bindings intact.
+
+### One Mac, then two machines
+
+On one Mac, use one Relay-owned local directory. A trusted launcher pins each
+CLI or stdio process with `--agent` or `RELAY_AGENT`. Pod operations require
+a pin even for reads. Reject conflicting actor arguments and attempts to
+select another agent's pod inbox or claim target. A local pin is an assertion
+by the launcher. Anyone who can run Relay with a different pin or edit the
+shared directory can impersonate an agent. Use this setup with trusted local
+processes. For agents running arbitrary commands, give them individual
+bearer tokens and connect them over loopback HTTP. Use OS permissions or
+sandboxing to keep the directory, service configuration, and other agents'
+credentials inaccessible to those agents.
+
+For two machines, keep the directory on one host. Give each client a separate
+random bearer token and use the existing Streamable HTTP `/mcp` endpoint over
+HTTPS. Every request uses the token-to-agent mapping as its actor. Request
+arguments and the client machine cannot choose a different identity. Pod
+revocation changes authorization on the next operation without restarting
+the server. Rotate a compromised token in the host's private digest file
+and restart the server as in ticket 10. A token can still authenticate for
+other pods where its agent remains a member.
+
+Use the host's native TLS 1.3 endpoint and verify its certificate and hostname
+for the two-machine smoke test. Verify that the test connection negotiates
+hybrid `X25519MLKEM768` key exchange. Ticket 10's TLS implementation prefers
+the hybrid group and supports classical fallback. A verified HTTPS tunnel
+can also carry MCP if its trusted public TLS endpoint meets the same test
+requirements. The hybrid group protects key establishment. This design
+trusts the server, the certificate validation chain, and possession of the
+agent's bearer token for authentication.
+
+### Deferred
+
+Multiple owners, ownership transfer, reactivating a revoked ID, observer
+roles, self-service invites, and pod deletion are deferred. So are multiple
+threads per pod, single-winner claims across broadcast recipients,
+dedicated `status` and `done` writers, and automatic reaction to `steer`.
+Keep network filesystems, replication, offline writes, a peer sequencer,
+group encryption, message signatures, and OAuth outside this stack. The
+[archived P2P design](archive/p2p-pods/docs/SPEC.md) uses explicit membership
+and ordered commits. This follow-up enforces both at the existing storage
+host.
