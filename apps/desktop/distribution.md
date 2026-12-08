@@ -47,8 +47,41 @@ Substitute the server's bind IP and actual DNS name. Enter
 Native TLS uses TLS 1.3 and prefers hybrid `X25519MLKEM768` with a verified
 classical fallback. [Relay native TLS setup](../../README.md#native-tls)
 
+## Run the desktop app locally
+
+On macOS 14 or later, install the Xcode Command Line Tools, Rust through
+rustup, and Node.js 24 with npm. From the repository root, run:
+
+```sh
+scripts/dev-desktop.sh --copy-owner-token
+```
+
+Approve the macOS prompt to trust the fixture CA for localhost HTTPS. The
+launcher prints `https://localhost:18443/mcp` and starts Tauri dev. Use
+`--packaged` to open a locally built unsigned Relay.app instead. Enter the
+printed endpoint and paste the token into Relay, then clear the clipboard
+with `pbcopy </dev/null`. You can omit `--copy-owner-token` and run
+`scripts/dev-desktop.sh copy-owner-token` when you're ready to paste.
+To connect as the worker, use `pbcopy < .relay-dev/fixture/dev-worker.token`
+and enter that token for the same endpoint. Relay saves one connection in
+Keychain, so connecting to the fixture can replace a previously saved connection.
+
+The fixture binds to `127.0.0.1` on port `18443`. It seeds `relay` and
+its `frontend`, `backend`, and `outcome-a` subpods with demo messages and
+two one-day claims in the owner's Tasks. Repeat launches reuse the private
+`.relay-dev/` directory and its one-year certificates. If the certificates
+expire or you want fresh demo data, clean the fixture and start again.
+
+Quit Relay or press Control-C in the Tauri dev terminal to close the app.
+Run `scripts/dev-desktop.sh stop` to stop the HTTPS listener and keep the
+fixture. To remove it, first use **Settings → Forget connection** in the app
+if it has saved the fixture token, then quit Relay and run
+`scripts/dev-desktop.sh clean`. Approve macOS authorization to remove the
+CA from your login Keychain. Cleaning deletes the local demo data and tokens.
+
 ### Run a local HTTPS fixture on one Mac
 
+The manual setup below remains available for the release smoke procedure.
 Use a fresh root and OpenSSL 3.5 or later. Keep this shell open for the smoke.
 The fixture uses a two-day local CA and a certificate for `localhost`.
 
