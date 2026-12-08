@@ -176,30 +176,43 @@ rm -rf "$relay_private"
 
 ## Enable signed releases
 
-In GitHub **Settings → Environments**, configure `release`. Add at least one
-**Required reviewer**, disallow administrator bypass, and restrict
-deployment branches to `main`. Enable **Prevent self-review** when another
-reviewer is available. The workflow fails before signing if it cannot verify
-that the reviewer rule exists. The private repository needs a GitHub plan that
-supports environment required reviewers. [GitHub environment protections](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+As `jordantaylor-eliza`, open the Relay repository's **Settings → Environments
+→ New environment**, name it `release`, and choose **Configure environment**.
+Under **Deployment branches and tags**, choose **Selected branches and tags**
+and add a **Branch** rule for `main`. Set this rule before adding secrets.
+Limit write access to `main` to people you trust to change release workflows.
+Workflows on that branch can request the environment. Private repositories
+need GitHub Pro, Team, or Enterprise for deployment branch rules and
+environment secrets.
+[GitHub environment setup](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 
-Create these six secrets in the **release environment**.
+Use **Add secret** under **Environment secrets** to add these six values.
+Store them only in `release`.
 
 | Secret | How to create it |
 | --- | --- |
-| `APPLE_CERTIFICATE` | Create a **Developer ID Application** certificate using the Apple Developer account and a Mac that holds the matching private key. Import the certificate into Keychain Access, select the identity under **My Certificates**, and export the certificate and private key as a password-protected `.p12`. Pipe `base64 -i DeveloperIDApplication.p12` into `gh secret set APPLE_CERTIFICATE --env release` from the Relay checkout. [Create a Developer ID certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) |
+| `APPLE_CERTIFICATE` | Create a **Developer ID Application** certificate using the Apple Developer account and a Mac that holds the matching private key. Import the certificate into Keychain Access, select the identity under **My Certificates**, and export the certificate and private key as a password-protected `.p12`. Store the Base64-encoded file by running `base64 -i DeveloperIDApplication.p12 \| gh secret set APPLE_CERTIFICATE --env release -R jordantaylor-eliza/Relay`. [Create a Developer ID certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) |
 | `APPLE_CERTIFICATE_PASSWORD` | Use the password chosen when exporting the `.p12`. |
 | `APPLE_TEAM_ID` | Copy the ten-character **Team ID** from **Membership details** in the Apple Developer account. [Find the Team ID](https://developer.apple.com/help/account/manage-your-team/locate-your-team-id/) |
 | `APPLE_API_KEY` | In App Store Connect **Users and Access → Integrations → App Store Connect API**, create a **Team Key** with the Developer role and copy its Key ID. [Apple team API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api) |
 | `APPLE_API_ISSUER` | Copy the Issuer ID above the App Store Connect team keys table. |
-| `APPLE_API_KEY_P8` | Download the team API key once and store the full `.p8` file contents, including the header and footer. |
+| `APPLE_API_KEY_P8` | Download the team API key once and store the full `.p8` file contents, including the header and footer. To upload the file directly, run `gh secret set APPLE_API_KEY_P8 --env release -R jordantaylor-eliza/Relay < AuthKey_KEY_ID.p8`, substituting your downloaded filename. |
 
-After the workflow reaches `main`, choose **Actions → macOS release → Run
-workflow** on `main` and approve its deployment through GitHub. The job
-signs the universal app with the hardened runtime, signs and notarizes the
-DMG, staples it, and checks both slices, the signature, Gatekeeper
-assessment, and the staple. Download `relay-macos-universal-signed` from the
-successful run. Run the packaged smoke before distributing the DMG to the
-team. If Apple rejects the submission, inspect the notarization history and
-submission log with `xcrun notarytool history` and `xcrun notarytool log` using
-your team credentials. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+After the workflow reaches `main`, sign in as `jordantaylor-eliza` and choose
+**Actions → macOS release → Run workflow** with `main` selected. The workflow
+requires both the original actor and the triggering actor to be
+`jordantaylor-eliza` before it reads the release secrets. You can also
+dispatch from GitHub CLI while signed in as the owner.
+
+```sh
+gh workflow run macos-release.yml -R jordantaylor-eliza/Relay --ref main
+```
+
+A successful run uploads `relay-macos-universal-signed` containing
+`Relay-macos-universal.dmg`, a signed, notarized, and stapled universal DMG.
+The job verifies the Apple Silicon and Intel slices, hardened runtime, code
+signatures, Gatekeeper assessments, and staple before upload. Download the
+artifact and run the packaged smoke before distributing it to the team. If
+Apple rejects the submission, inspect the notarization history and submission
+log with `xcrun notarytool history` and `xcrun notarytool log` using your team
+credentials. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)

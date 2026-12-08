@@ -5,7 +5,9 @@ on:
 
 permissions:
   contents: read
-  actions: read
+
+env:
+  RELEASE_OWNER_LOGIN: jordantaylor-eliza
 
 jobs:
   release:
@@ -17,13 +19,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Require release reviewer protection
+      - name: Require repository owner
         env:
-          GH_TOKEN: ${{ github.token }}
+          RUN_ACTOR: ${{ github.actor }}
+          RUN_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: |
-          if ! gh api "repos/$GITHUB_REPOSITORY/environments/release" |
-            jq -e 'any(.protection_rules[]?; .type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null; then
-            echo "::error::Configure Required reviewers on the release environment before signing. See the Relay desktop release setup."
+          if [[ -z "$RELEASE_OWNER_LOGIN" || "$RUN_ACTOR" != "$RELEASE_OWNER_LOGIN" ||
+                "$RUN_TRIGGERING_ACTOR" != "$RELEASE_OWNER_LOGIN" ]]; then
+            echo "::error::Only the repository owner may dispatch or rerun this release."
             exit 1
           fi
       - name: Require release secrets
