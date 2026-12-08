@@ -136,6 +136,7 @@ describe("Refresh and access changes", () => {
     await showApp();
     await click(childButton);
     fireEvent(window, new Event("blur"));
+    expect(screen.getByLabelText("Message").matches(":disabled")).toBe(true);
     await advance(30_000);
     expect(calls("list_pods")).toHaveLength(1);
     visibility.mockReturnValue("hidden");
@@ -145,6 +146,7 @@ describe("Refresh and access changes", () => {
     visibility.mockReturnValue("visible");
     await act(async () => { fireEvent(document, new Event("visibilitychange")); });
     expect(calls("read_thread")).toHaveLength(2);
+    expect(screen.getByLabelText("Message").matches(":disabled")).toBe(false);
     fireEvent(window, new Event("blur"));
     await act(async () => { fireEvent(window, new Event("focus")); });
     expect(calls("read_thread")).toHaveLength(3);
@@ -390,7 +392,7 @@ describe("Draft recovery and scope changes", () => {
     await sendDraft();
 
     expect(screen.getByRole("alert", { name: "" }).textContent).not.toContain("Private draft");
-    const draft = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    const draft = screen.getByLabelText<HTMLInputElement>("Message");
     expect(draft.value).toBe("Private draft");
     expect(draft.matches(":disabled")).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Retry write" }).disabled).toBe(true);
@@ -399,7 +401,7 @@ describe("Draft recovery and scope changes", () => {
     await click("Retry write");
     expect(calls("send")).toHaveLength(2);
     expect(calls("send")[1]).toEqual(calls("send")[0]);
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("");
   });
 
   test("discards a pending draft when switching pods and when replacing credentials", async () => {
@@ -415,7 +417,7 @@ describe("Draft recovery and scope changes", () => {
     await click("#other");
     await click(childButton);
     expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("");
 
     await sendDraft();
     await click("Settings");
@@ -423,7 +425,7 @@ describe("Draft recovery and scope changes", () => {
     await click(childButton);
     expect(region("Pods").getByText("worker-2")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("");
     expect(calls("send")).toHaveLength(2);
   });
   test("clears a revoked member's view immediately when Relay refuses a write", async () => {
@@ -487,7 +489,7 @@ describe("Desktop workspace navigation", () => {
     expect(screen.getByLabelText("Appearance")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Forget connection" })).toBeTruthy();
     await click(childButton);
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("draft");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("draft");
   });
 
   test("reports live polling, stale cached views, and an offline pod until refresh succeeds", async () => {
@@ -547,18 +549,20 @@ describe("Desktop workspace navigation", () => {
 
 // Ticket 27 AC 2, UI
 test("Channel groups and unread cursors", async () => {
-  const high = { ...event, id: "m3", seq: "18446744073709551614" };
-  const highest = { ...event, id: "m4", seq: "18446744073709551615" };
+  const high = { ...event, id: "m3", seq: "18446744073709551613" };
+  const newer = { ...event, id: "m4", seq: "18446744073709551614" };
   const parent = { id: "root", role: "owner", purpose: null } satisfies PodList["pods"][number];
   let head = message.seq;
   let showParent = false;
+  let allowed = true;
   const discover = (): PodList => ({
-    ...listing, pods: [listing.pods[0], { ...listing.pods[1], head }, ...(showParent ? [parent] : [])],
+    ...listing,
+    pods: [listing.pods[0], ...(allowed ? [{ ...listing.pods[1], head }] : []), ...(showParent ? [parent] : [])],
   });
   stub({
     connection_status: () => ({ ...session, listing: discover() }),
     list_pods: discover,
-    read_thread: (args) => args && "after" in args && args.after ? [highest] : [message, high],
+    read_thread: (args) => args && "after" in args && args.after ? [newer] : [message, high],
   });
   await showApp();
   const channel = () => screen.getByRole("button", { name: childButton });
@@ -578,12 +582,22 @@ test("Channel groups and unread cursors", async () => {
   Object.defineProperties(area, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
   area.scrollTop = 10;
   fireEvent.scroll(area);
-  head = highest.seq;
+  head = newer.seq;
   await advance(5_000);
   expect(marker()).toBe("unread-description");
   expect(area.scrollTop).toBe(10);
   area.scrollTop = 200;
   fireEvent.scroll(area);
+  expect(marker()).toBeNull();
+  await click("#other");
+  head = "18446744073709551615";
+  await click("Refresh");
+  expect(marker()).toBe("unread-description");
+  allowed = false;
+  await click("Refresh");
+  expect(screen.queryByRole("button", { name: childButton })).toBeNull();
+  allowed = true;
+  await click("Refresh");
   expect(marker()).toBeNull();
 });
 
@@ -606,7 +620,8 @@ test("IRC scrollback and membership notices", async () => {
   expect(scrollback.getAllByText("owner-1")).toHaveLength(2);
   const time = history.querySelector("time");
   expect(time?.getAttribute("datetime")).toBe(message.timestamp);
-  expect(time?.textContent).toMatch(/^\d\d:\d\d$/);
+  const local = new Date(message.timestamp);
+  expect(time?.textContent).toBe([local.getHours(), local.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":"));
   expect(scrollback.queryByText("departing joined")).toBeNull();
   Object.defineProperties(history, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
   history.scrollTop = 30;
