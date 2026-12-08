@@ -1,10 +1,12 @@
 //! Append and read Relay messages and manage inbox leases through conditional storage.
 
 mod claims;
+mod pods;
 
 pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
+pub use pods::{PodData, PodId, PodPurpose, PodRecord, PodView, PodWorker, WorkerState};
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use relay_schema::{Identifier, InboxEntry, Message, MessageContent, ThreadMeta, ValidationError};
 use relay_storage::{GetResult, PutCondition, Storage, StorageError};
@@ -26,6 +28,12 @@ pub enum Error {
     IdConflict(Uuid),
     #[error("inconsistent stored record at {0}")]
     InconsistentRecord(String),
+    #[error("pod already exists")]
+    PodAlreadyExists,
+    #[error("pod does not exist")]
+    PodNotFound,
+    #[error("pod access denied")]
+    PodAccessDenied,
     #[error("invalid JSON record at {key}: {source}")]
     RecordJson {
         key: String,
@@ -104,7 +112,7 @@ impl AppendIntent {
 
 pub struct Relay<S> {
     storage: S,
-    now: Box<dyn Fn() -> UtcDateTime + Send + Sync>,
+    now: Arc<dyn Fn() -> UtcDateTime + Send + Sync>,
 }
 
 impl<S: Storage> Relay<S> {
@@ -116,7 +124,7 @@ impl<S: Storage> Relay<S> {
     pub fn with_clock(storage: S, now: impl Fn() -> UtcDateTime + Send + Sync + 'static) -> Self {
         Self {
             storage,
-            now: Box::new(now),
+            now: Arc::new(now),
         }
     }
 

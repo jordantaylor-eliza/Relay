@@ -140,6 +140,12 @@ fn send_args() -> Value {
     json!({"thread": "work", "from": "alice", "to": ["bob"], "id": ID, "body": "First message"})
 }
 
+pub(super) fn assert_pod_scope(root: &Path) {
+    let mut client = Client::start(root, Some("alice"), None);
+    super::pods::probe_mcp_pod_scope(|name, args| client.tool(name, args));
+    client.finish();
+}
+
 // Ticket 08 AC 1, functional
 #[test]
 fn stdio_initializes_lists_tools_sends_and_claims() {

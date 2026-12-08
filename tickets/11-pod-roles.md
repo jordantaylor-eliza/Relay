@@ -8,6 +8,13 @@
 
 **Spec:** [Pods and roles](../docs/SPEC.md#11-pods-and-roles)
 
+**Open decision.** Decide whether a parent owner has implicit authority in
+subpods. The recommended default lets the parent owner act as an owner in
+every subpod, including steering and roster management. Subpod owners and
+workers receive no rights in the parent or sibling subpods from a subpod role.
+Membership is not inherited. Ticket 12 records the pinned creator as the
+owner of each successfully created subpod.
+
 - [ ] Require a trusted CLI or stdio pin, or the existing HTTP token mapping, for every exposed pod operation. Reject spoofed actor, thread, and inbox arguments. Outsiders and revoked workers cannot access the pod even with a valid token. Ordinary reads and writes retain their pass-one behavior.
 - [ ] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages addressed to them.
 - [ ] Current members can send and reply within the pod and hand off a stream to one other member. Both roles can read their own inbox and use claim, renew, write, and complete there. Existing lease epoch rules apply.

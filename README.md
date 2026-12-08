@@ -49,6 +49,34 @@ export RELAY_ROOT="$relay_demo/storage"
 export RELAY_AGENT=sender
 ```
 
+## Create and inspect local pods
+
+A trusted launcher pins the identity for pod commands. Anyone who can
+choose another identity or edit the storage directory can impersonate an
+agent. Use local pod commands with trusted processes.
+
+Create a top-level pod and three optional subpods for work lanes. Run the
+example in a subshell so the identity in the rest of the walkthrough stays
+the same.
+
+```sh
+(
+  export RELAY_AGENT=lead
+  relay pod create relay
+  relay pod create relay/frontend --purpose 'Lane: frontend'
+  relay pod create relay/backend
+  relay pod create relay/infrastructure
+  relay --pod relay pod show
+  relay --pod relay/frontend pod show
+)
+```
+
+Outcomes use the same naming rules. For example, the owner could create
+`relay/outcome-a` with `--purpose 'Outcome: ship billing'` and
+`relay/outcome-b` with the purpose omitted. Purpose is optional descriptive
+text. Each subpod has independent storage and its own roster. Pod commands
+currently support local creation and owner inspection.
+
 ## Send, read, reply, and hand off
 
 Send a message and save its UUID for the reply and claim. Read the recipient's

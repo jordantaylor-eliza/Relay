@@ -7,15 +7,228 @@ use std::{
     time::Instant,
 };
 
-use relay_core::{Error, OutgoingMessage, Relay};
+use relay_core::{Error, OutgoingMessage, PodId, Relay};
 use relay_schema::{Identifier, InboxEntry, Lease, Message, MessageContent, ThreadMeta};
-use relay_storage::{GetResult, LocalDirStorage, PutCondition, Storage};
+use relay_storage::{GetResult, LocalDirStorage, PutCondition, Storage, StorageError};
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use time::{SignedDuration, UtcDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 const META: &str = "threads/demo/meta.json";
 const FIRST: &str = "threads/demo/log/00000000000000000000.json";
+
+// Ticket 12 AC 3 and AC 6, integration
+#[test]
+fn pod_storage_isolates_scopes() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let storage = LocalDirStorage::new(root.path()).unwrap();
+    let owner = id("sender");
+    let recipient = id("worker");
+    let uuid = Uuid::new_v4();
+    let scopes = [
+        ("work", "pods/work"),
+        ("work/work", "pods/work/subpods/work"),
+        ("work/front", "pods/work/subpods/front"),
+        ("work/Front", "pods/work/subpods/Front"),
+        ("front", "pods/front"),
+    ];
+
+    for (name, prefix) in scopes {
+        let pod: PodId = name.parse().unwrap();
+        relay.create_pod(&pod, &owner, None).unwrap();
+        let record_key = format!("{prefix}/pod.json");
+        let mut record: Value = read(&storage, &record_key);
+        let worker = name.replace('/', "_");
+        record["workers"] = json!([{"agent":worker,"state":"active"}]);
+        replace_record(&storage, &record_key, &record);
+        let message = relay
+            .with_pod_data(&pod, &owner, |scoped, thread| {
+                let lock = fs::File::open(root.path().join(".relay-lock")).unwrap();
+                assert!(matches!(
+                    lock.try_lock_shared(),
+                    Err(fs::TryLockError::WouldBlock)
+                ));
+                assert!(scoped.thread(thread, None)?.is_empty());
+                assert!(scoped.inbox(&recipient)?.is_empty());
+                assert!(matches!(
+                    scoped.reply(uuid, outgoing(&[], "wrong scope")),
+                    Err(Error::ParentNotFound(_))
+                ));
+                assert!(matches!(
+                    scoped.claim(&recipient, uuid, &owner, None),
+                    Err(Error::InboxEntryNotFound(_))
+                ));
+                let mut request = outgoing(&["worker"], name);
+                request.id = uuid;
+                let message = scoped.send(thread, request)?;
+                assert_eq!(message.seq, 0);
+                assert_eq!(scoped.thread(thread, None)?, vec![message.clone()]);
+                assert_eq!(scoped.inbox(&recipient)?[0].message, message);
+                let holder = id(&format!("holder_{}", name.replace('/', "_")));
+                let lease = scoped.claim(&recipient, uuid, &holder, None)?;
+                assert_eq!(lease.epoch.get(), 1);
+                scoped.claim_write(&recipient, uuid, &holder, lease.epoch, name)?;
+                assert!(scoped.thread(&id("wrong-thread"), None).is_err());
+                Ok(message)
+            })
+            .unwrap();
+        let record: Value = read(&storage, &format!("{prefix}/pod.json"));
+        assert_eq!(record["id"], name);
+        let thread = name.rsplit('/').next().unwrap();
+        let committed: Message = read(
+            &storage,
+            &format!("{prefix}/threads/{thread}/log/{:020}.json", 0),
+        );
+        assert_eq!(committed, message);
+        let meta: ThreadMeta = read(&storage, &format!("{prefix}/threads/{thread}/meta.json"));
+        assert_eq!(meta.thread, message.thread);
+        let binding: Value = read(&storage, &format!("{prefix}/message-ids/{uuid}.json"));
+        assert_eq!(binding["content"]["body"], name);
+    }
+
+    for (name, _) in scopes {
+        let pod = name.parse().unwrap();
+        let view = relay.show_pod(&pod, &owner).unwrap();
+        if name == "work" {
+            let names: Vec<_> = view.subpods.iter().map(ToString::to_string).collect();
+            assert_eq!(names, ["work/Front", "work/front", "work/work"]);
+        }
+        assert_eq!(view.record.workers.len(), 1);
+        let worker = id(&name.replace('/', "_"));
+        assert_eq!(view.record.workers[0].agent, worker);
+        assert!(matches!(
+            relay.with_pod_data(&pod, &worker, |_, _| Ok(())),
+            Err(Error::PodAccessDenied)
+        ));
+        relay
+            .with_pod_data(&pod, &owner, |scoped, thread| {
+                assert_eq!(
+                    scoped.thread(thread, None)?[0].content,
+                    MessageContent::Send { body: name.into() }
+                );
+                let inbox = scoped.inbox(&recipient)?;
+                assert_eq!(inbox.len(), 1);
+                assert_eq!(inbox[0].claim_result.as_ref().unwrap().body, name);
+                assert_eq!(scoped.reply(uuid, outgoing(&[], "reply"))?.seq, 1);
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert!(relay.thread(&id("work"), None).unwrap().is_empty());
+    assert!(relay.thread(&id("front"), None).unwrap().is_empty());
+    assert!(relay.inbox(&recipient).unwrap().is_empty());
+    assert!(matches!(
+        relay.reply(uuid, outgoing(&[], "reply")),
+        Err(Error::ParentNotFound(_))
+    ));
+    assert!(matches!(
+        relay.claim(&recipient, uuid, &owner, None),
+        Err(Error::InboxEntryNotFound(_))
+    ));
+    let mut request = outgoing(&["worker"], "ordinary");
+    request.id = uuid;
+    assert_eq!(relay.send(&id("work"), request).unwrap().seq, 0);
+}
+
+// Ticket 12 AC 3, integration
+#[test]
+#[cfg(unix)]
+fn pod_storage_rejects_unsafe_paths() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let owner = id("owner");
+    let pod = "relay".parse().unwrap();
+    relay.create_pod(&pod, &owner, None).unwrap();
+
+    let parent = root.path().join("pods/relay");
+    symlink(outside.path(), parent.join("threads")).unwrap();
+    assert!(matches!(
+        relay.with_pod_data(&pod, &owner, |scoped, thread| scoped.thread(thread, None)),
+        Err(Error::Storage(StorageError::UnsafePath(_)))
+    ));
+    symlink(outside.path(), parent.join("subpods")).unwrap();
+    let subpod = "relay/front".parse().unwrap();
+    assert!(matches!(
+        relay.create_pod(&subpod, &owner, None),
+        Err(Error::Storage(StorageError::UnsafePath(_)))
+    ));
+    assert!(matches!(
+        relay.show_pod(&pod, &owner),
+        Err(Error::Storage(StorageError::UnsafePath(_)))
+    ));
+    fs::remove_file(parent.join("subpods")).unwrap();
+    fs::create_dir(parent.join("subpods")).unwrap();
+    symlink(outside.path(), parent.join("subpods/front")).unwrap();
+    assert!(matches!(
+        relay.create_pod(&subpod, &owner, None),
+        Err(Error::Storage(StorageError::UnsafePath(_)))
+    ));
+    assert!(matches!(
+        relay.show_pod(&pod, &owner),
+        Err(Error::Storage(StorageError::UnsafePath(_)))
+    ));
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+// Ticket 12 AC 6, integration
+#[test]
+fn subpod_storage_fails_closed_on_inconsistent_records() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let storage = LocalDirStorage::new(root.path()).unwrap();
+    let owner = id("owner");
+    let parent = "work".parse().unwrap();
+    let child = "work/front".parse().unwrap();
+    let child_key = "pods/work/subpods/front/pod.json";
+
+    relay.create_pod(&parent, &owner, None).unwrap();
+    relay.create_pod(&child, &owner, None).unwrap();
+    let valid: Value = read(&storage, child_key);
+    for corrupt in [
+        json!({"id":"other/front","parent":"other","owner":"owner","workers":[]}),
+        json!({"id":"work/front","parent":"other","owner":"owner","workers":[]}),
+        json!({"id":"work/front","parent":"work","owner":"other","workers":[]}),
+        json!({"id":"work/front","parent":"work/front","owner":"owner","workers":[]}),
+        json!({"id":"work/front","parent":"work","owner":"owner","workers":["unknown"]}),
+    ] {
+        replace_record(&storage, child_key, &corrupt);
+        assert!(relay.show_pod(&parent, &owner).is_err());
+        assert!(relay.show_pod(&child, &owner).is_err());
+        assert!(relay.with_pod_data(&child, &owner, |_, _| Ok(())).is_err());
+        assert_eq!(read::<Value>(&storage, child_key), corrupt);
+    }
+    replace_record(&storage, child_key, &valid);
+    replace_record(
+        &storage,
+        "pods/work/pod.json",
+        &json!({"id":"wrong","owner":"owner","workers":[]}),
+    );
+    assert!(relay.show_pod(&child, &owner).is_err());
+    assert!(
+        relay
+            .create_pod(&"work/back".parse().unwrap(), &owner, None)
+            .is_err()
+    );
+    assert_eq!(read::<Value>(&storage, child_key), valid);
+}
+
+fn replace_record(storage: &LocalDirStorage, key: &str, value: &Value) {
+    let GetResult::Found(prior) = storage.get(key, None).unwrap() else {
+        panic!("missing {key}");
+    };
+    storage
+        .put(
+            key,
+            &serde_json::to_vec(value).unwrap(),
+            PutCondition::IfMatch(&prior.etag),
+        )
+        .unwrap();
+}
 
 fn id(value: &str) -> Identifier {
     value.parse().unwrap()

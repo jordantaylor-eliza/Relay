@@ -8,6 +8,8 @@ use tempfile::tempdir;
 mod http;
 #[path = "functional/mcp.rs"]
 mod mcp;
+#[path = "functional/pods.rs"]
+mod pods;
 
 const ID: &str = "89f9a840-9ab3-42fd-a6c4-48c82d919977";
 const SECOND_ID: &str = "a296d943-bcc5-4410-979c-a9bb9a845df1";

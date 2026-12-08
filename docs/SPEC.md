@@ -171,19 +171,35 @@ The source tree used by the original plan is unavailable here. This table maps i
 
 ## 11. Pods and roles
 
-A pod is a named group of agents with one dedicated thread and a roster. Use
-the pod ID as its thread ID. Agents use the existing stream field to identify
-a work item within that thread. One agent can belong to several pods and have
-a different role in each. Each pod starts with one owner and can add workers.
+A pod is a named group of agents with one dedicated thread and a roster.
+Agents use the existing stream field to identify a work item within that
+thread. One agent can belong to several pods and have a different role in
+each. Each pod starts with one owner and can add workers.
+
+Subpods are optional. Each has its own thread, roster, inboxes, claims, and
+UUID bindings. Address a top-level pod as `NAME` and a subpod as
+`PARENT/CHILD`. Each component follows the existing identifier rules and
+child names are unique within their parent. The two-level limit makes every
+parent a top-level pod. The thread ID within each scope is the final name
+component.
+
+Teams can use subpods as lanes such as `relay/frontend`, `relay/backend`, and
+`relay/infrastructure`, or for outcomes such as `relay/outcome-a` and
+`relay/outcome-b`. A pod at either level can have an optional purpose,
+such as `Lane: frontend` or `Outcome: ship billing`. Relay treats purpose
+as descriptive text and applies the same behavior to every pod. Purpose is
+set at creation and must contain 1–256 UTF-8 bytes with a non-whitespace
+character and no control characters.
 
 ### Addressing and work
 
 Use `--pod ID` in the CLI and `pod` in MCP tool arguments to select a pod for
 `send`, `reply`, `thread`, `inbox`, `handoff`, and all `claim` actions.
-Relay derives the thread from the pod ID. An explicit thread argument, if
-present, must match. Resolve reply UUIDs and claim targets within the selected
-pod. Omitting the selector uses the existing pass-one namespace. Operations
-with a pod selector fail if the pod does not exist or its record is invalid.
+Relay derives the thread from the pod's final name component. An explicit
+thread argument, if present, must match. Resolve reply UUIDs and claim targets
+within the selected pod. Omitting the selector uses the existing pass-one
+namespace. Operations with a pod selector fail if the pod does not exist or
+its record is invalid.
 
 - **Steer.** The owner names a stream and a body. The CLI
   `relay --pod ID steer --stream STREAM --body BODY` and the MCP `steer`
@@ -231,12 +247,18 @@ with a pod selector fail if the pod does not exist or its record is invalid.
 The host operator creates a pod using the local CLI and a pinned identity.
 For example, `relay --agent lead pod create alpha` makes `lead` the sole
 owner of `alpha`. An existing pod ID is a conflict. The bootstrap command is
-local to the host. After bootstrap, use `relay --pod ID pod show`,
-`relay --pod ID pod grant AGENT`, and `relay --pod ID pod revoke AGENT`.
-The MCP tools `pod_show`, `pod_grant`, and `pod_revoke` take the same
-`pod` selector. Grant and revoke also take one target worker agent ID. A grant of an active worker or revocation of an
-already revoked worker succeeds without changing the roster. Revoking an
-unknown worker or attempting to alter the owner's role returns an error.
+local to the host. The recorded owner of an existing top-level pod can
+create a subpod using `relay --agent lead pod create alpha/child`. This
+records the pinned creator as the child's owner. Add `--purpose TEXT` to
+either form to describe the pod. `relay --pod ID pod show` includes the
+purpose when present and lists immediate subpod IDs.
+
+Ticket 11 adds `relay --pod ID pod grant AGENT` and
+`relay --pod ID pod revoke AGENT` and the MCP tools `pod_show`, `pod_grant`,
+and `pod_revoke`, which take the same `pod` selector. Grant and revoke also
+take one target worker agent ID. A grant of an active worker or revocation
+of an already revoked worker succeeds without changing the roster. Revoking
+an unknown worker or attempting to alter the owner's role returns an error.
 
 The authenticated actor proves membership by matching a current roster
 entry. The server or trusted launcher supplies the actor. A grant targets an
@@ -249,24 +271,32 @@ returned to clients remain. Revoked IDs stay recorded in the pod. Admit a
 returning worker under a fresh agent ID so an old lease cannot become usable
 again. The initial owner is fixed.
 
+**Open decision for ticket 11.** Decide whether a parent owner has implicit
+authority in subpods. The recommended default lets the parent owner act as
+an owner in every subpod, including steering and roster management.
+Subpod owners and workers receive no rights in the parent or sibling
+subpods from a subpod role. Membership is not inherited.
+
 ### Storage and commit order
 
-Use keys under `pods/{pod}/` inside the configured Relay root. Validate pod and
-agent IDs with the existing identifier rules. Store the pod ID, immutable owner
-ID, and worker grants and revocations together in `pods/{pod}/pod.json`.
-Create the record with an exclusive conditional write and replace it with an
-etag check. A revoked worker remains in the record as revoked. Keep tokens
-and transport credentials in the existing host configuration.
+Use `pods/{name}/` for a top-level pod and
+`pods/{parent}/subpods/{name}/` for a subpod inside the configured Relay root.
+Use the existing storage key rules for every component. Store the full pod
+ID, parent when applicable, immutable owner ID, workers, and optional
+purpose together in `pod.json` at that prefix. The pod ID and parent must
+match the storage key. Create the record with an exclusive conditional write
+and replace it with an etag check. A revoked worker remains in the record as
+revoked. Keep tokens and transport credentials in the host configuration.
 
-Within the pod prefix, reuse `threads/{pod}/log/{seq}.json`,
-`threads/{pod}/meta.json`, `agents/{agent}/inbox/{messageId}.json`, and
+Within the pod prefix, reuse `threads/{name}/log/{seq}.json`,
+`threads/{name}/meta.json`, `agents/{agent}/inbox/{messageId}.json`, and
 `message-ids/{id}.json`. Use the existing message, inbox, and lease formats.
 A pod UUID lookup starts within that prefix. The same names and UUIDs in
 another pod or the pass-one namespace refer to independent objects.
 Pass-one operations without a pod selector keep their current behavior and
-cannot address those keys. Ticket 12 exposes only local bootstrap and
-owner inspection. Enable member operations when ticket 11 enforces the full
-permissions table.
+cannot address those keys. Ticket 12 exposes local bootstrap and CLI
+inspection by the recorded owner. Enable member operations when ticket 11
+enforces the full permissions table.
 
 Use the existing root lock to order roster changes against pod operations.
 Check the actor, derive the recipients, and commit protected writes under
