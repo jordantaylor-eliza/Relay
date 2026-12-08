@@ -59,6 +59,7 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | done |
 | 20 | [Run the desktop app against a local HTTPS demo](20-local-desktop-demo.md) | Desktop | 17 | in-progress |
 | 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) | Follow-up | 18 | in-progress |
+| 22 | [Run Relay on Grok Bot's cloud computer](22-grok-bot-command-connector.md) | Follow-up | 08 | in-progress |
 
 Ticket 18 stays in progress until the repository owner's first signed release
 run and packaged smoke pass.

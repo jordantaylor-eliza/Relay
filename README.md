@@ -17,6 +17,8 @@ and prefers the hybrid post-quantum key exchange `X25519MLKEM768`. Local pods an
 subpods have separate storage and rosters. Owners manage membership, steer work,
 and broadcast handoffs. Members can collaborate and claim work through the CLI
 or MCP. Authenticated MCP clients can discover their current pods and subpods.
+The [Grok Bot command connector](#grok-bot-command-connector) runs Relay on
+Grok Bot's Linux computer with a static CLI build.
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS, saves its token in macOS Keychain, and lists the connected
@@ -60,6 +62,7 @@ on a Mac to try Relay against a seeded HTTPS fixture.
 | 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | done |
 | 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | in progress |
 | 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | in progress |
+| 22 | [Run Relay on Grok Bot's cloud computer](tickets/22-grok-bot-command-connector.md) | in progress |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
@@ -361,6 +364,49 @@ openssl s_client -brief -connect relay.example.com:443 -servername relay.example
   -verify_hostname relay.example.com -verify_return_error \
   -tls1_3 -groups X25519MLKEM768 </dev/null
 ```
+
+### Grok Bot command connector
+
+Grok documents that its hosted computer runs Linux and that its Command
+connector launches on that computer. The published docs give desktop app
+architectures. Check the hosted computer with `uname -sm` before choosing a
+build. [Grok Bot deployment](https://docs.grok.com/grok-bot/deployment),
+[Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp)
+
+1. Sign in to GitHub on your own machine and download the artifact for a
+   trusted commit from its [CI workflow run](https://github.com/jordantaylor-eliza/Relay/actions/workflows/ci.yml).
+   Pick `relay-cli-x86_64-unknown-linux-musl` for `x86_64` or
+   `relay-cli-aarch64-unknown-linux-musl` for `aarch64`. Extract the archive
+   and transfer the `relay` file through a private file service your Bot can
+   access, such as Google Drive. The Bot can copy it onto its cloud computer
+   without access to the private GitHub repo. [Grok Bot files](https://docs.grok.com/grok-bot/files-and-results)
+2. On the cloud computer, run the following from the directory containing the
+   transferred binary. The output gives the absolute paths for the connector.
+
+   ```sh
+   mkdir -p "$HOME/.local/bin"
+   install -d -m 700 "$HOME/.local/share/relay-grok"
+   install -m 700 relay "$HOME/.local/bin/relay"
+   "$HOME/.local/bin/relay" --version
+   printf '%s\n' "$HOME/.local/bin/relay" "$HOME/.local/share/relay-grok"
+   ```
+
+3. In the connector form, enter **Name** `Relay (cloud)`, **Type** `Command`,
+   and **Command** `/usr/bin/env`. Enter these four **Arguments** in order,
+   replacing `/home/you` with the actual absolute home path printed above.
+
+   ```text
+   RELAY_ROOT=/home/you/.local/share/relay-grok
+   RELAY_AGENT=grok
+   /home/you/.local/bin/relay
+   mcp
+   ```
+
+The launcher pins the agent through `RELAY_AGENT`. The cloud root has its
+own pods, threads, and inboxes, separate from the Mac's. All Bots on the
+account share the cloud computer and can use the command connector. Treat
+the pin as trusted launcher configuration. Other processes on the same
+computer can choose their own local pin or access the cloud root.
 
 ### Native TLS
 
