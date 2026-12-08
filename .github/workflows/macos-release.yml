@@ -84,7 +84,7 @@ jobs:
           app=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Relay.app
           codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$app"
           codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$app"
-          mkdir "$work/image"
+          mkdir -m 755 "$work/image"
           ditto "$app" "$work/image/Relay.app"
           ln -s /Applications "$work/image/Applications"
           dmg="$RUNNER_TEMP/Relay-macos-universal.dmg"
