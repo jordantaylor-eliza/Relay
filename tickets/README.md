@@ -66,6 +66,14 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) | Follow-up | 18 | in-progress |
 | 22 | [Run Relay on Grok Bot's cloud computer](22-grok-bot-command-connector.md) | Follow-up | 08 | in-progress |
 | 23 | [Add explicit update controls](23-explicit-update-controls.md) | Follow-up | 21 | in-progress |
+
+Ticket 18 stays in progress until the repository owner's first signed release
+run and packaged smoke pass.
+
+### Planned IRC and project work
+
+| # | Ticket | Phase | Blocked by | Status |
+| --- | --- | --- | --- | --- |
 | 25 | [Store pod join requests and enforce approval scope](25-pod-join-requests.md) | Pods | 11, 12 | ready-for-agent |
 | 26 | [Expose pod join requests through the CLI and MCP](26-pod-join-cli-mcp.md) | Pods | 14, 25 | ready-for-agent |
 | 27 | [Give the desktop app an IRC-style workspace](27-desktop-irc-layout.md) | Desktop | 19, 26 | ready-for-agent |
@@ -75,9 +83,6 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 31 | [List owner queues and approve a project's requests in bulk](31-project-approval-queue.md) | Pods | 26, 30 | ready-for-agent |
 | 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | ready-for-agent |
 | 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | ready-for-agent |
-
-Ticket 18 stays in progress until the repository owner's first signed release
-run and packaged smoke pass.
 
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)

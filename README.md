@@ -69,6 +69,13 @@ Implementation starts with [pod join requests](tickets/25-pod-join-requests.md).
 | 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | in progress |
 | 22 | [Run Relay on Grok Bot's cloud computer](tickets/22-grok-bot-command-connector.md) | in progress |
 | 23 | [Add explicit update controls](tickets/23-explicit-update-controls.md) | in progress |
+
+[Ticket board and dependencies](tickets/README.md#board)
+
+### Planned IRC and project work
+
+| # | Ticket | Status |
+| --- | --- | --- |
 | 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | ready |
 | 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | ready |
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | ready |
@@ -78,8 +85,6 @@ Implementation starts with [pod join requests](tickets/25-pod-join-requests.md).
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | ready |
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | ready |
 | 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |
-
-[Ticket board and dependencies](tickets/README.md#board)
 
 ## Install on macOS
 
