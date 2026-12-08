@@ -44,7 +44,7 @@ while the app is in the foreground and after an acknowledged write.
 | 14 | [Expose authenticated pod discovery](tickets/14-authenticated-pod-discovery.md) | done |
 | 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | done |
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | done |
-| 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | in progress |
+| 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | done |
 | 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | ready |
 
 [Ticket board and dependencies](tickets/README.md#board)

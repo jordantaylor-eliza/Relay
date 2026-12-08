@@ -4,13 +4,13 @@
 
 **Blocked by:** [16 (Desktop thread and inbox)](16-desktop-thread-and-inbox.md)
 
-**Status:** in-progress
+**Status:** done
 
 **Spec:** [Desktop screens](../docs/SPEC.md#users-and-v1-screens), [UI and refresh](../docs/SPEC.md#ui-and-refresh)
 
-- [ ] Members can send to current members and reply to a message in the selected pod. Reply keeps the parent UUID. On an uncertain write outcome, retry uses the same message UUID and unchanged input. Acknowledged writes refresh the view.
-- [ ] Owners can steer a named stream, grant a worker by agent ID, and revoke a worker after confirmation. Workers see member actions. A stale or forged owner action is still denied by Relay. Steer recipients come from Relay's roster.
-- [ ] Errors appear without message bodies or credentials. A transient write failure retains the draft in the selected view. A scope or credential change discards the pending request so it cannot be replayed in a different pod or as another actor.
+- [x] Members can send to current members and reply to a message in the selected pod. Reply keeps the parent UUID. On an uncertain write outcome, retry uses the same message UUID and unchanged input. Acknowledged writes refresh the view.
+- [x] Owners can steer a named stream, grant a worker by agent ID, and revoke a worker after confirmation. Workers see member actions. A stale or forged owner action is still denied by Relay. Steer recipients come from Relay's roster.
+- [x] Errors appear without message bodies or credentials. A transient write failure retains the draft in the selected view. A scope or credential change discards the pending request so it cannot be replayed in a different pod or as another actor.
 
 ## Verification
 
