@@ -8,6 +8,7 @@ and the [IRC workspace](../docs/SPEC.md#irc-workspace).
 Tickets 30–33 cover [project scopes](../docs/SPEC.md#projects-and-parent-scopes),
 [owner queues](../docs/SPEC.md#project-approval-queues), and
 [saved networks](../docs/SPEC.md#saved-relay-networks).
+Tickets 34–37 cover [workspace onboarding](../docs/SPEC.md#workspace-onboarding).
 
 ## How to use
 
@@ -85,6 +86,21 @@ run and packaged smoke pass.
 | 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | ready-for-agent |
 | 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | ready-for-agent |
 
+### Planned workspace onboarding
+
+| # | Ticket | Phase | Blocked by | Status |
+| --- | --- | --- | --- | --- |
+| 34 | [Start Relay with an empty workspace](34-bare-workspaces.md) | Onboarding | 15 | ready-for-agent |
+| 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) | Onboarding | 28, 34, 36 | ready-for-agent |
+| 36 | [Initialize and join a workspace from the CLI](36-cli-workspace-onboarding.md) | Onboarding | 26, 34 | ready-for-agent |
+| 37 | [Redeem a single-use pod invite](37-workspace-invites.md) | Onboarding (later) | 35, 36 | ready-for-agent |
+
+Start with 34. After 26, use 36 for CLI onboarding and shared local
+bootstrap. After 28 and 36, add desktop setup in 35. Ticket 35 uses the
+same endpoint and credential boundary as 33, so project and network
+work can proceed independently. Add invites in 37 after both clients
+support token-based onboarding.
+
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
 11 → 14 → 15 → 16 → 17 → 18
@@ -95,6 +111,10 @@ run and packaged smoke pass.
 19 + 26 → 27 → 28 → 29
 26 → 30 → 31
 29 + 30 + 31 → 32 → 33
+15 → 34
+26 + 34 → 36
+28 + 34 + 36 → 35
+35 + 36 → 37
 ```
 
 Ticket 01 is the first implementation PR. The [archived P2P pods board](../docs/archive/p2p-pods/tickets/README.md) retains the previous tickets.
