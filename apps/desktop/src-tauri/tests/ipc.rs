@@ -61,7 +61,7 @@ fn production_ipc_is_main_webview_only() {
         "list_pods",
     ] {
         for (webview, url) in [(&other, bundled), (&main, remote)] {
-            let error = invoke(webview, url, command).err().expect("IPC denied");
+            let error = invoke(webview, url, command).expect_err("IPC denied");
             assert!(
                 error.as_str().unwrap().contains("not allowed"),
                 "{command}: {error}"
