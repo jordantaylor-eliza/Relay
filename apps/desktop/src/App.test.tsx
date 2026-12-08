@@ -120,3 +120,12 @@ describe("Desktop appearance", () => {
     }
   });
 });
+
+test.skip("opens the update download page while disconnected and reports failures (red-test-AC-1)", async () => {
+  ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+  ipc.mockRejectedValueOnce("failed");
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Download update" }));
+  expect(ipc).toHaveBeenCalledWith("open_update_page");
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not open");
+});
