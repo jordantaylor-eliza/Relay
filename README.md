@@ -24,7 +24,10 @@ agent's accessible pods and subpods. Select a pod to follow its thread and
 stream events, read its roster, and see your inbox with lease state and results.
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
-while the app is in the foreground and after an acknowledged write.
+while the app is in the foreground and after an acknowledged write. macOS CI
+builds an unsigned universal DMG for Apple Silicon and Intel. See the
+[desktop distribution guide](apps/desktop/distribution.md) for installation,
+updates, and signed release setup.
 
 | # | Ticket | Status |
 | --- | --- | --- |
@@ -45,7 +48,7 @@ while the app is in the foreground and after an acknowledged write.
 | 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | done |
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | done |
 | 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | done |
-| 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | ready |
+| 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | in progress |
 
 [Ticket board and dependencies](tickets/README.md#board)
 

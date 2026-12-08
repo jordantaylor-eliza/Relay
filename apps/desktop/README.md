@@ -21,6 +21,9 @@ If acknowledgement is uncertain, wait for the view to refresh and choose
 **Retry write** to resend the same request. Changing pods or reconnecting
 discards the pending draft.
 
+See [macOS distribution and packaged smoke](distribution.md) to install or
+update Relay, start a local HTTPS fixture, or prepare a signed release.
+
 ## Develop on macOS
 
 Install Node.js 24 and the repository's pinned Rust toolchain. From the
