@@ -1,7 +1,7 @@
 use std::{ffi::OsString, net::IpAddr, num::NonZeroU64, path::PathBuf};
 
 use clap::{ArgGroup, Args, Parser, Subcommand, value_parser};
-use relay_core::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
+use relay_core::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES, PodId, PodPurpose};
 use relay_schema::Identifier;
 use uuid::Uuid;
 
@@ -16,9 +16,13 @@ pub(crate) struct Cli {
     #[arg(long, global = true, value_name = "DIR")]
     pub root: Option<PathBuf>,
 
-    /// Pin the write identity. Must agree with RELAY_AGENT if both are set.
+    /// Pin the agent identity. Must agree with RELAY_AGENT if both are set.
     #[arg(long, value_name = "AGENT")]
     pub agent: Option<Identifier>,
+
+    /// Select a pod for pod show. Use NAME or PARENT/CHILD.
+    #[arg(long, value_name = "POD")]
+    pub pod: Option<PodId>,
 
     /// Write a JSON result to stdout.
     #[arg(long, global = true)]
@@ -77,10 +81,29 @@ pub(crate) enum Command {
     },
     /// Acquire a lease on an inbox entry, or act on a lease you hold.
     Claim(Claim),
+    /// Create or inspect a pod as its pinned local owner.
+    #[command(subcommand)]
+    Pod(PodAction),
     /// Serve Relay tools over MCP (stdio by default).
     Mcp(McpArgs),
     #[command(external_subcommand)]
     External(Vec<OsString>),
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PodAction {
+    /// Create NAME or PARENT/CHILD as the pinned owner.
+    Create {
+        /// Top-level name or subpod path (e.g. relay/frontend or relay/outcome-a).
+        #[arg(value_name = "POD")]
+        id: PodId,
+
+        /// Optional descriptive text (1–256 UTF-8 bytes, no control characters).
+        #[arg(long, value_name = "TEXT")]
+        purpose: Option<PodPurpose>,
+    },
+    /// Show the roster, purpose, and subpods of the pod selected by --pod.
+    Show,
 }
 
 #[derive(Args)]

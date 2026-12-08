@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 
+use relay_core::{PodRecord, PodView, WorkerState};
 use relay_schema::{ClaimResult, InboxEntry, Lease, Message, MessageContent};
 use serde::Serialize;
 
@@ -9,6 +10,8 @@ pub(crate) enum Output {
     Inbox(Vec<InboxEntry>),
     Lease(Lease),
     ClaimResult(ClaimResult),
+    PodCreated(PodRecord),
+    Pod(PodView),
 }
 
 impl Output {
@@ -20,6 +23,8 @@ impl Output {
                 Self::Inbox(entries) => write_json(out, entries),
                 Self::Lease(lease) => write_json(out, lease),
                 Self::ClaimResult(result) => write_json(out, result),
+                Self::PodCreated(record) => write_json(out, record),
+                Self::Pod(view) => write_json(out, view),
             };
         }
 
@@ -66,6 +71,42 @@ impl Output {
                     "Recorded result for {} at epoch {}.",
                     result.holder, result.epoch
                 )
+            }
+            Self::PodCreated(record) => {
+                writeln!(
+                    out,
+                    "Created pod {} with owner {}.",
+                    record.id, record.owner
+                )
+            }
+            Self::Pod(view) => {
+                let record = &view.record;
+                writeln!(out, "Pod {}\nOwner: {}", record.id, record.owner)?;
+                if let Some(parent) = &record.parent {
+                    writeln!(out, "Parent: {parent}")?;
+                }
+                if let Some(purpose) = &record.purpose {
+                    writeln!(out, "Purpose: {}", purpose.as_str().escape_debug())?;
+                }
+                if record.workers.is_empty() {
+                    writeln!(out, "Workers: none")?;
+                } else {
+                    writeln!(out, "Workers:")?;
+                    for worker in &record.workers {
+                        let state = match worker.state {
+                            WorkerState::Active => "active",
+                            WorkerState::Revoked => "revoked",
+                        };
+                        writeln!(out, "  {} ({state})", worker.agent)?;
+                    }
+                }
+                if !view.subpods.is_empty() {
+                    writeln!(out, "Subpods:")?;
+                    for child in &view.subpods {
+                        writeln!(out, "  {child}")?;
+                    }
+                }
+                Ok(())
             }
         }
     }

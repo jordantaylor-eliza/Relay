@@ -187,6 +187,13 @@ fn send_args() -> Value {
     json!({"thread":"work", "to":["bob"], "id":ID, "body":"sensitive-text"})
 }
 
+pub(super) fn assert_pod_scope(root: &Path) {
+    let credentials = tempdir().unwrap();
+    let server = Server::start(root, &mapping(credentials.path()), &[]);
+    let client = client();
+    super::pods::probe_mcp_pod_scope(|name, args| call(&client, &server.url, ALICE, name, args));
+}
+
 #[test]
 fn http_defaults_to_loopback() {
     let root = tempdir().unwrap();

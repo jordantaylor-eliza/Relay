@@ -19,7 +19,7 @@ use relay_storage::{LocalDirStorage, StorageError};
 use uuid::Uuid;
 
 use crate::{
-    args::{Claim, ClaimAction, ClaimTarget, Cli, Command, McpArgs, MessageArgs},
+    args::{Claim, ClaimAction, ClaimTarget, Cli, Command, McpArgs, MessageArgs, PodAction},
     output::Output,
 };
 
@@ -35,6 +35,9 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), Failure> {
+    if cli.pod.is_some() && !matches!(&cli.command, Command::Pod(PodAction::Show)) {
+        return Err(Failure::usage("--pod is only supported with pod show"));
+    }
     let config = if matches!(&cli.command, Command::Mcp(args) if args.http) {
         if cli.agent.is_some() {
             return Err(Failure::usage(
@@ -84,6 +87,24 @@ fn run(cli: Cli) -> Result<(), Failure> {
             Ok(Output::Thread(config?.open()?.thread(&thread, after)?))
         }
         Command::Claim(claim) => claim.execute(&config?),
+        Command::Pod(action) => {
+            let config = config?;
+            let actor = config
+                .agent
+                .as_ref()
+                .ok_or_else(|| Failure::usage("pin an identity with --agent or RELAY_AGENT"))?;
+            match action {
+                PodAction::Create { id, purpose } => Ok(Output::PodCreated(
+                    config.open()?.create_pod(&id, actor, purpose)?,
+                )),
+                PodAction::Show => {
+                    let id = cli
+                        .pod
+                        .ok_or_else(|| Failure::usage("pod show requires --pod"))?;
+                    Ok(Output::Pod(config.open()?.show_pod(&id, actor)?))
+                }
+            }
+        }
     }?;
     let mut stdout = io::stdout().lock();
     result

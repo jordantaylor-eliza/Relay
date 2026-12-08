@@ -86,6 +86,17 @@ impl LocalDirStorage {
         })
     }
 
+    /// Hold the root's exclusive lock across multiple operations. Use the
+    /// returned view for every operation until it is dropped.
+    pub fn lock_exclusive(&self) -> Result<LockedLocalDir<'_>, StorageError> {
+        let lock = self.lock_file()?;
+        lock.lock()?;
+        Ok(LockedLocalDir {
+            storage: self,
+            _lock: lock,
+        })
+    }
+
     fn lock_file(&self) -> Result<File, StorageError> {
         let path = self.root.join(".relay-lock");
         regular_file_exists(&path)?;
@@ -126,16 +137,13 @@ impl LocalDirStorage {
             .directory_path(parent, create_parents)?
             .map(|path| path.join(name)))
     }
-}
 
-impl Storage for LocalDirStorage {
-    fn get(&self, key: &str, if_none_match: Option<&str>) -> Result<GetResult, StorageError> {
-        let relative = encode_key(key)?;
-        let lock = self.lock_file()?;
-        // Close the object before a writer attempts to replace it on Windows.
-        lock.lock_shared()?;
-
-        let Some(path) = self.object_path(&relative, false)? else {
+    fn read_object(
+        &self,
+        relative: &Path,
+        if_none_match: Option<&str>,
+    ) -> Result<GetResult, StorageError> {
+        let Some(path) = self.object_path(relative, false)? else {
             return Ok(GetResult::Missing);
         };
         if !regular_file_exists(&path)? {
@@ -150,12 +158,12 @@ impl Storage for LocalDirStorage {
         }
     }
 
-    fn list(&self, directory: &str) -> Result<Vec<String>, StorageError> {
-        let relative = encode_key(directory)?;
-        let lock = self.lock_file()?;
-        lock.lock_shared()?;
-
-        let Some(path) = self.directory_path(&relative, false)? else {
+    fn list_entries(
+        &self,
+        relative: &Path,
+        include: impl Fn(&Metadata) -> bool,
+    ) -> Result<Vec<String>, StorageError> {
+        let Some(path) = self.directory_path(relative, false)? else {
             return Ok(Vec::new());
         };
         let mut names = Vec::new();
@@ -170,30 +178,27 @@ impl Storage for LocalDirStorage {
                 continue;
             }
             match checked_metadata(&path)? {
-                Some(metadata) if metadata.is_dir() => {}
-                Some(metadata) if metadata.is_file() => {
+                Some(metadata) if include(&metadata) => {
                     let name = decode_name(name).ok_or(StorageError::UnsafePath(path))?;
                     names.push(name);
                 }
+                Some(metadata) if metadata.is_dir() || metadata.is_file() => {}
                 _ => return Err(StorageError::UnsafePath(path)),
             }
         }
         Ok(names)
     }
 
-    fn put(
+    fn write_object(
         &self,
         key: &str,
+        relative: &Path,
         body: &[u8],
         condition: PutCondition<'_>,
     ) -> Result<String, StorageError> {
-        let relative = encode_key(key)?;
-        let lock = self.lock_file()?;
-        lock.lock()?;
-
         let create = condition == PutCondition::IfNoneMatchStar;
         let conflict = || StorageError::PreconditionFailed(key.to_owned());
-        let path = self.object_path(&relative, create)?.ok_or_else(conflict)?;
+        let path = self.object_path(relative, create)?.ok_or_else(conflict)?;
         let exists = regular_file_exists(&path)?;
         let matches = match condition {
             PutCondition::IfNoneMatchStar => !exists,
@@ -219,6 +224,69 @@ impl Storage for LocalDirStorage {
             temp.persist(&path).map_err(|error| error.error)?;
         }
         Ok(etag_of(body))
+    }
+}
+
+impl Storage for LocalDirStorage {
+    fn get(&self, key: &str, if_none_match: Option<&str>) -> Result<GetResult, StorageError> {
+        let relative = encode_key(key)?;
+        let lock = self.lock_file()?;
+        // Close the object before a writer attempts to replace it on Windows.
+        lock.lock_shared()?;
+        self.read_object(&relative, if_none_match)
+    }
+
+    fn list(&self, directory: &str) -> Result<Vec<String>, StorageError> {
+        let relative = encode_key(directory)?;
+        let lock = self.lock_file()?;
+        lock.lock_shared()?;
+        self.list_entries(&relative, Metadata::is_file)
+    }
+
+    fn put(
+        &self,
+        key: &str,
+        body: &[u8],
+        condition: PutCondition<'_>,
+    ) -> Result<String, StorageError> {
+        let relative = encode_key(key)?;
+        let _locked = self.lock_exclusive()?;
+        self.write_object(key, &relative, body, condition)
+    }
+}
+
+/// A local storage view that reuses a held exclusive root lock.
+pub struct LockedLocalDir<'a> {
+    storage: &'a LocalDirStorage,
+    _lock: File,
+}
+
+impl LockedLocalDir<'_> {
+    /// List the logical names of immediate subdirectories.
+    pub fn list_directories(&self, directory: &str) -> Result<Vec<String>, StorageError> {
+        self.storage
+            .list_entries(&encode_key(directory)?, Metadata::is_dir)
+    }
+}
+
+impl Storage for LockedLocalDir<'_> {
+    fn get(&self, key: &str, if_none_match: Option<&str>) -> Result<GetResult, StorageError> {
+        self.storage.read_object(&encode_key(key)?, if_none_match)
+    }
+
+    fn list(&self, directory: &str) -> Result<Vec<String>, StorageError> {
+        self.storage
+            .list_entries(&encode_key(directory)?, Metadata::is_file)
+    }
+
+    fn put(
+        &self,
+        key: &str,
+        body: &[u8],
+        condition: PutCondition<'_>,
+    ) -> Result<String, StorageError> {
+        self.storage
+            .write_object(key, &encode_key(key)?, body, condition)
     }
 }
 
