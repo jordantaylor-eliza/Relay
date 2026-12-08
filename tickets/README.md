@@ -2,7 +2,7 @@
 
 These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01 removes the TypeScript and Bun scaffold and starts Rust CI. Tickets 01–09 cover pass one, ending with usage documentation and final verification. Ticket 10 adds Streamable HTTP. Ticket 12 adds pod and subpod storage and local bootstrap. Ticket 11 adds roles and makes the parent owner an owner in each subpod. An optional two-machine smoke test follows in ticket 13.
 
-Tickets 14–18 cover the [macOS desktop client](../docs/SPEC.md#12-desktop-client-tauri).
+Tickets 14–19 cover the [macOS desktop client](../docs/SPEC.md#12-desktop-client-tauri).
 
 ## How to use
 
@@ -56,10 +56,12 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | done |
 | 17 | [Send messages and manage workers from the macOS app](17-desktop-messaging-and-owner-actions.md) | Desktop | 16 | done |
 | 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | in-progress |
+| 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | in-progress |
 
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
 11 → 14 → 15 → 16 → 17 → 18
+                      17 → 19
 ```
 
 Ticket 01 is the first implementation PR. The [archived P2P pods board](../docs/archive/p2p-pods/tickets/README.md) retains the previous tickets.

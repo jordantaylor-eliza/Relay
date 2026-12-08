@@ -10,11 +10,28 @@ must match the endpoint host and be trusted by macOS. The server must expose
 After the first successful connection, choose **Reconnect** with a blank token
 to reuse the saved credential for that endpoint. **Disconnect** clears the
 current session. **Forget connection** also removes the saved Keychain item.
-Select a pod or subpod to read its roster, thread, stream events, and your inbox.
-The app refreshes the pod list and selected views every five seconds while it is
-in the foreground. Choose **Refresh** to update them immediately.
+In a connected session these controls are under **Settings**.
+
+Select a parent pod or one of its channels to open the thread. **Activity**
+shows the selected pod's most recent stream events, **Tasks** shows your inbox
+with claims and leases, and **Roster** shows its membership. The sidebar shows
+the authenticated agent and the agent's role in the selected pod.
+The app refreshes the pod list and selected views every five seconds in the
+foreground. Choose **Refresh** to update them immediately. The header reports
+**stale** when the view still has cached results after a connection failure or
+when foreground polling is paused. **Offline** means Relay was unreachable
+before the selected view could load.
+
+The app follows macOS appearance by default. Under **Settings**, choose
+**System**, **Dark**, or **Light**. Relay remembers the appearance on this Mac.
+The main thread previews use the production Vite bundle with mocked IPC.
+[Dark](docs/thread-dark.png) · [Light](docs/thread-light.png)
+
+The bundled [IBM Plex Mono](https://github.com/IBM/plex) font is available
+under the [SIL Open Font License](public/fonts/OFL-IBM-Plex.txt).
 
 Send to one or more current members or choose **Reply** on a thread message.
+In the message field, press Enter to submit or Shift+Enter to add a line.
 Owners can steer a named stream, grant access by worker agent ID, and confirm
 a permanent revocation. Relay refreshes the views after acknowledging a write.
 If acknowledgement is uncertain, wait for the view to refresh and choose

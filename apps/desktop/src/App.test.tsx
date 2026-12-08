@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App";
@@ -35,9 +35,8 @@ describe("Connection and pod list", () => {
     expect(password.value).toBe("");
     expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: "setup-token" });
     expect(await screen.findByText("worker-1")).toBeTruthy();
-    expect(screen.getByText("root/child")).toBeTruthy();
-    expect(screen.getByText("worker")).toBeTruthy();
-    expect(screen.getByText(session.listing.pods[0].purpose)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "#child in root" }).title)
+      .toBe(`worker · ${session.listing.pods[0].purpose}`);
     expect(container.querySelector("img")).toBeNull();
   });
 
@@ -76,9 +75,48 @@ describe("Connection and pod list", () => {
     render(<App />);
     expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
     expect(screen.getByText("worker-1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Forget connection" }));
     await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Relay HTTPS endpoint").value).toBe(""));
     expect(ipc).toHaveBeenCalledWith("forget_connection");
     expect(screen.queryByText("worker-1")).toBeNull();
+  });
+});
+
+// Ticket 19 AC 1, UI
+describe("Desktop appearance", () => {
+  test("follows system changes, applies overrides, and restores the saved mode on reload", async () => {
+    const system = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => system);
+    ipc.mockResolvedValue({ kind: "disconnected", endpoint: null });
+
+    try {
+      const app = render(<App />);
+      await screen.findByText("Disconnected");
+      const appearance = screen.getByLabelText("Appearance");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+
+      system.matches = false;
+      act(() => { system.dispatchEvent(new Event("change")); });
+      expect(document.documentElement.dataset.theme).toBe("light");
+
+      fireEvent.change(appearance, { target: { value: "dark" } });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      app.unmount();
+      render(<App />);
+      await screen.findByText("Disconnected");
+      expect(screen.getByLabelText<HTMLSelectElement>("Appearance").value).toBe("dark");
+
+      fireEvent.change(screen.getByLabelText("Appearance"), { target: { value: "light" } });
+      system.matches = true;
+      act(() => { system.dispatchEvent(new Event("change")); });
+      expect(document.documentElement.dataset.theme).toBe("light");
+      fireEvent.change(screen.getByLabelText("Appearance"), { target: { value: "system" } });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+    } finally {
+      cleanup();
+      localStorage.clear();
+      vi.unstubAllGlobals();
+    }
   });
 });

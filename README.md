@@ -20,11 +20,14 @@ or MCP. Authenticated MCP clients can discover their current pods and subpods.
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS, saves its token in macOS Keychain, and lists the connected
-agent's accessible pods and subpods. Select a pod to follow its thread and
-stream events, read its roster, and see your inbox with lease state and results.
+agent's accessible pods and subpods as channels. Select a channel to read its
+thread and roster, follow recent stream events in Activity, or see inbox leases
+and results in Tasks. The app follows macOS appearance by default and saves
+manual Dark or Light choices from Settings.
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
-while the app is in the foreground and after an acknowledged write. macOS CI
+while the app is in the foreground and after an acknowledged write. The header
+shows whether polling is live, stale, or offline. macOS CI
 builds an unsigned universal DMG for Apple Silicon and Intel. See the
 [desktop distribution guide](apps/desktop/distribution.md) for installation,
 updates, and signed release setup.
@@ -49,6 +52,7 @@ updates, and signed release setup.
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | done |
 | 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | done |
 | 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | in progress |
+| 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | in progress |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
