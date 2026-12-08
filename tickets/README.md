@@ -6,8 +6,15 @@ These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01
 
 - Start the stack on `main` after Jordan approves implementation. Base each PR on the preceding ticket's branch until that work merges.
 - Pick up tickets whose blockers are all `done`. Work in the stated stack order.
-- Use the status values `needs-triage`, `ready-for-agent`, `in-progress`, and `done`. Use `needs scoping` for future tickets with open scope. Update the ticket's status and this index together.
+- Use the status values `needs-triage`, `ready-for-agent`, `in-progress`, and `done`. Use `needs scoping` for future tickets with open scope.
 - Use the next free number for a new ticket. Follow the What to build, Blocked by, Status, Spec, acceptance checkboxes, and Verification format.
+
+## Definition of done
+
+Include the ticket's Verification table in the PR. Update the ticket's status,
+this index, and [Where we are](../README.md#where-we-are) in the same PR as the
+change. Keep the README summary current when the change adds or alters supported
+behavior.
 
 ## Verification
 
