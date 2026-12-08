@@ -6,6 +6,9 @@ fn main() {
             "disconnect",
             "forget_connection",
             "list_pods",
+            "read_pod",
+            "read_thread",
+            "read_inbox",
         ]),
     ))
     .expect("build Relay desktop");

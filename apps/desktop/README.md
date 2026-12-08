@@ -3,12 +3,15 @@
 Run the app on macOS 14 or later. Enter the full Relay HTTPS endpoint, including
 `/mcp`, and the bearer token provided by the Relay operator. The certificate
 must match the endpoint host and be trusted by macOS. The server must expose
-`pod_list`. [Relay HTTPS and token setup](../../README.md#streamable-http-with-bearer-tokens)
+`pod_list`, `pod_show`, `thread`, and `inbox`.
+[Relay HTTPS and token setup](../../README.md#streamable-http-with-bearer-tokens)
 
 After the first successful connection, choose **Reconnect** with a blank token
 to reuse the saved credential for that endpoint. **Disconnect** clears the
 current session. **Forget connection** also removes the saved Keychain item.
-Choose **Refresh** to reread the pod list.
+Select a pod or subpod to read its roster, thread, stream events, and your inbox.
+The app refreshes the pod list and selected views every five seconds while it is
+in the foreground. Choose **Refresh** to update them immediately.
 
 ## Develop on macOS
 

@@ -44,7 +44,7 @@ describe("Connection and pod list", () => {
   test.each([
     ["authentication", "Relay rejected the token."],
     ["unreachable", "Could not reach Relay."],
-    ["missingTool", "Upgrade the Relay server to use pod discovery."],
+    ["missingTool", "Upgrade the Relay server to use desktop pod views."],
   ])("reports %s on reconnect and clears the pod list", async (error, message) => {
     ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
     ipc.mockRejectedValueOnce(error);

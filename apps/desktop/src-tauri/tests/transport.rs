@@ -182,7 +182,12 @@ fn fixture(request: Value) -> Response<Full<Bytes>> {
                 .body(Full::default())
                 .unwrap()
         }
-        "tools/list" => response(&request, json!({"tools":[{"name":"pod_list"}]})),
+        "tools/list" => response(
+            &request,
+            json!({"tools":[
+                {"name":"pod_list"}, {"name":"pod_show"}, {"name":"thread"}, {"name":"inbox"}
+            ]}),
+        ),
         _ => panic!("unexpected MCP method"),
     }
 }
@@ -352,7 +357,7 @@ async fn relay_mcp_rejects_incompatible_peers_and_redacts_errors() {
         ),
         (
             |request| match request["method"].as_str().unwrap() {
-                "tools/list" => response(&request, json!({"tools":[]})),
+                "tools/list" => response(&request, json!({"tools":[{"name":"pod_list"}]})),
                 _ => fixture(request),
             },
             ConnectionError::MissingTool,

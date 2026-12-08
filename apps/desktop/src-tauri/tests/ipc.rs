@@ -12,6 +12,15 @@ fn invoke(
     origin: &str,
     command: &str,
 ) -> Result<InvokeResponseBody, serde_json::Value> {
+    invoke_with(webview, origin, command, json!({}))
+}
+
+fn invoke_with(
+    webview: &WebviewWindow<MockRuntime>,
+    origin: &str,
+    command: &str,
+    args: serde_json::Value,
+) -> Result<InvokeResponseBody, serde_json::Value> {
     get_ipc_response(
         webview,
         InvokeRequest {
@@ -19,7 +28,7 @@ fn invoke(
             callback: CallbackFn(0),
             error: CallbackFn(1),
             url: origin.parse().unwrap(),
-            body: InvokeBody::Json(json!({})),
+            body: InvokeBody::Json(args),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.into(),
         },
@@ -53,12 +62,21 @@ fn production_ipc_is_main_webview_only() {
     assert!(!csp.contains("unsafe-inline"));
 
     assert!(invoke(&main, bundled, "disconnect").is_ok());
+    for command in ["read_pod", "read_thread", "read_inbox"] {
+        assert_eq!(
+            invoke_with(&main, bundled, command, json!({"pod": "project/child"})).unwrap_err(),
+            "disconnected"
+        );
+    }
     for command in [
         "connect",
         "connection_status",
         "disconnect",
         "forget_connection",
         "list_pods",
+        "read_pod",
+        "read_thread",
+        "read_inbox",
     ] {
         for (webview, url) in [(&other, bundled), (&main, remote)] {
             let error = invoke(webview, url, command).expect_err("IPC denied");

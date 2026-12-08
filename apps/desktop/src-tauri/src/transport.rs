@@ -1,18 +1,20 @@
 use std::{sync::Arc, time::Duration};
 
-use relay_schema::Identifier;
+use relay_schema::{Identifier, InboxEntry, Message};
 use reqwest::{
     Client, StatusCode, Url,
     header::{self, HeaderValue},
 };
 use rustls::{ClientConfig, ConfigBuilder, WantsVerifier, crypto::aws_lc_rs::default_provider};
 use rustls_platform_verifier::BuilderVerifierExt;
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use crate::views::{InboxItem, PodId, Roster, ThreadCursor, ThreadMessage};
+
 const PROTOCOL: &str = "2025-11-25";
-const REQUIRED_TOOL: &str = "pod_list";
+const REQUIRED_TOOLS: [&str; 4] = ["pod_list", "pod_show", "thread", "inbox"];
 const MAX_ENDPOINT_BYTES: usize = 2048;
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -32,6 +34,7 @@ pub enum ConnectionError {
     RequestTooLarge,
     ResponseTooLarge,
     Disconnected,
+    AccessDenied,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -80,8 +83,7 @@ pub struct PodList {
 
 #[derive(Deserialize, Serialize, Clone)]
 pub struct PodSummary {
-    #[serde(deserialize_with = "pod_id")]
-    pub id: String,
+    pub id: PodId,
     pub role: PodRole,
     pub purpose: Option<String>,
 }
@@ -91,19 +93,6 @@ pub struct PodSummary {
 pub enum PodRole {
     Owner,
     Worker,
-}
-
-fn pod_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let id = String::deserialize(deserializer)?;
-    let (parent, child) = id
-        .split_once('/')
-        .map_or((id.as_str(), None), |(parent, child)| (parent, Some(child)));
-    if parent.parse::<Identifier>().is_err()
-        || child.is_some_and(|part| part.parse::<Identifier>().is_err())
-    {
-        return Err(de::Error::custom("invalid pod ID"));
-    }
-    Ok(id)
 }
 
 pub struct RelayClient {
@@ -188,12 +177,14 @@ impl RelayClient {
         .await?;
 
         let mut params = json!({});
+        let mut remaining = REQUIRED_TOOLS.to_vec();
         for id in 2..10 {
             let result = self.rpc(id, "tools/list", params).await?;
             let tools = result["tools"]
                 .as_array()
                 .ok_or(ConnectionError::Protocol)?;
-            if tools.iter().any(|tool| tool["name"] == REQUIRED_TOOL) {
+            remaining.retain(|name| !tools.iter().any(|tool| tool["name"] == *name));
+            if remaining.is_empty() {
                 return Ok(());
             }
             match result.get("nextCursor") {
@@ -206,18 +197,58 @@ impl RelayClient {
     }
 
     pub async fn list_pods(&self) -> Result<PodList, ConnectionError> {
+        let listing: PodList = self.read_tool("pod_list", json!({})).await?;
+        if listing.pods.windows(2).any(|pair| pair[0].id >= pair[1].id) {
+            return Err(ConnectionError::Protocol);
+        }
+        Ok(listing)
+    }
+
+    pub async fn read_pod(&self, pod: &PodId) -> Result<Roster, ConnectionError> {
+        let roster: Roster = self.read_tool("pod_show", json!({"pod": pod})).await?;
+        if &roster.id != pod {
+            return Err(ConnectionError::Protocol);
+        }
+        Ok(roster)
+    }
+
+    pub async fn read_thread(
+        &self,
+        pod: &PodId,
+        after: Option<ThreadCursor>,
+    ) -> Result<Vec<ThreadMessage>, ConnectionError> {
+        let messages: Vec<Message> = self
+            .read_tool("thread", thread_arguments(pod, after))
+            .await?;
+        if after.is_some_and(|cursor| messages.first().is_some_and(|m| m.seq <= cursor.0))
+            || messages.windows(2).any(|pair| pair[0].seq >= pair[1].seq)
+        {
+            return Err(ConnectionError::Protocol);
+        }
+        Ok(messages.into_iter().map(ThreadMessage::from).collect())
+    }
+
+    pub async fn read_inbox(&self, pod: &PodId) -> Result<Vec<InboxItem>, ConnectionError> {
+        let entries: Vec<InboxEntry> = self.read_tool("inbox", json!({"pod": pod})).await?;
+        let now = time::UtcDateTime::now();
+        Ok(entries
+            .into_iter()
+            .map(|entry| InboxItem::new(entry, now))
+            .collect())
+    }
+
+    async fn read_tool<T: DeserializeOwned>(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<T, ConnectionError> {
         let result = self
             .rpc(
                 10,
                 "tools/call",
-                json!({
-                    "name": REQUIRED_TOOL, "arguments": {}
-                }),
+                json!({"name": name, "arguments": arguments}),
             )
             .await?;
-        if result["isError"] != false {
-            return Err(ConnectionError::Protocol);
-        }
         let content = result["content"]
             .as_array()
             .ok_or(ConnectionError::Protocol)?;
@@ -228,11 +259,13 @@ impl RelayClient {
             return Err(ConnectionError::Protocol);
         }
         let text = block["text"].as_str().ok_or(ConnectionError::Protocol)?;
-        let listing: PodList = serde_json::from_str(text).map_err(|_| ConnectionError::Protocol)?;
-        if listing.pods.windows(2).any(|pair| pair[0].id >= pair[1].id) {
-            return Err(ConnectionError::Protocol);
+        match result["isError"].as_bool() {
+            Some(false) => serde_json::from_str(text).map_err(|_| ConnectionError::Protocol),
+            Some(true) if matches!(text, "pod access denied" | "pod does not exist") => {
+                Err(ConnectionError::AccessDenied)
+            }
+            _ => Err(ConnectionError::Protocol),
         }
-        Ok(listing)
     }
 
     async fn rpc(&self, id: u64, method: &str, params: Value) -> Result<Value, ConnectionError> {
@@ -316,6 +349,13 @@ impl RelayClient {
     }
 }
 
+fn thread_arguments(pod: &PodId, after: Option<ThreadCursor>) -> Value {
+    match after {
+        Some(cursor) => json!({"pod": pod, "after": cursor.0}),
+        None => json!({"pod": pod}),
+    }
+}
+
 pub(crate) fn validate_token(token: &[u8]) -> Result<(), ConnectionError> {
     if token.len() == 64
         && token
@@ -325,5 +365,39 @@ pub(crate) fn validate_token(token: &[u8]) -> Result<(), ConnectionError> {
         Ok(())
     } else {
         Err(ConnectionError::InvalidToken)
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+
+    // Ticket 16 AC 1, unit
+    #[test]
+    fn thread_cursor_round_trips_full_u64() {
+        let pod = PodId::try_from("root/child".to_owned()).unwrap();
+        for seq in [9_007_199_254_740_993, u64::MAX] {
+            let wire = json!({
+                "id": "ed2f7c1e-7c1e-4c53-a841-93365c514dd9",
+                "thread": "child", "seq": seq, "timestamp": "2026-12-07T00:00:00Z",
+                "from": "owner", "to": [], "content": {"type": "send", "body": "hello"}
+            });
+            let message = ThreadMessage::from(serde_json::from_value::<Message>(wire).unwrap());
+            let ipc = serde_json::to_value(message).unwrap();
+            assert_eq!(ipc["seq"], seq.to_string());
+            let after = serde_json::from_value(ipc["seq"].clone()).unwrap();
+            assert_eq!(
+                thread_arguments(&pod, Some(after)),
+                json!({"pod": "root/child", "after": seq})
+            );
+        }
+        assert_eq!(thread_arguments(&pod, None), json!({"pod": "root/child"}));
+        for invalid in [
+            json!(9_007_199_254_740_993u64),
+            json!("18446744073709551616"),
+            json!("+1"),
+        ] {
+            assert!(serde_json::from_value::<ThreadCursor>(invalid).is_err());
+        }
     }
 }

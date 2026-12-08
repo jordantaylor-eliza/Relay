@@ -1,5 +1,6 @@
 mod credentials;
 pub mod transport;
+pub mod views;
 
 #[cfg(test)]
 mod credential_tests;
@@ -10,6 +11,7 @@ use serde::Serialize;
 use tauri::{Builder, Runtime, State, WebviewWindowBuilder, webview::NewWindowResponse};
 use tokio::sync::Mutex;
 use transport::{ConnectionError, Endpoint, PodList, RelayClient};
+use views::{InboxItem, PodId, Roster, ThreadCursor, ThreadMessage};
 use zeroize::Zeroizing;
 
 struct Connection {
@@ -21,6 +23,20 @@ struct Session {
     endpoint: Endpoint,
     client: RelayClient,
     listing: PodList,
+}
+
+impl Connection {
+    async fn read<T>(
+        &mut self,
+        operation: impl AsyncFnOnce(&mut Session) -> Result<T, ConnectionError>,
+    ) -> Result<T, ConnectionError> {
+        let session = self.session.as_mut().ok_or(ConnectionError::Disconnected)?;
+        let result = operation(session).await;
+        if matches!(result, Err(ConnectionError::Authentication)) {
+            self.session = None;
+        }
+        result
+    }
 }
 
 #[derive(Serialize)]
@@ -100,15 +116,55 @@ async fn forget_connection(state: State<'_, Mutex<Connection>>) -> Result<(), Co
 
 #[tauri::command]
 async fn list_pods(state: State<'_, Mutex<Connection>>) -> Result<PodList, ConnectionError> {
-    let mut state = state.lock().await;
-    let mut session = state.session.take().ok_or(ConnectionError::Disconnected)?;
-    let listing = session.client.list_pods().await?;
-    if listing.actor != session.listing.actor {
-        return Err(ConnectionError::Authentication);
-    }
-    session.listing = listing.clone();
-    state.session = Some(session);
-    Ok(listing)
+    state
+        .lock()
+        .await
+        .read(async |session| {
+            let listing = session.client.list_pods().await?;
+            if listing.actor != session.listing.actor {
+                return Err(ConnectionError::Authentication);
+            }
+            session.listing = listing.clone();
+            Ok(listing)
+        })
+        .await
+}
+
+#[tauri::command]
+async fn read_pod(
+    state: State<'_, Mutex<Connection>>,
+    pod: PodId,
+) -> Result<Roster, ConnectionError> {
+    state
+        .lock()
+        .await
+        .read(async |session| session.client.read_pod(&pod).await)
+        .await
+}
+
+#[tauri::command]
+async fn read_thread(
+    state: State<'_, Mutex<Connection>>,
+    pod: PodId,
+    after: Option<ThreadCursor>,
+) -> Result<Vec<ThreadMessage>, ConnectionError> {
+    state
+        .lock()
+        .await
+        .read(async |session| session.client.read_thread(&pod, after).await)
+        .await
+}
+
+#[tauri::command]
+async fn read_inbox(
+    state: State<'_, Mutex<Connection>>,
+    pod: PodId,
+) -> Result<Vec<InboxItem>, ConnectionError> {
+    state
+        .lock()
+        .await
+        .read(async |session| session.client.read_inbox(&pod).await)
+        .await
 }
 
 pub fn navigation_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
@@ -129,7 +185,10 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             connection_status,
             disconnect,
             forget_connection,
-            list_pods
+            list_pods,
+            read_pod,
+            read_thread,
+            read_inbox
         ])
         .setup(|app| {
             let dev_url = if tauri::is_dev() {

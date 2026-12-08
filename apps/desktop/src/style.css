@@ -62,8 +62,21 @@ button:enabled:hover { background: #dfeee8; }
 :disabled { opacity: 0.6; }
 .error { color: #9e3326; margin-top: 0.9rem; }
 .panel-heading { margin-bottom: 0.75rem; }
-.agent, .pod-heading strong, .pods p { overflow-wrap: anywhere; }
+.agent, .pod-heading button, .pods p, .pod-views { overflow-wrap: anywhere; }
 .pods { list-style: none; margin: 0; padding: 0; }
 .pods li { padding: 0.66rem 0; border-top: 1px solid #dae7e2; }
 .pods li:last-child { padding-bottom: 0; }
 .pods span { color: #286459; }
+.pod-heading button { text-align: left; }
+.pod-heading button[aria-pressed="true"] { color: #fff; background: #0b6358; }
+.purpose { margin: 0.45rem 0 0; }
+.messages { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.messages > li { padding-top: 0.75rem; margin-top: 0.75rem; border-top: 1px solid #dae7e2; }
+.message-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.2rem 0.6rem; }
+.message-meta span, .message-meta time { color: #46645e; font-size: 0.87rem; }
+.message-body { white-space: pre-wrap; margin-top: 0.25rem; }
+.lease, .roster dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0.5rem 0 0; }
+.lease dt, .roster dt { color: #46645e; }
+.lease dd, .roster dd { margin: 0; }
+.roster ul { list-style: none; margin: 0; padding: 0; }
+.last-result { margin-top: 0.6rem; padding-left: 0.65rem; border-left: 2px solid #a3bbb4; }
