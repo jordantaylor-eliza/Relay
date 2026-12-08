@@ -33,8 +33,8 @@ Put the Cargo workspace at the repository root.
 | CLI | `clap` with flags such as `--from`, `--to`, `--thread`, `--root`, `--json`, `--ttl`, and `--epoch` |
 | Errors | `thiserror` and `anyhow` |
 | Message IDs and time | Random IDs from `uuid` and UTC ISO-8601 timestamps from `time` |
-| Etags | Content hashes from `sha2`. [The SQLite backend](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/storage/local.ts) illustrates SHA-256 over the stored body. The Rust format can choose its own etag representation. |
-| Conditional writes | A directory lock with temporary file and atomic rename, or an equivalent scheme, designed for POSIX and Windows |
+| Etags | SHA-512 from `sha2`, encoded as quoted lowercase hex |
+| Conditional writes | A directory lock with temporary file and atomic rename, or an equivalent scheme |
 | MCP runtime and SDK | `tokio` and the official Rust SDK `rmcp`, pinned exactly to `=3.12.1`. Enable `server`, `macros`, and `transport-io` for stdio. Add `transport-streamable-http-server` in the HTTP follow-up. Upgrade the pin in its own PR. [SDK documentation](https://docs.rs/rmcp/3.12.1/rmcp/) |
 | Testing | `assert_cmd`, `insta`, and `proptest` for CLI tests, snapshots, and properties |
 
@@ -71,11 +71,13 @@ The Rust schema owns the JSON contract. The scaffold's [Zod schemas](https://git
 - Use `threads/{thread}/log/{seq}.json`, `threads/{thread}/meta.json`, and `agents/{agent}/inbox/{messageId}.json`. Define the stream bridge for handoff, status, steer, and done. The scaffold's [sequence and ID keys](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/log.ts) and [inbox claim keys](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/inbox.ts) illustrate key construction. There is no reference for the Rust file layout or stream bridge in this repo. Design from this spec.
 - Reject unsafe storage paths, including `..` and empty segments. Sequence padding and a TTL range of 1–1440 minutes are proposed defaults. The scaffold expresses the lease duration as `leaseMs`, up to one day.
 - Use one UTC timestamp format, order the thread log by sequence, and order the inbox by time then sequence. Assign sequence zero to the first message of each thread.
-- Choose and test one etag rule. Hash canonical JSON content to keep the etag stable across formatting-only rewrites, or hash stored bytes so a formatting-only rewrite can change it. The scaffold hashes stored bodies and writes messages with `JSON.stringify`. Rust has no byte-for-byte compatibility or data migration requirement.
+- Compute etags as quoted lowercase hex SHA-512 digests of the exact stored bytes. Formatting changes, including whitespace, key order, and trailing newlines, can change the etag.
 
 ## 5. Native Rust behaviour checklist
 
-The `rust` CI job has three required test steps alongside Format, Check, and Clippy.
+The `rust` CI matrix runs Format, Check, Clippy, and all three test layers on
+`ubuntu-latest` and `macos-latest`. Each OS has its own Cargo cache and runs to
+completion if the other fails. Windows support and CI coverage are deferred.
 
 | Layer | Placement and scope | CI command |
 | --- | --- | --- |
@@ -107,7 +109,7 @@ Stack PR 01 on `main` and each later PR on its predecessor. Use plain GitHub pul
 
 | PR | Scope | Done when |
 | --- | --- | --- |
-| 01 | TypeScript and Bun removal, Cargo workspace, and Rust CI | The scaffold is removed. The sole CI job passes formatting, workspace check, Clippy, and the five crate smoke tests. |
+| 01 | TypeScript and Bun removal, Cargo workspace, and Rust CI | The scaffold is removed. Rust CI passes formatting, workspace check, Clippy, and the five crate smoke tests. |
 | 02 | `relay-schema` | Examples parse, invalid message shapes fail, and unknown fields are rejected. |
 | 03 | `relay-storage` | Conditional storage checklist passes, including racing create, atomic replace, and path safety. |
 | 04 | `relay-core` append and read operations | A send writes seq 0, fans out to each recipient, and updates thread meta. Reply and handoff use the same append path. |
@@ -123,11 +125,11 @@ Stack PR 01 on `main` and each later PR on its predecessor. Use plain GitHub pul
 | Risk | Mitigation |
 | --- | --- |
 | Missing in-scope behaviour | Use §5 as the pass-one checklist. Review coverage against the historical tests in PR 07 and check MCP coverage in PR 08. Close in-scope gaps before final verification. |
-| Conditional-write atomicity and fencing | Exercise racing creates and atomic replacement on the CI OS. Design for Windows replacement semantics and verify them explicitly. Inject time in lease tests. Increment the epoch on takeover and keep it stable on renew. |
+| Conditional-write atomicity and fencing | Exercise racing creates and atomic replacement on both supported CI operating systems. Inject time in lease tests. Increment the epoch on takeover and keep it stable on renew. |
 | Format, clocks, and identifiers | Use JSON, content-hash etags, UTC timestamps, random UUIDs, and a documented ordering rule. Record format decisions in the schema and storage PRs. |
 | SDK churn and protocol drift | Pin `rmcp`. Use a stdio client profile that Cursor or Claude Code can use and check the Grok Bot profile when HTTP lands. |
 | HTTP access to local data | Keep HTTP outside pass one. Require a token with a single write identity, bind locally by default, and document the authenticated HTTPS tunnel. |
-| CI time | Run one 20-agent soak and keep the MCP smoke test short. The scaffold has no soak timing baseline. |
+| CI time | Run one 20-agent soak per OS and keep the MCP smoke test short. The scaffold has no soak timing baseline. |
 
 ## 9. Reference mapping
 
@@ -137,7 +139,7 @@ The source tree used by the original plan is unavailable here. This table maps i
 | --- | --- |
 | `schema/src/message.ts` / `MessageSchema` | [`core/src/schema.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/schema.ts) has `sendInput` and `messageSchema`. It has a single `to` and a pod state union. There is no message-kind union, `refs` array, or stream refinement. |
 | `schema/src/records.ts` / `LeaseSchema`, `InboxEntrySchema`, `ThreadMetaSchema`, `isActive` | [`core/src/schema.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/schema.ts) has `claimSchema` with holder, token, expiry, and state. [`core/src/inbox.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/inbox.ts) reads messages and claim objects separately. There is no inbox-entry schema, thread-meta schema, `claimedBy` / `claimedAt`, or `isActive` fallback. |
-| `core/src/codec.ts` / `etagOf`, trailing newline, and stable JSON shape | [`core/src/storage/local.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/storage/local.ts) hashes stored bodies with SHA-256 and wraps hex in quotes. [`core/src/log.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/log.ts) uses plain `JSON.stringify`. There is no shared codec or newline/field-order contract. |
+| `core/src/codec.ts` / `etagOf`, trailing newline, and stable JSON shape | [`core/src/storage/local.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/storage/local.ts) hashes stored bodies and wraps the hex digest in quotes. [`core/src/log.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/log.ts) uses plain `JSON.stringify`. There is no shared codec or newline/field-order contract. |
 | Thread, meta, inbox, and stream bridge keys | [`core/src/log.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/log.ts) uses encoded thread IDs, `seq/` entries and `ids/` indexes. [`core/src/inbox.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/inbox.ts) uses `inboxes/{agent}/{thread}/{id}` for claims. There is no meta file, recipient fanout file, or stream bridge. |
 | CLI and `--root` / `RELAY_ROOT` | [`cli/src/index.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/cli/src/index.ts) takes a verb and a JSON object. [`core/src/storage/open.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/storage/open.ts) uses `RELAY_DIR` and `RELAY_BACKEND`. There is no equivalent flag set. |
 | `mcp/src/server.ts` / `createRelayServer` and `serveStdio` | [`mcp/src/index.ts`](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/mcp/src/index.ts) registers [shared commands](https://github.com/jordantaylor-eliza/Relay/blob/ab4918e3e179e649bb69bd2ec723b6e013815295/core/src/commands.ts) with the TypeScript SDK and connects over stdio. It exposes `send`, `inbox`, `thread`, `claim`, `ack`, `focus`, `set_focus`, `lessons`, and `set_lessons`. There is no reply, handoff, renew, complete, fenced write, identity pin, or HTTP transport. |
@@ -157,7 +159,7 @@ The source tree used by the original plan is unavailable here. This table maps i
 - Confirm the complete message type union and fields, the `InboxEntry` and `ThreadMeta` fields, and the stream bridge keys and behaviour. The source schemas and fixtures are unavailable. PR 02 needs enough examples to define the contract, and PR 04 needs to verify the stream behaviour that pass one exposes.
 - Define the retry key and duplicate handling for UUID-generated sends. Decide how retries repair partially written logs, inbox entries, and meta. Define how `reply` locates its parent and how a zero-based thread cursor represents a read from the beginning.
 - Specify the protected object and allowed operation for `claim write`. Decide whether renew and complete require an epoch and what readers see once complete releases a lease. The plan requires takeover after release.
-- Decide the JSON hash rule, exact path encoding and sequence padding, and the Windows verification target. The current CI runs on Ubuntu. Windows lock and rename behaviour still needs verification.
+- Decide the exact path encoding and sequence padding.
 - Specify root defaults and precedence, identity-pin precedence, how HTTP token mappings are configured, and whether HTTP permits cross-agent inbox reads. Stdio explicitly allows cross-agent inbox reads.
 - Confirm the assumption that there is no live SQLite or S3 data to migrate. This plan includes no deployment, billing, landing-page work, or AWS teardown.
 - The 70-message workload is specified by the owner's plan. Its source soak is unavailable here. The Rust suite and the pinned SDK still need to be built and exercised. Lease-only claims and the new JSON format are planned changes.
