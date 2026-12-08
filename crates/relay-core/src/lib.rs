@@ -1,4 +1,8 @@
-//! Append and read Relay messages through conditional storage.
+//! Append and read Relay messages and manage inbox leases through conditional storage.
+
+mod claims;
+
+pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
 
 use std::collections::HashSet;
 
@@ -29,6 +33,22 @@ pub enum Error {
     },
     #[error("thread {0} has exhausted its sequence numbers")]
     SequenceExhausted(Identifier),
+    #[error("inbox message {0} does not exist for this recipient")]
+    InboxEntryNotFound(Uuid),
+    #[error("inbox entry is already claimed by {0}")]
+    AlreadyClaimed(Identifier),
+    #[error("lease fence mismatch: this holder and epoch do not have a live lease")]
+    LeaseFenceMismatch,
+    #[error("lease epoch exhausted for inbox message {0}")]
+    LeaseEpochExhausted(Uuid),
+    #[error("lease TTL must be between 1 and {MAX_LEASE_TTL_MINUTES} minutes")]
+    InvalidLeaseTtl,
+    #[error("lease expiry is outside the representable UTC range")]
+    LeaseExpiryOutOfRange,
+    #[error("the requested renewal would not extend the lease expiry")]
+    RenewalDoesNotExtend,
+    #[error("stored lease expiry is too far ahead of the current clock")]
+    LeaseClockSkew,
 }
 
 /// Common input for send, reply, and handoff. Keep the ID when retrying.
@@ -69,12 +89,12 @@ impl AppendIntent {
             && self.content == message.content
     }
 
-    fn message(&self, id: Uuid, seq: u64) -> Message {
+    fn message(&self, id: Uuid, seq: u64, timestamp: UtcDateTime) -> Message {
         Message {
             id,
             thread: self.thread.clone(),
             seq,
-            timestamp: UtcDateTime::now(),
+            timestamp,
             from: self.from.clone(),
             to: self.to.clone(),
             content: self.content.clone(),
@@ -82,11 +102,22 @@ impl AppendIntent {
     }
 }
 
-pub struct Relay<S>(S);
+pub struct Relay<S> {
+    storage: S,
+    now: Box<dyn Fn() -> UtcDateTime + Send + Sync>,
+}
 
 impl<S: Storage> Relay<S> {
     pub fn new(storage: S) -> Self {
-        Self(storage)
+        Self::with_clock(storage, UtcDateTime::now)
+    }
+
+    /// Use a caller-provided UTC clock for message timestamps and lease decisions.
+    pub fn with_clock(storage: S, now: impl Fn() -> UtcDateTime + Send + Sync + 'static) -> Self {
+        Self {
+            storage,
+            now: Box::new(now),
+        }
     }
 
     pub fn send(&self, thread: &Identifier, request: OutgoingMessage) -> Result<Message, Error> {
@@ -162,12 +193,10 @@ impl<S: Storage> Relay<S> {
     pub fn inbox(&self, agent: &Identifier) -> Result<Vec<InboxEntry>, Error> {
         let directory = inbox_directory(agent);
         let mut entries = Vec::new();
-        for name in self.0.list(&directory)? {
+        for name in self.storage.list(&directory)? {
             let key = format!("{directory}/{name}");
             let entry: InboxEntry = self.require(&key)?;
-            if name != format!("{}.json", entry.message.id) || !entry.message.to.contains(agent) {
-                return Err(Error::InconsistentRecord(key));
-            }
+            validate_inbox_entry(&entry, agent, &key)?;
             entries.push(entry);
         }
         entries.sort_unstable_by_key(|entry| {
@@ -207,7 +236,7 @@ impl<S: Storage> Relay<S> {
                     .ok_or_else(|| Error::SequenceExhausted(intent.thread.clone()))?,
                 None => 0,
             };
-            let message = intent.message(id, seq);
+            let message = intent.message(id, seq, (self.now)());
             let slot = format!("{directory}/{}", sequence_name(seq));
             if self.write(&slot, &message, CREATE)? {
                 self.fanout(&message)?;
@@ -226,7 +255,7 @@ impl<S: Storage> Relay<S> {
 
     fn read_log(&self, thread: &Identifier) -> Result<Vec<Message>, Error> {
         let directory = log_directory(thread);
-        let mut names = self.0.list(&directory)?;
+        let mut names = self.storage.list(&directory)?;
         names.sort_unstable();
         let mut log = Vec::with_capacity(names.len());
         let mut ids = HashSet::with_capacity(names.len());
@@ -257,10 +286,11 @@ impl<S: Storage> Relay<S> {
         let entry = InboxEntry {
             message: message.clone(),
             lease: None,
+            claim_result: None,
         };
         let mut recipients = HashSet::new();
         for agent in message.to.iter().filter(|agent| recipients.insert(*agent)) {
-            let key = format!("{}/{}.json", inbox_directory(agent), message.id);
+            let key = inbox_key(agent, message.id);
             if !self.write(&key, &entry, CREATE)?
                 && self.require::<InboxEntry>(&key)?.message != *message
             {
@@ -303,7 +333,7 @@ impl<S: Storage> Relay<S> {
     }
 
     fn read<T: DeserializeOwned>(&self, key: &str) -> Result<Option<(T, String)>, Error> {
-        match self.0.get(key, None)? {
+        match self.storage.get(key, None)? {
             GetResult::Missing => Ok(None),
             GetResult::Found(object) => {
                 let record =
@@ -334,7 +364,7 @@ impl<S: Storage> Relay<S> {
             key: key.into(),
             source,
         })?;
-        match self.0.put(key, &bytes, condition) {
+        match self.storage.put(key, &bytes, condition) {
             Ok(_) => Ok(true),
             Err(StorageError::PreconditionFailed(_)) => Ok(false),
             Err(error) => Err(error.into()),
@@ -356,6 +386,30 @@ fn sequence_name(seq: u64) -> String {
 
 fn inbox_directory(agent: &Identifier) -> String {
     format!("agents/{agent}/inbox")
+}
+
+fn inbox_key(agent: &Identifier, id: Uuid) -> String {
+    format!("{}/{id}.json", inbox_directory(agent))
+}
+
+fn validate_inbox_entry(entry: &InboxEntry, agent: &Identifier, key: &str) -> Result<(), Error> {
+    if !entry.message.to.contains(agent) || inbox_key(agent, entry.message.id) != key {
+        return Err(Error::InconsistentRecord(key.into()));
+    }
+    if let Some(result) = &entry.claim_result {
+        let consistent = entry.lease.as_ref().is_some_and(|lease| {
+            result.epoch < lease.epoch
+                || (result.epoch == lease.epoch
+                    && lease
+                        .holder
+                        .as_ref()
+                        .is_none_or(|holder| holder == &result.holder))
+        });
+        if !consistent {
+            return Err(Error::InconsistentRecord(key.into()));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
