@@ -93,7 +93,7 @@ impl Client {
         assert!(stderr.is_empty(), "{stderr}");
     }
 
-    fn request(&mut self, method: &str, params: Value) -> Value {
+    pub(super) fn request(&mut self, method: &str, params: Value) -> Value {
         let id = self.next_id;
         self.next_id += 1;
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
@@ -166,8 +166,14 @@ fn stdio_initializes_lists_tools_sends_and_claims() {
             "handoff",
             "inbox",
             "pod_grant",
+            "pod_join_approve",
+            "pod_join_deny",
+            "pod_join_list",
+            "pod_join_request",
+            "pod_join_withdraw",
             "pod_list",
             "pod_revoke",
+            "pod_revoke_owner",
             "pod_show",
             "reply",
             "send",

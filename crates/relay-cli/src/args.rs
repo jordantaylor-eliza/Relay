@@ -1,7 +1,10 @@
 use std::{ffi::OsString, net::IpAddr, num::NonZeroU64, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand, value_parser};
-use relay_core::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES, PodId, PodPurpose};
+use relay_core::{
+    DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES, PodId, PodJoinCursor, PodJoinDenialReason,
+    PodJoinRole, PodPurpose,
+};
 use relay_schema::Identifier;
 use uuid::Uuid;
 
@@ -20,7 +23,7 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "AGENT")]
     pub agent: Option<Identifier>,
 
-    /// Select a pod for a roster or work operation. Use NAME or PARENT/CHILD.
+    /// Select a pod. Use NAME or PARENT/CHILD.
     #[arg(long, value_name = "POD")]
     pub pod: Option<PodId>,
 
@@ -98,7 +101,7 @@ pub(crate) enum Command {
     },
     /// Acquire a lease on an inbox entry, or act on a lease you hold.
     Claim(Claim),
-    /// Create a pod, inspect its roster, or manage workers.
+    /// Create a pod, inspect its roster, or manage access.
     #[command(subcommand)]
     Pod(PodAction),
     /// Serve Relay tools over MCP (stdio by default).
@@ -125,6 +128,43 @@ pub(crate) enum PodAction {
     Grant { agent: Identifier },
     /// Permanently revoke worker access to the selected pod. Owners only.
     Revoke { agent: Identifier },
+    /// Permanently revoke a delegated owner. Parent owner only.
+    RevokeOwner { agent: Identifier },
+    /// Request, review, or withdraw requests for pod access.
+    #[command(subcommand)]
+    Join(PodJoinAction),
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PodJoinAction {
+    /// Request access to the selected pod.
+    Request {
+        /// Client-chosen request UUID. Reuse it when retrying.
+        #[arg(long, value_name = "UUID")]
+        id: Uuid,
+    },
+    /// Withdraw your own pending request.
+    Withdraw { id: Uuid },
+    /// Approve a request in the selected pod. Owners only.
+    Approve {
+        id: Uuid,
+        /// Role to grant. Defaults to worker.
+        #[arg(long, value_name = "worker|subpod_owner")]
+        role: Option<PodJoinRole>,
+    },
+    /// Deny a request in the selected pod. Owners only.
+    Deny {
+        id: Uuid,
+        /// Optional explanation for the requester (1–256 UTF-8 bytes).
+        #[arg(long, value_name = "TEXT")]
+        reason: Option<PodJoinDenialReason>,
+    },
+    /// List your requests, or audit the selected pod as its owner.
+    List {
+        /// Continue from the previous page's next cursor.
+        #[arg(long)]
+        cursor: Option<PodJoinCursor>,
+    },
 }
 
 #[derive(Args)]

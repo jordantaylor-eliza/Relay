@@ -1,6 +1,6 @@
 use std::{borrow::Cow, num::NonZeroU64};
 
-use relay_core::{MAX_LEASE_TTL_MINUTES, PodId};
+use relay_core::{MAX_LEASE_TTL_MINUTES, PodId, PodJoinCursor, PodJoinDenialReason, PodJoinRole};
 use relay_schema::Identifier;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
@@ -104,12 +104,62 @@ pub(super) struct PodListInput {}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct WorkerInput {
+pub(super) struct PodAgentInput {
     #[schemars(with = "PodIdSchema")]
     pub pod: PodId,
-    /// Target worker agent ID.
+    /// Target agent ID.
     #[schemars(with = "IdentifierSchema")]
     pub agent: Identifier,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PodJoinInput {
+    #[schemars(with = "PodIdSchema")]
+    pub pod: PodId,
+    /// Client-chosen request UUID. Reuse it when retrying.
+    pub id: Uuid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PodJoinApproveInput {
+    #[schemars(with = "PodIdSchema")]
+    pub pod: PodId,
+    pub id: Uuid,
+    /// Role to grant. Defaults to worker.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodJoinRoleSchema", skip_serializing_if = "Option::is_none")]
+    pub role: Option<PodJoinRole>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PodJoinDenyInput {
+    #[schemars(with = "PodIdSchema")]
+    pub pod: PodId,
+    pub id: Uuid,
+    /// Optional explanation for the requester (1–256 UTF-8 bytes, no control characters).
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(
+        with = "String",
+        skip_serializing_if = "Option::is_none",
+        length(min = 1, max = 256)
+    )]
+    pub reason: Option<PodJoinDenialReason>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PodJoinListInput {
+    /// Omit to list only your own requests across pods.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodId>,
+    /// Pass the previous page's next cursor unchanged.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "String", skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<PodJoinCursor>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -246,5 +296,17 @@ impl JsonSchema for PodIdSchema {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128})?$"})
+    }
+}
+
+struct PodJoinRoleSchema;
+
+impl JsonSchema for PodJoinRoleSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "PodJoinRole".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "string", "enum": ["worker", "subpod_owner"]})
     }
 }

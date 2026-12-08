@@ -14,13 +14,16 @@ use clap::{
     Parser,
     error::{ContextKind, ContextValue, ErrorKind},
 };
-use relay_core::{Error as CoreError, OutgoingMessage, PodId, Relay, WorkerState};
+use relay_core::{Error as CoreError, OutgoingMessage, PodId, PodJoinDecision, Relay, WorkerState};
 use relay_schema::Identifier;
 use relay_storage::{LocalDirStorage, Storage, StorageError};
 use uuid::Uuid;
 
 use crate::{
-    args::{Claim, ClaimAction, ClaimTarget, Cli, Command, McpArgs, MessageArgs, PodAction},
+    args::{
+        Claim, ClaimAction, ClaimTarget, Cli, Command, McpArgs, MessageArgs, PodAction,
+        PodJoinAction,
+    },
     output::Output,
 };
 
@@ -111,6 +114,34 @@ fn manage_pod(config: &Config, pod: Option<&PodId>, action: PodAction) -> Result
             Ok(Output::PodUpdated(
                 relay.set_pod_worker(pod, actor, agent, state)?,
             ))
+        }
+        PodAction::RevokeOwner { agent } => Ok(Output::PodOwnerRevoked(relay.revoke_pod_owner(
+            pod.ok_or(CoreError::PodRequired)?,
+            actor,
+            &agent,
+        )?)),
+        PodAction::Join(action) => {
+            let selected = || pod.ok_or(CoreError::PodRequired);
+            let request = match action {
+                PodJoinAction::Request { id } => relay.submit_pod_join(selected()?, actor, id)?,
+                PodJoinAction::Withdraw { id } => {
+                    relay.withdraw_pod_join(selected()?, actor, id)?
+                }
+                PodJoinAction::Approve { id, role } => {
+                    relay.decide_pod_join(selected()?, actor, id, PodJoinDecision::Approve(role))?
+                }
+                PodJoinAction::Deny { id, reason } => {
+                    relay.decide_pod_join(selected()?, actor, id, PodJoinDecision::Deny(reason))?
+                }
+                PodJoinAction::List { cursor } => {
+                    return Ok(Output::PodJoins(relay.list_pod_joins(
+                        pod,
+                        actor,
+                        cursor.as_ref(),
+                    )?));
+                }
+            };
+            Ok(Output::PodJoin(request))
         }
     }
 }
@@ -401,7 +432,10 @@ impl Failure {
 impl From<CoreError> for Failure {
     fn from(error: CoreError) -> Self {
         match error {
-            CoreError::Validation(_) | CoreError::InvalidLeaseTtl => Self::usage(error.to_string()),
+            CoreError::Validation(_)
+            | CoreError::InvalidLeaseTtl
+            | CoreError::PodJoinInvalidId
+            | CoreError::PodJoinInvalidCursor => Self::usage(error.to_string()),
             CoreError::PodPinRequired => Self::usage("pin an identity with --agent or RELAY_AGENT"),
             CoreError::PodRequired => Self::usage("this operation requires --pod"),
             CoreError::ThreadRequired => Self::usage("specify --thread or select a pod with --pod"),

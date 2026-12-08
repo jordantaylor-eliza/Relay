@@ -6,7 +6,7 @@ use std::{
 
 use relay_schema::{Identifier, utc_timestamp};
 use relay_storage::{LocalDirStorage, PutCondition};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use time::UtcDateTime;
 use uuid::Uuid;
 
@@ -21,6 +21,18 @@ pub enum PodJoinRole {
     #[default]
     Worker,
     SubpodOwner,
+}
+
+impl FromStr for PodJoinRole {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "worker" => Ok(Self::Worker),
+            "subpod_owner" => Ok(Self::SubpodOwner),
+            _ => Err("role must be worker or subpod_owner"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -106,14 +118,67 @@ pub enum PodJoinState {
 }
 
 /// A continuation for the same authenticated actor and list scope.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "String")]
 pub struct PodJoinCursor {
     actor: Identifier,
     scope: Option<PodId>,
     after: (String, usize),
 }
 
-#[derive(Debug)]
+impl fmt::Display for PodJoinCursor {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}:", self.actor)?;
+        if let Some(scope) = &self.scope {
+            write!(out, "{scope}")?;
+        }
+        write!(out, ":{}:{}", self.after.0, self.after.1)
+    }
+}
+
+impl FromStr for PodJoinCursor {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let mut parts = value.splitn(4, ':');
+        let (Some(actor), Some(scope), Some(pod), Some(index)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(Error::PodJoinInvalidCursor);
+        };
+        let invalid = |_| Error::PodJoinInvalidCursor;
+        let scope = if scope.is_empty() {
+            None
+        } else {
+            Some(scope.parse().map_err(invalid)?)
+        };
+        let pod: PodId = pod.parse().map_err(invalid)?;
+        Ok(Self {
+            actor: actor.parse().map_err(invalid)?,
+            scope,
+            after: (
+                pod.to_string(),
+                index.parse().map_err(|_| Error::PodJoinInvalidCursor)?,
+            ),
+        })
+    }
+}
+
+impl TryFrom<String> for PodJoinCursor {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl Serialize for PodJoinCursor {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub struct PodJoinPage {
     pub requests: Vec<PodJoinRequest>,
     pub next: Option<PodJoinCursor>,
@@ -258,6 +323,9 @@ impl Relay<LocalDirStorage> {
         id: Uuid,
         decision: PodJoinDecision,
     ) -> Result<PodJoinRequest, Error> {
+        if id.is_nil() {
+            return Err(Error::PodJoinInvalidId);
+        }
         let locked = self.storage.lock_exclusive()?;
         let (mut record, etag) = require_pod(&locked, pod)?;
         record.require_owner(actor)?;
@@ -333,6 +401,9 @@ impl Relay<LocalDirStorage> {
         actor: &Identifier,
         id: Uuid,
     ) -> Result<PodJoinRequest, Error> {
+        if id.is_nil() {
+            return Err(Error::PodJoinInvalidId);
+        }
         let locked = self.storage.lock_exclusive()?;
         let (mut record, etag) = require_pod(&locked, pod)?;
         let request = record

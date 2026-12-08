@@ -1,6 +1,6 @@
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Cursor, Write},
+    io::{BufRead, BufReader, Cursor, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -427,8 +427,14 @@ fn http_initializes_lists_tools_sends_and_claims() {
             "handoff",
             "inbox",
             "pod_grant",
+            "pod_join_approve",
+            "pod_join_deny",
+            "pod_join_list",
+            "pod_join_request",
+            "pod_join_withdraw",
             "pod_list",
             "pod_revoke",
+            "pod_revoke_owner",
             "pod_show",
             "reply",
             "send",
@@ -641,17 +647,15 @@ fn http_limits_request_size_and_time() {
     assert!(status.starts_with("HTTP/1.1 408 "), "{status}");
 }
 
-#[test]
-fn http_tls_negotiates_x25519mlkem768_and_requires_tls13() {
-    let root = tempdir().unwrap();
-    let tokens = mapping(root.path());
+fn native_tls(root: &Path) -> (Server, RootCertStore) {
+    let tokens = mapping(root);
     let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-    let cert = root.path().join("cert.pem");
-    let key = root.path().join("key.pem");
+    let cert = root.join("cert.pem");
+    let key = root.join("key.pem");
     fs::write(&cert, generated.cert.pem()).unwrap();
     fs::write(&key, generated.signing_key.serialize_pem()).unwrap();
     let server = Server::start(
-        root.path(),
+        root,
         &tokens,
         &[
             "--bind",
@@ -664,37 +668,183 @@ fn http_tls_negotiates_x25519mlkem768_and_requires_tls13() {
     );
     assert!(server.addr.ip().is_unspecified());
     assert!(server.url.starts_with("https://"));
-    let addr = (Ipv4Addr::LOCALHOST, server.addr.port());
-    let connect = |versions: &[&'static rustls::SupportedProtocolVersion]| {
-        let mut roots = RootCertStore::empty();
-        roots.add(generated.cert.der().clone()).unwrap();
-        let config = ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_protocol_versions(versions)
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        let conn =
-            ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
-        let socket = TcpStream::connect(addr).unwrap();
-        socket.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
-        StreamOwned::new(conn, socket)
-    };
-    let mut tls = connect(&[&rustls::version::TLS13]);
+    let mut roots = RootCertStore::empty();
+    roots.add(generated.cert.der().clone()).unwrap();
+    (server, roots)
+}
+
+fn connect_tls(
+    server: &Server,
+    roots: RootCertStore,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> StreamOwned<ClientConnection, TcpStream> {
+    let config = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(versions)
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let conn = ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
+    let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, server.addr.port())).unwrap();
+    socket.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+    StreamOwned::new(conn, socket)
+}
+
+fn assert_hybrid(tls: &mut StreamOwned<ClientConnection, TcpStream>) {
     tls.conn.complete_io(&mut tls.sock).unwrap();
     assert_eq!(tls.conn.protocol_version(), Some(ProtocolVersion::TLSv1_3));
     assert_eq!(
         tls.conn.negotiated_key_exchange_group().unwrap().name(),
         NamedGroup::X25519MLKEM768
     );
+}
+
+#[test]
+fn http_tls_negotiates_x25519mlkem768_and_requires_tls13() {
+    let root = tempdir().unwrap();
+    let (server, roots) = native_tls(root.path());
+    let mut tls = connect_tls(&server, roots.clone(), &[&rustls::version::TLS13]);
+    assert_hybrid(&mut tls);
     let body = initialize().to_string();
     write!(tls, "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {ALICE}\r\nAccept: {ACCEPT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     let mut status = String::new();
     BufReader::new(tls).read_line(&mut status).unwrap();
     assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
 
-    let mut tls12 = connect(&[&rustls::version::TLS12]);
+    let mut tls12 = connect_tls(&server, roots, &[&rustls::version::TLS12]);
     let error = tls12.conn.complete_io(&mut tls12.sock).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
+}
+
+// Ticket 26 AC 3, functional
+#[test]
+fn pod_join_https_rejects_spoofing_and_redacts_errors() {
+    let root = tempdir().unwrap();
+    let root = root.path();
+    for pod in ["work", "work/child", "work/sibling"] {
+        output(&mut at(root), &["--agent", "alice", "pod", "create", pod]);
+    }
+    let (server, roots) = native_tls(root);
+    let request = |token, tool, arguments: Value, status| {
+        let mut tls = connect_tls(&server, roots.clone(), &[&rustls::version::TLS13]);
+        assert_hybrid(&mut tls);
+        let body =
+            mcp_message("tools/call", json!({"name":tool, "arguments":arguments})).to_string();
+        write!(tls, "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAccept: {ACCEPT}\r\nContent-Type: application/json\r\nMCP-Protocol-Version: {MCP_PROTOCOL}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len()).unwrap();
+        if let Some(token) = token {
+            write!(tls, "Authorization: Bearer {token}\r\n").unwrap();
+        }
+        write!(tls, "\r\n{body}").unwrap();
+        let mut reader = BufReader::new(tls);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with(&format!("HTTP/1.1 {status} ")), "{line}");
+        let mut headers = String::new();
+        loop {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            headers.push_str(&line);
+        }
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            })
+            .unwrap_or(0);
+        let mut response = vec![0; length];
+        reader.read_exact(&mut response).unwrap();
+        let response = String::from_utf8(response).unwrap();
+        for secret in [ALICE, BOB, UNKNOWN, "authorization:", "Bearer "] {
+            assert!(!headers.contains(secret) && !response.contains(secret));
+        }
+        if status == 200 {
+            serde_json::from_str::<Value>(&response).unwrap()["result"].clone()
+        } else {
+            assert!(!response.contains("sensitive-text"));
+            Value::Null
+        }
+    };
+    let call = |token, tool, args| request(Some(token), tool, args, 200);
+    let child = json!({"pod": "work/child", "id": ID});
+    for token in [None, Some(UNKNOWN)] {
+        request(token, "pod_join_request", child.clone(), 401);
+    }
+    let pending = tool_output(call(BOB, "pod_join_request", child.clone()));
+    assert_eq!(pending["requester"], "bob");
+    assert_eq!(pending["state"]["status"], "pending");
+    for (token, tool, args, message) in [
+        (
+            BOB,
+            "pod_join_request",
+            json!({"pod": "work/child", "id": ID, "requester": "sensitive-text"}),
+            "invalid arguments",
+        ),
+        (
+            BOB,
+            "pod_join_approve",
+            json!({"pod": "work/child", "id": ID, "actor": "alice"}),
+            "invalid arguments",
+        ),
+        (BOB, "pod_join_approve", child.clone(), "pod access denied"),
+        (
+            BOB,
+            "pod_join_list",
+            json!({"pod": "work/child"}),
+            "pod access denied",
+        ),
+        (
+            ALICE,
+            "pod_join_approve",
+            json!({"pod": "work/sibling", "id": ID}),
+            "pod join request does not exist",
+        ),
+        (
+            ALICE,
+            "pod_join_deny",
+            json!({"pod": "work/child", "id": ID, "reason": "sensitive-text\n"}),
+            "invalid arguments",
+        ),
+        (
+            ALICE,
+            "pod_join_deny",
+            json!({"pod": "work/child", "id": ID, "body": "sensitive-text"}),
+            "invalid arguments",
+        ),
+    ] {
+        let result = call(token, tool, args);
+        super::pods::pod_mcp_denied(result.clone(), message);
+        assert!(!result.to_string().contains("sensitive-text"));
+    }
+    let denied = tool_output(call(
+        ALICE,
+        "pod_join_deny",
+        json!({"pod": "work/child", "id": ID, "reason": "sensitive-text"}),
+    ));
+    assert_eq!(denied["state"]["reason"], "sensitive-text");
+    assert_eq!(
+        tool_output(call(BOB, "pod_join_list", json!({})))["requests"],
+        json!([denied])
+    );
+    let conflict = call(ALICE, "pod_join_approve", child);
+    assert_eq!(conflict["isError"], true);
+    assert!(!conflict.to_string().contains("sensitive-text"));
+
+    fs::write(
+        root.join("pods/work/subpods/child/pod.json"),
+        "sensitive-text",
+    )
+    .unwrap();
+    let corrupt = call(ALICE, "pod_join_list", json!({"pod": "work/child"}));
+    super::pods::pod_mcp_denied(corrupt.clone(), "invalid or inconsistent record");
+    assert!(!corrupt.to_string().contains("sensitive-text"));
+    assert!(matches!(
+        server.stderr.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
 }

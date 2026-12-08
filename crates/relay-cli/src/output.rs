@@ -1,6 +1,8 @@
 use std::io::{self, Write};
 
-use relay_core::{PodRecord, PodView, WorkerState};
+use relay_core::{
+    PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodRecord, PodView, WorkerState,
+};
 use relay_schema::{ClaimResult, InboxEntry, Lease, Message, MessageContent};
 use serde::Serialize;
 
@@ -12,7 +14,10 @@ pub(crate) enum Output {
     ClaimResult(ClaimResult),
     PodCreated(PodRecord),
     PodUpdated(PodRecord),
+    PodOwnerRevoked(PodRecord),
     Pod(PodView),
+    PodJoin(PodJoinRequest),
+    PodJoins(PodJoinPage),
 }
 
 impl Output {
@@ -24,8 +29,12 @@ impl Output {
                 Self::Inbox(entries) => write_json(out, entries),
                 Self::Lease(lease) => write_json(out, lease),
                 Self::ClaimResult(result) => write_json(out, result),
-                Self::PodCreated(record) | Self::PodUpdated(record) => write_json(out, record),
+                Self::PodCreated(record)
+                | Self::PodUpdated(record)
+                | Self::PodOwnerRevoked(record) => write_json(out, record),
                 Self::Pod(view) => write_json(out, view),
+                Self::PodJoin(request) => write_json(out, request),
+                Self::PodJoins(page) => write_json(out, page),
             };
         }
 
@@ -81,6 +90,9 @@ impl Output {
                 )
             }
             Self::PodUpdated(record) => writeln!(out, "Updated worker roster for {}.", record.id),
+            Self::PodOwnerRevoked(record) => {
+                writeln!(out, "Revoked a delegated owner in {}.", record.id)
+            }
             Self::Pod(view) => {
                 let record = &view.record;
                 writeln!(out, "Pod {}\nOwner: {}", record.id, record.owner)?;
@@ -89,6 +101,12 @@ impl Output {
                 }
                 if let Some(purpose) = &record.purpose {
                     writeln!(out, "Purpose: {}", purpose.as_str().escape_debug())?;
+                }
+                if !record.delegated_owners.is_empty() {
+                    writeln!(out, "Delegated owners:")?;
+                    for owner in &record.delegated_owners {
+                        writeln!(out, "  {owner}")?;
+                    }
                 }
                 if record.workers.is_empty() {
                     writeln!(out, "Workers: none")?;
@@ -110,7 +128,46 @@ impl Output {
                 }
                 Ok(())
             }
+            Self::PodJoin(request) => write_join_request(out, request),
+            Self::PodJoins(page) => {
+                if page.requests.is_empty() {
+                    writeln!(out, "No pod join requests.")?;
+                }
+                for request in &page.requests {
+                    write_join_request(out, request)?;
+                }
+                if let Some(next) = &page.next {
+                    writeln!(out, "Next cursor: {next}")?;
+                }
+                Ok(())
+            }
         }
+    }
+}
+
+fn write_join_request(out: &mut impl Write, request: &PodJoinRequest) -> io::Result<()> {
+    write!(
+        out,
+        "{} {} requested by {} at {}: ",
+        request.pod, request.id, request.requester, request.created_at
+    )?;
+    match &request.state {
+        PodJoinState::Pending {} => writeln!(out, "pending"),
+        PodJoinState::Approved { actor, at, role } => {
+            let role = match role {
+                PodJoinRole::Worker => "worker",
+                PodJoinRole::SubpodOwner => "subpod_owner",
+            };
+            writeln!(out, "approved as {role} by {actor} at {at}")
+        }
+        PodJoinState::Denied { actor, at, reason } => {
+            write!(out, "denied by {actor} at {at}")?;
+            if let Some(reason) = reason {
+                write!(out, " ({})", reason.as_str().escape_debug())?;
+            }
+            writeln!(out)
+        }
+        PodJoinState::Withdrawn { actor, at } => writeln!(out, "withdrawn by {actor} at {at}"),
     }
 }
 

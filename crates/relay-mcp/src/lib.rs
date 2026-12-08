@@ -7,7 +7,7 @@ pub use http::HttpServer;
 
 use std::sync::Arc;
 
-use relay_core::{Error as CoreError, OutgoingMessage, Relay, WorkerState};
+use relay_core::{Error as CoreError, OutgoingMessage, PodJoinDecision, Relay, WorkerState};
 use relay_schema::{ClaimResult, Identifier, Lease};
 use relay_storage::LocalDirStorage;
 use rmcp::{
@@ -24,8 +24,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use input::{
-    ClaimInput, HandoffInput, InboxInput, PodInput, PodListInput, ReplyInput, SendInput,
-    SteerInput, ThreadInput, WorkerInput,
+    ClaimInput, HandoffInput, InboxInput, PodAgentInput, PodInput, PodJoinApproveInput,
+    PodJoinDenyInput, PodJoinInput, PodJoinListInput, PodListInput, ReplyInput, SendInput,
+    SteerInput, ThreadInput,
 };
 
 /// A Relay MCP server with an optional pinned identity.
@@ -255,10 +256,10 @@ impl RelayMcp {
 
     #[tool(
         description = "As pod owner, grant worker access to an agent ID.",
-        input_schema = schema_for_input::<WorkerInput>().expect("pod_grant has an object schema")
+        input_schema = schema_for_input::<PodAgentInput>().expect("pod_grant has an object schema")
     )]
     async fn pod_grant(&self, args: JsonObject) -> CallToolResult {
-        self.run(args, |relay, input: WorkerInput, pin| {
+        self.run(args, |relay, input: PodAgentInput, pin| {
             Ok(relay.set_pod_worker(
                 &input.pod,
                 pin.ok_or(CoreError::PodPinRequired)?,
@@ -271,15 +272,107 @@ impl RelayMcp {
 
     #[tool(
         description = "As pod owner, permanently revoke a worker's access.",
-        input_schema = schema_for_input::<WorkerInput>().expect("pod_revoke has an object schema")
+        input_schema = schema_for_input::<PodAgentInput>().expect("pod_revoke has an object schema")
     )]
     async fn pod_revoke(&self, args: JsonObject) -> CallToolResult {
-        self.run(args, |relay, input: WorkerInput, pin| {
+        self.run(args, |relay, input: PodAgentInput, pin| {
             Ok(relay.set_pod_worker(
                 &input.pod,
                 pin.ok_or(CoreError::PodPinRequired)?,
                 &input.agent,
                 WorkerState::Revoked,
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Request access to a known pod as the authenticated agent. Reuse id when retrying.",
+        input_schema = schema_for_input::<PodJoinInput>().expect("pod_join_request has an object schema")
+    )]
+    async fn pod_join_request(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodJoinInput, pin| {
+            Ok(relay.submit_pod_join(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                input.id,
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Withdraw your own pending request in the selected pod.",
+        input_schema = schema_for_input::<PodJoinInput>().expect("pod_join_withdraw has an object schema")
+    )]
+    async fn pod_join_withdraw(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodJoinInput, pin| {
+            Ok(relay.withdraw_pod_join(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                input.id,
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Approve a request as the selected pod's owner. Only the parent owner can grant subpod_owner.",
+        input_schema = schema_for_input::<PodJoinApproveInput>().expect("pod_join_approve has an object schema")
+    )]
+    async fn pod_join_approve(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodJoinApproveInput, pin| {
+            Ok(relay.decide_pod_join(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                input.id,
+                PodJoinDecision::Approve(input.role),
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Deny a request as the selected pod's owner.",
+        input_schema = schema_for_input::<PodJoinDenyInput>().expect("pod_join_deny has an object schema")
+    )]
+    async fn pod_join_deny(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodJoinDenyInput, pin| {
+            Ok(relay.decide_pod_join(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                input.id,
+                PodJoinDecision::Deny(input.reason),
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "List your own requests across pods, or audit the selected pod as its owner. Returns up to 100 records.",
+        input_schema = schema_for_input::<PodJoinListInput>().expect("pod_join_list has an object schema")
+    )]
+    async fn pod_join_list(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodJoinListInput, pin| {
+            Ok(relay.list_pod_joins(
+                input.pod.as_ref(),
+                pin.ok_or(CoreError::PodPinRequired)?,
+                input.cursor.as_ref(),
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "As parent owner, permanently revoke a delegated owner in the selected subpod.",
+        input_schema = schema_for_input::<PodAgentInput>().expect("pod_revoke_owner has an object schema")
+    )]
+    async fn pod_revoke_owner(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodAgentInput, pin| {
+            Ok(relay.revoke_pod_owner(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                &input.agent,
             )?)
         })
         .await
