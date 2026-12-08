@@ -252,7 +252,6 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             list_pods,
             read_pod,
             read_thread,
-            read_inbox,
             open_update_page,
             send,
             reply,

@@ -23,6 +23,7 @@ and remove cloud command distribution and Linux artifact jobs.
 - [x] The Mac setup documents the current Claude Code, Codex, Orca and T3 Code configuration formats.
 - [x] The cloud setup documents loopback HTTP, the Host header, a separate token per agent and the Grok Bot HTTPS form.
 - [x] Rust and desktop checks run on macOS only. The Linux artifact jobs are removed and the Ubuntu job publishes previews.
+- [ ] The desktop build and IPC allowlist match the removal of the Tasks view.
 
 ## Verification
 
@@ -32,3 +33,4 @@ and remove cloud command distribution and Linux artifact jobs.
 | Current local client formats | — | Manual **Client configuration check** uses installed Claude Code and Codex to read back the documented registrations. Check Orca's MCP settings and T3 Code's Tools form against their published docs and field definitions. |
 | Loopback HTTP and cloud form | — | Manual **Cloud configuration review** checks the documented bind and token file against Relay, origin Host rewriting against Cloudflare, and the Remote HTTPS fields against Grok Bot's documentation. |
 | macOS verification and preview publishing | — | `actionlint .github/workflows/ci.yml`; inspect the workflow for the macOS `rust` and `desktop` jobs and the main-only Ubuntu `publish-preview` job. Check the README summary and ticket board against the workflow. |
+| Desktop IPC after Tasks removal | Functional | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features custom-protocol --test ipc`, `production_ipc_is_main_webview_only` checks that `read_inbox` is unavailable to the desktop. |
