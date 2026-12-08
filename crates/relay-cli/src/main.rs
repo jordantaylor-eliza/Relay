@@ -19,7 +19,7 @@ use relay_storage::{LocalDirStorage, StorageError};
 use uuid::Uuid;
 
 use crate::{
-    args::{Claim, ClaimAction, ClaimTarget, Cli, Command, MessageArgs},
+    args::{Claim, ClaimAction, ClaimTarget, Cli, Command, McpArgs, MessageArgs},
     output::Output,
 };
 
@@ -35,14 +35,18 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), Failure> {
-    let config = Config::resolve(cli.root, cli.agent);
-    let result = match cli.command {
-        Command::Mcp => {
-            let config = config?;
-            return relay_mcp::RelayMcp::new(config.open()?, config.agent)
-                .serve_stdio()
-                .map_err(Failure::operation);
+    let config = if matches!(&cli.command, Command::Mcp(args) if args.http) {
+        if cli.agent.is_some() {
+            return Err(Failure::usage(
+                "--agent is for stdio; HTTP uses --token-file",
+            ));
         }
+        Config::root(cli.root).map(|root| Config { root, agent: None })
+    } else {
+        Config::resolve(cli.root, cli.agent)
+    };
+    let result = match cli.command {
+        Command::Mcp(args) => return serve_mcp(args, config?),
         Command::External(args) => Err(unavailable(&args)),
         Command::Inbox { watch: true, .. } => {
             Err(Failure::operation("inbox --watch is outside pass one"))
@@ -88,6 +92,26 @@ fn run(cli: Cli) -> Result<(), Failure> {
         .map_err(|_| Failure::operation("could not write the result to stdout"))
 }
 
+fn serve_mcp(args: McpArgs, config: Config) -> Result<(), Failure> {
+    if !args.http {
+        return relay_mcp::RelayMcp::new(config.open()?, config.agent)
+            .serve_stdio()
+            .map_err(Failure::operation);
+    }
+    let token_file = args
+        .token_file
+        .as_deref()
+        .ok_or_else(|| Failure::usage("--http requires --token-file"))?;
+    let http = relay_mcp::HttpServer::load(
+        (args.bind, args.port).into(),
+        token_file,
+        args.tls_cert.as_deref().zip(args.tls_key.as_deref()),
+        args.allow_host,
+    )
+    .map_err(Failure::usage)?;
+    http.serve(config.open()?).map_err(Failure::operation)
+}
+
 struct Config {
     root: PathBuf,
     agent: Option<Identifier>,
@@ -108,6 +132,13 @@ impl Config {
         {
             return Err(Failure::usage("--agent conflicts with RELAY_AGENT"));
         }
+        Ok(Self {
+            root: Self::root(root)?,
+            agent: agent.or(env_agent),
+        })
+    }
+
+    fn root(root: Option<PathBuf>) -> Result<PathBuf, Failure> {
         let root = root
             .or_else(|| env::var_os("RELAY_ROOT").map(PathBuf::from))
             .ok_or_else(|| {
@@ -116,10 +147,7 @@ impl Config {
         if root.as_os_str().is_empty() {
             return Err(Failure::usage("--root or RELAY_ROOT cannot be empty"));
         }
-        Ok(Self {
-            root,
-            agent: agent.or(env_agent),
-        })
+        Ok(root)
     }
 
     fn open(&self) -> Result<Relay<LocalDirStorage>, Failure> {

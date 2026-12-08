@@ -1,6 +1,9 @@
 //! MCP tool adapters for Relay's synchronous storage and core operations.
 
+mod http;
 mod input;
+
+pub use http::HttpServer;
 
 use std::sync::Arc;
 
@@ -23,6 +26,7 @@ use uuid::Uuid;
 use input::{ClaimInput, HandoffInput, InboxInput, ReplyInput, SendInput, ThreadInput};
 
 /// A Relay MCP server with an optional fixed write identity.
+#[derive(Clone)]
 pub struct RelayMcp {
     relay: Arc<Relay<LocalDirStorage>>,
     agent: Option<Identifier>,

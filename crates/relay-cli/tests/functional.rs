@@ -4,6 +4,8 @@ use assert_cmd::{Command, assert::Assert};
 use serde_json::{Value, json};
 use tempfile::tempdir;
 
+#[path = "functional/http.rs"]
+mod http;
 #[path = "functional/mcp.rs"]
 mod mcp;
 

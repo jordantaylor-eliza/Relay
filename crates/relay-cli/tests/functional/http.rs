@@ -1,0 +1,564 @@
+use std::{
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader, Cursor, Write},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
+
+use data_encoding::HEXLOWER;
+use rustls::{
+    ClientConfig, ClientConnection, NamedGroup, ProtocolVersion, RootCertStore, StreamOwned,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha512};
+use tempfile::tempdir;
+use ureq::{
+    Agent, Body, SendBody,
+    http::{Request, Response, StatusCode, request::Builder},
+};
+
+use super::{ID, at, fails, output};
+
+const ALICE: &str = "19e7bdbb19b678b42e99bb97a2ebf2e76c56179deadaf00f28a6b58546daed72";
+const BOB: &str = "65ab5b22dfcceaed444b10941562a235c3434e3c9352386132c0a8f2acf19be4";
+const UNKNOWN: &str = "0863117fcf151ba5c5b309148dc277c77e8813a3636722a9ff1b89d1d3c20c63";
+const MCP_PROTOCOL: &str = "2025-11-25";
+const ACCEPT: &str = "application/json, text/event-stream";
+const TEST_TIMEOUT: Duration = Duration::from_secs(25);
+
+struct Server {
+    child: Child,
+    stderr: mpsc::Receiver<String>,
+    url: String,
+    addr: SocketAddr,
+}
+
+impl Server {
+    fn start(root: &Path, token_file: &Path, args: &[&str]) -> Self {
+        let mut child = Command::new(assert_cmd::cargo::cargo_bin!("relay"))
+            .env_remove("RELAY_ROOT")
+            .env("RELAY_AGENT", "inherited-agent")
+            .arg("--root")
+            .arg(root)
+            .args(["mcp", "--http", "--port", "0", "--token-file"])
+            .arg(token_file)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (send, stderr) = mpsc::channel();
+        let pipe = child.stderr.take().unwrap();
+        thread::spawn(move || {
+            for line in BufReader::new(pipe).lines() {
+                if send.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut server = Self {
+            child,
+            stderr,
+            url: String::new(),
+            addr: "127.0.0.1:0".parse().unwrap(),
+        };
+        let line = server
+            .stderr
+            .recv_timeout(TEST_TIMEOUT)
+            .expect("MCP listener status");
+        server.url = line
+            .strip_prefix("Relay MCP listening at ")
+            .unwrap_or_else(|| panic!("{line}"))
+            .to_owned();
+        server.addr = server
+            .url
+            .split_once("://")
+            .unwrap()
+            .1
+            .strip_suffix("/mcp")
+            .unwrap()
+            .parse()
+            .unwrap();
+        server
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn mapping(root: &Path) -> PathBuf {
+    let path = root.join("tokens");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .unwrap();
+    writeln!(file, "{} alice\n{} bob", digest(ALICE), digest(BOB)).unwrap();
+    path
+}
+
+fn digest(token: &str) -> String {
+    HEXLOWER.encode(&Sha512::digest(token.as_bytes()))
+}
+
+fn client() -> Agent {
+    Agent::config_builder()
+        .proxy(None)
+        .http_status_as_error(false)
+        .timeout_global(Some(TEST_TIMEOUT))
+        .build()
+        .into()
+}
+
+fn mcp_message(method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params})
+}
+
+fn initialize() -> Value {
+    mcp_message(
+        "initialize",
+        json!({
+            "protocolVersion": MCP_PROTOCOL, "capabilities": {},
+            "clientInfo": {"name":"relay-http-test", "version":"0.1.0"}
+        }),
+    )
+}
+
+fn post(url: &str) -> Builder {
+    Request::post(url)
+        .header("accept", ACCEPT)
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", MCP_PROTOCOL)
+}
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+fn send(client: &Agent, url: &str, token: &str, body: Value) -> Response<Body> {
+    client
+        .run(
+            post(url)
+                .header("authorization", bearer(token))
+                .body(body.to_string())
+                .unwrap(),
+        )
+        .unwrap()
+}
+
+fn result(mut response: Response<Body>) -> Value {
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    assert!(!response.headers().contains_key("mcp-session-id"));
+    let response: Value =
+        serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
+    assert_eq!(response["jsonrpc"], "2.0");
+    assert_eq!(response["id"], 1);
+    assert!(response.get("error").is_none(), "{response}");
+    response["result"].clone()
+}
+
+fn call(client: &Agent, url: &str, token: &str, name: &str, args: Value) -> Value {
+    result(send(
+        client,
+        url,
+        token,
+        mcp_message("tools/call", json!({"name":name, "arguments":args})),
+    ))
+}
+
+fn tool_output(result: Value) -> Value {
+    assert_eq!(result["isError"], false, "{result}");
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn send_args() -> Value {
+    json!({"thread":"work", "to":["bob"], "id":ID, "body":"sensitive-text"})
+}
+
+#[test]
+fn http_defaults_to_loopback() {
+    let root = tempdir().unwrap();
+    let server = Server::start(root.path(), &mapping(root.path()), &[]);
+    assert_eq!(server.addr.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+    assert!(server.url.starts_with("http://"));
+    assert_eq!(
+        result(send(&client(), &server.url, ALICE, initialize()))["serverInfo"]["name"],
+        "relay"
+    );
+}
+
+#[test]
+fn http_requires_explicit_non_loopback_bind() {
+    let root = tempdir().unwrap();
+    let tokens = mapping(root.path());
+    for ip in ["0.0.0.0", "::"] {
+        fails(&mut at(root.path()), &["mcp", "--bind", ip], 2, "--http");
+        fails(
+            at(root.path())
+                .args(["mcp", "--http", "--token-file"])
+                .arg(&tokens),
+            &["--bind", ip],
+            2,
+            "non-loopback HTTP binds require --tls-cert and --tls-key",
+        );
+    }
+}
+
+#[test]
+fn http_rejects_missing_or_invalid_token() {
+    let root = tempdir().unwrap();
+    let tokens = mapping(root.path());
+    // Register a weak token digest to prove the token format policy is enforced at login.
+    let weak = "0".repeat(64);
+    let short = "0123456789abcdef";
+    writeln!(
+        OpenOptions::new().append(true).open(&tokens).unwrap(),
+        "{} eve\n{} eve",
+        digest(&weak),
+        digest(short)
+    )
+    .unwrap();
+    let server = Server::start(root.path(), &tokens, &[]);
+    let client = client();
+    let request = || post(&server.url);
+    let mut missing = client
+        .run(request().body(initialize().to_string()).unwrap())
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(missing.headers()["www-authenticate"], "Bearer");
+    let error = missing.body_mut().read_to_string().unwrap();
+    let invalid = [
+        request().header("authorization", bearer(UNKNOWN)),
+        request().header("authorization", bearer(short)),
+        request().header("authorization", bearer(&weak)),
+        request().header("authorization", "Basic YWxpY2U6cGFzcw=="),
+        request()
+            .header("authorization", bearer(ALICE))
+            .header("authorization", bearer(BOB)),
+        Request::get(&server.url),
+        Request::delete(&server.url).header("authorization", bearer(UNKNOWN)),
+    ];
+    for request in invalid {
+        let mut response = client.run(request.body(String::new()).unwrap()).unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(response.body_mut().read_to_string().unwrap(), error);
+    }
+}
+
+#[test]
+fn http_token_pins_write_identity_and_rejects_impersonation() {
+    let root = tempdir().unwrap();
+    let server = Server::start(root.path(), &mapping(root.path()), &[]);
+    let client = client();
+    let mut forged = send_args();
+    forged["from"] = json!("bob");
+    let forbidden = |token, tool, args| {
+        let reply = call(&client, &server.url, token, tool, args);
+        assert_eq!(reply["isError"], true, "{reply}");
+        assert!(
+            reply
+                .to_string()
+                .contains("conflicts with the pinned identity")
+        );
+        assert!(!reply.to_string().contains("sensitive-text"));
+    };
+    forbidden(ALICE, "send", forged);
+    assert_eq!(
+        output(&mut at(root.path()), &["thread", "--thread", "work"]),
+        json!([])
+    );
+    let sent = tool_output(call(&client, &server.url, ALICE, "send", send_args()));
+    assert_eq!(sent["from"], "alice");
+    forbidden(
+        BOB,
+        "reply",
+        json!({"parent":ID, "from":"alice", "body":"sensitive-text"}),
+    );
+    forbidden(
+        BOB,
+        "handoff",
+        json!({"thread":"work", "stream":"build", "to":["alice"], "from":"alice", "body":"sensitive-text"}),
+    );
+    assert_eq!(
+        output(&mut at(root.path()), &["thread", "--thread", "work"]),
+        json!([sent])
+    );
+    for action in ["claim", "renew", "complete", "write"] {
+        let mut args = json!({"action":action, "recipient":"bob", "id":ID, "claimer":"alice"});
+        if action != "claim" {
+            args["epoch"] = json!(1);
+        }
+        if action == "write" {
+            args["body"] = json!("sensitive-text");
+        }
+        forbidden(BOB, "claim", args);
+    }
+    assert_eq!(
+        output(&mut at(root.path()), &["inbox", "--recipient", "bob"]),
+        json!([{"message":sent}])
+    );
+    assert_eq!(
+        tool_output(call(
+            &client,
+            &server.url,
+            BOB,
+            "claim",
+            json!({"action":"claim", "recipient":"bob", "id":ID})
+        ))["holder"],
+        "bob"
+    );
+    assert_eq!(
+        tool_output(call(
+            &client,
+            &server.url,
+            ALICE,
+            "inbox",
+            json!({"recipient":"bob"})
+        ))[0]["message"],
+        sent
+    );
+    assert!(server.stderr.try_recv().is_err());
+}
+
+#[test]
+fn http_initializes_lists_tools_sends_and_claims() {
+    let root = tempdir().unwrap();
+    let server = Server::start(root.path(), &mapping(root.path()), &[]);
+    let client = client();
+    let info = result(send(&client, &server.url, ALICE, initialize()));
+    assert_eq!(info["protocolVersion"], MCP_PROTOCOL);
+    assert_eq!(info["serverInfo"]["name"], "relay");
+    assert!(info["capabilities"]["tools"].is_object());
+    let mut ready = send(
+        &client,
+        &server.url,
+        ALICE,
+        json!({"jsonrpc":"2.0", "method":"notifications/initialized"}),
+    );
+    assert_eq!(ready.status(), StatusCode::ACCEPTED);
+    assert!(ready.body_mut().read_to_string().unwrap().is_empty());
+    let listed = result(send(
+        &client,
+        &server.url,
+        ALICE,
+        mcp_message("tools/list", json!({})),
+    ));
+    let mut names: Vec<_> = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["claim", "handoff", "inbox", "reply", "send", "thread"]
+    );
+
+    let sent = tool_output(call(&client, &server.url, ALICE, "send", send_args()));
+    assert_eq!(sent["id"], ID);
+    assert_eq!(sent["from"], "alice");
+    let lease = tool_output(call(
+        &client,
+        &server.url,
+        ALICE,
+        "claim",
+        json!({"action":"claim", "recipient":"bob", "id":ID}),
+    ));
+    assert_eq!(lease["holder"], "alice");
+    assert_eq!(lease["epoch"], 1);
+    assert_eq!(
+        output(&mut at(root.path()), &["thread", "--thread", "work"]),
+        json!([sent])
+    );
+    assert_eq!(
+        output(&mut at(root.path()), &["inbox", "--recipient", "bob"]),
+        json!([{"message":sent, "lease":lease}])
+    );
+}
+
+#[test]
+fn http_refuses_unsafe_token_files() {
+    let root = tempdir().unwrap();
+    let tokens = mapping(root.path());
+    for mode in [0o640, 0o604] {
+        fs::set_permissions(&tokens, fs::Permissions::from_mode(mode)).unwrap();
+        fails(
+            at(root.path())
+                .args(["mcp", "--http", "--token-file"])
+                .arg(&tokens),
+            &[],
+            2,
+            "must be a private regular file",
+        );
+    }
+    fs::set_permissions(&tokens, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        assert!(
+            Command::new("chmod")
+                .args(["+a", "everyone allow read"])
+                .arg(&tokens)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fails(
+            at(root.path())
+                .args(["mcp", "--http", "--token-file"])
+                .arg(&tokens),
+            &[],
+            2,
+            "must have no extended access control list",
+        );
+        assert!(
+            Command::new("chmod")
+                .arg("-N")
+                .arg(&tokens)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(
+        &tokens,
+        format!("{hash} alice\n{hash} bob\n", hash = digest(ALICE)),
+    )
+    .unwrap();
+    fails(
+        at(root.path())
+            .args(["mcp", "--http", "--token-file"])
+            .arg(&tokens),
+        &[],
+        2,
+        "duplicate SHA-512 token digest",
+    );
+    fs::write(&tokens, format!("{ALICE} alice\n")).unwrap();
+    let failure = fails(
+        at(root.path())
+            .args(["mcp", "--http", "--token-file"])
+            .arg(&tokens),
+        &[],
+        2,
+        "invalid SHA-512 hex digest",
+    );
+    assert!(!String::from_utf8_lossy(&failure.get_output().stderr).contains(ALICE));
+}
+
+#[test]
+fn http_rejects_disallowed_origin_and_host() {
+    let root = tempdir().unwrap();
+    let server = Server::start(
+        root.path(),
+        &mapping(root.path()),
+        &["--allow-host", "relay.example:443"],
+    );
+    let client = client();
+    for (header, value, expected) in [
+        ("origin", "https://relay.example", StatusCode::FORBIDDEN),
+        ("host", "foreign.example", StatusCode::FORBIDDEN),
+        ("host", "relay.example", StatusCode::FORBIDDEN),
+        ("host", "relay.example:443", StatusCode::OK),
+    ] {
+        let request = post(&server.url)
+            .header("authorization", bearer(ALICE))
+            .header(header, value)
+            .body(initialize().to_string())
+            .unwrap();
+        assert_eq!(client.run(request).unwrap().status(), expected);
+    }
+}
+
+#[test]
+fn http_limits_request_size_and_time() {
+    let root = tempdir().unwrap();
+    let server = Server::start(root.path(), &mapping(root.path()), &[]);
+    let client = client();
+    let oversized = "x".repeat(1024 * 1024 + 1);
+    let request = || post(&server.url).header("authorization", bearer(ALICE));
+    let fixed = client.run(request().body(&oversized).unwrap()).unwrap();
+    assert_eq!(fixed.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let mut reader = Cursor::new(oversized);
+    let chunked = client
+        .run(request().body(SendBody::from_reader(&mut reader)).unwrap())
+        .unwrap();
+    assert_eq!(chunked.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let mut stream = TcpStream::connect(server.addr).unwrap();
+    stream.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+    write!(stream, "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {ALICE}\r\nAccept: {ACCEPT}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{", server.addr).unwrap();
+    let mut status = String::new();
+    BufReader::new(stream).read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 408 "), "{status}");
+}
+
+#[test]
+fn http_tls_negotiates_x25519mlkem768_and_requires_tls13() {
+    let root = tempdir().unwrap();
+    let tokens = mapping(root.path());
+    let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let cert = root.path().join("cert.pem");
+    let key = root.path().join("key.pem");
+    fs::write(&cert, generated.cert.pem()).unwrap();
+    fs::write(&key, generated.signing_key.serialize_pem()).unwrap();
+    let server = Server::start(
+        root.path(),
+        &tokens,
+        &[
+            "--bind",
+            "0.0.0.0",
+            "--tls-cert",
+            cert.to_str().unwrap(),
+            "--tls-key",
+            key.to_str().unwrap(),
+        ],
+    );
+    assert!(server.addr.ip().is_unspecified());
+    assert!(server.url.starts_with("https://"));
+    let addr = (Ipv4Addr::LOCALHOST, server.addr.port());
+    let connect = |versions: &[&'static rustls::SupportedProtocolVersion]| {
+        let mut roots = RootCertStore::empty();
+        roots.add(generated.cert.der().clone()).unwrap();
+        let config = ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_protocol_versions(versions)
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        let conn =
+            ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
+        let socket = TcpStream::connect(addr).unwrap();
+        socket.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+        StreamOwned::new(conn, socket)
+    };
+    let mut tls = connect(&[&rustls::version::TLS13]);
+    tls.conn.complete_io(&mut tls.sock).unwrap();
+    assert_eq!(tls.conn.protocol_version(), Some(ProtocolVersion::TLSv1_3));
+    assert_eq!(
+        tls.conn.negotiated_key_exchange_group().unwrap().name(),
+        NamedGroup::X25519MLKEM768
+    );
+    let body = initialize().to_string();
+    write!(tls, "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {ALICE}\r\nAccept: {ACCEPT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut status = String::new();
+    BufReader::new(tls).read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
+
+    let mut tls12 = connect(&[&rustls::version::TLS12]);
+    let error = tls12.conn.complete_io(&mut tls12.sock).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
+}

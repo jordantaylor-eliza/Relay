@@ -1,4 +1,4 @@
-use std::{ffi::OsString, num::NonZeroU64, path::PathBuf};
+use std::{ffi::OsString, net::IpAddr, num::NonZeroU64, path::PathBuf};
 
 use clap::{ArgGroup, Args, Parser, Subcommand, value_parser};
 use relay_core::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
@@ -77,10 +77,41 @@ pub(crate) enum Command {
     },
     /// Acquire a lease on an inbox entry, or act on a lease you hold.
     Claim(Claim),
-    /// Serve Relay tools over MCP stdio.
-    Mcp,
+    /// Serve Relay tools over MCP (stdio by default).
+    Mcp(McpArgs),
     #[command(external_subcommand)]
     External(Vec<OsString>),
+}
+
+#[derive(Args)]
+pub(crate) struct McpArgs {
+    /// Use Streamable HTTP at /mcp.
+    #[arg(long, requires = "token_file")]
+    pub http: bool,
+
+    /// IP address to listen on. Non-loopback addresses require TLS.
+    #[arg(long, requires = "http", default_value = "127.0.0.1")]
+    pub bind: IpAddr,
+
+    /// TCP port. Use 0 to let the OS assign one.
+    #[arg(long, requires = "http", default_value_t = 3000)]
+    pub port: u16,
+
+    /// Private file containing SHA-512 token digests and their agent IDs.
+    #[arg(long, requires = "http", value_name = "FILE")]
+    pub token_file: Option<PathBuf>,
+
+    /// PEM certificate chain for native TLS.
+    #[arg(long, requires_all = ["http", "tls_key"], value_name = "FILE")]
+    pub tls_cert: Option<PathBuf>,
+
+    /// PEM private key for native TLS.
+    #[arg(long, requires_all = ["http", "tls_cert"], value_name = "FILE")]
+    pub tls_key: Option<PathBuf>,
+
+    /// Additional HTTP Host name or authority to accept. Repeat as needed.
+    #[arg(long, requires = "http", value_name = "HOST[:PORT]")]
+    pub allow_host: Vec<String>,
 }
 
 #[derive(Args)]
