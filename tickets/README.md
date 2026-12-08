@@ -36,7 +36,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | 08 | [Expose the pass-one MCP tools over stdio](08-relay-mcp-stdio.md) | Pass one | 07 | done |
 | 09 | [Document and verify pass-one usage](09-pass-one-usage-and-verification.md) | Pass one | 08 | done |
 | 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | done |
-| 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | in-progress |
+| 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | done |
 | 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | ready-for-agent |
 | 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | ready-for-agent |
 

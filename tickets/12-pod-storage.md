@@ -4,17 +4,17 @@
 
 **Blocked by:** [10 (Streamable HTTP)](10-mcp-streamable-http.md)
 
-**Status:** in-progress
+**Status:** done
 
 **Spec:** [Pods and roles](../docs/SPEC.md#11-pods-and-roles)
 
-- [ ] Validate pod and agent IDs and the roster record. Reject malformed records, a pod ID that disagrees with its key, and a roster that places the owner among the workers.
-- [ ] The pinned local CLI creates a pod with itself as sole owner. Exactly one concurrent create wins. A failed create preserves the winner's record. Only the pinned owner can inspect it at this stage.
-- [ ] Scoped keys isolate pod records, threads, inboxes, claims, and UUID bindings from other pods and ordinary operations. Initialization and scoped access use the existing root lock and key rules.
-- [ ] Until ticket 11 enforces member permissions, only bootstrap and owner inspection are exposed. CLI, stdio, and HTTP deny attempts to route ordinary message and claim operations into a pod.
-- [ ] A subpod uses `PARENT/CHILD` with two levels at most. Only the existing parent's owner can create it. Names are unique per parent, concurrent creates have one winner, and parent inspection lists immediate subpods.
-- [ ] Parent pods, siblings, and ordinary operations have independent threads, rosters, inboxes, claims, and UUID bindings. Malformed or inconsistent subpod records fail closed.
-- [ ] A pod or subpod can store a descriptive purpose at creation and show it to its owner. Purpose is optional, contains 1–256 UTF-8 bytes including a non-whitespace character, and rejects control characters. Lane and outcome names follow the same identifier rules and require no type.
+- [x] Validate pod and agent IDs and the roster record. Reject malformed records, a pod ID that disagrees with its key, and a roster that places the owner among the workers.
+- [x] The pinned local CLI creates a pod with itself as sole owner. Exactly one concurrent create wins. A failed create preserves the winner's record. Only the pinned owner can inspect it at this stage.
+- [x] Scoped keys isolate pod records, threads, inboxes, claims, and UUID bindings from other pods and ordinary operations. Initialization and scoped access use the existing root lock and key rules.
+- [x] Until ticket 11 enforces member permissions, only bootstrap and owner inspection are exposed. CLI, stdio, and HTTP deny attempts to route ordinary message and claim operations into a pod.
+- [x] A subpod uses `PARENT/CHILD` with two levels at most. Only the existing parent's owner can create it. Names are unique per parent, concurrent creates have one winner, and parent inspection lists immediate subpods.
+- [x] Parent pods, siblings, and ordinary operations have independent threads, rosters, inboxes, claims, and UUID bindings. Malformed or inconsistent subpod records fail closed.
+- [x] A pod or subpod can store a descriptive purpose at creation and show it to its owner. Purpose is optional, contains 1–256 UTF-8 bytes including a non-whitespace character, and rejects control characters. Lane and outcome names follow the same identifier rules and require no type.
 
 ## Verification
 
