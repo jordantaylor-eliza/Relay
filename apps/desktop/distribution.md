@@ -70,6 +70,7 @@ basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature
 extendedKeyUsage=serverAuth
 subjectAltName=DNS:localhost
+authorityKeyIdentifier=keyid:always
 EXT
   openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
     -days 2 -extfile server.ext -out server.pem

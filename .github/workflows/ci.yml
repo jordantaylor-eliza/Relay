@@ -78,8 +78,9 @@ jobs:
           hdiutil attach "${dmgs[0]}" -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
           binary="$mount/Relay.app/Contents/MacOS/relay-desktop"
-          lipo -archs "$binary"
-          lipo -verify_arch arm64 x86_64 "$binary"
+          archs=$(lipo -archs "$binary")
+          echo "$archs"
+          [[ "$archs" == "x86_64 arm64" || "$archs" == "arm64 x86_64" ]]
       - name: Upload unsigned macOS DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

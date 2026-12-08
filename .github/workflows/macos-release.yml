@@ -122,8 +122,9 @@ jobs:
           trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
           app="$mount/Relay.app"
           binary="$app/Contents/MacOS/relay-desktop"
-          lipo -archs "$binary"
-          lipo -verify_arch arm64 x86_64 "$binary"
+          archs=$(lipo -archs "$binary")
+          echo "$archs"
+          [[ "$archs" == "x86_64 arm64" || "$archs" == "arm64 x86_64" ]]
           codesign --verify --deep --strict --all-architectures "$app"
           codesign --display --verbose=4 "$app" 2>&1 | grep 'flags=.*(runtime)' >/dev/null
           spctl --assess --type execute --verbose=2 "$app"
