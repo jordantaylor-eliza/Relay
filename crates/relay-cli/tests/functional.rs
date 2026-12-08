@@ -1,4 +1,4 @@
-use std::{path::Path, str};
+use std::{path::Path, str, sync::Barrier, thread};
 
 use assert_cmd::{Command, assert::Assert};
 use serde_json::{Value, json};
@@ -104,6 +104,47 @@ fn cli_send_inbox_thread_and_reply_round_trip() {
     assert_eq!(
         output(&mut at(root), &["inbox", "--recipient", "alice"]),
         json!([{"message": reply}])
+    );
+}
+
+#[test]
+fn cli_concurrent_sends_share_one_thread() {
+    let root = tempdir().unwrap();
+    let root = root.path();
+    let start = Barrier::new(2);
+    let mut sent = thread::scope(|scope| {
+        let writers = [("alice", ID), ("bob", SECOND_ID)].map(|(sender, id)| {
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                output(
+                    &mut at(root),
+                    &[
+                        "send",
+                        "--thread",
+                        "work",
+                        "--from",
+                        sender,
+                        "--to",
+                        "carol",
+                        "--id",
+                        id,
+                        "--body",
+                        "Concurrent send",
+                    ],
+                )
+            })
+        });
+        writers.map(|writer| writer.join().unwrap())
+    });
+    assert_eq!(sent[0]["id"], ID);
+    assert_eq!(sent[1]["id"], SECOND_ID);
+    sent.sort_unstable_by_key(|message| message["seq"].as_u64().unwrap());
+    assert_eq!(sent[0]["seq"], 0);
+    assert_eq!(sent[1]["seq"], 1);
+    assert_eq!(
+        output(&mut at(root), &["thread", "--thread", "work"]),
+        json!(sent)
     );
 }
 

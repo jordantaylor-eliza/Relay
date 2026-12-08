@@ -70,6 +70,9 @@ fn stream_events_require_stream() {
 fn inbox_claim_state_is_lease_only() {
     let unclaimed = json!({ "message": handoff() });
     assert_round_trip::<InboxEntry>(unclaimed.clone());
+    let explicit_null = json!({ "message": handoff(), "lease": null });
+    let entry = serde_json::from_value::<InboxEntry>(explicit_null).unwrap();
+    assert_eq!(serde_json::to_value(entry).unwrap(), unclaimed);
 
     let mut claimed = unclaimed;
     claimed["lease"] = lease();
@@ -104,6 +107,19 @@ fn unknown_fields_are_rejected() {
 
     let inbox = json!({ "message": handoff(), "unknown": true });
     assert!(serde_json::from_value::<InboxEntry>(inbox).is_err());
+
+    let inbox = json!({
+        "message": handoff(),
+        "lease": { "holder": "reviewer", "expiresAt": "2026-12-07T18:30:00Z", "epoch": 1 },
+        "claimResult": { "body": "Checked", "holder": "reviewer", "epoch": 1 }
+    });
+    assert_round_trip::<InboxEntry>(inbox.clone());
+    let mut invalid_result = inbox.clone();
+    invalid_result["claimResult"]["unknown"] = json!(true);
+    assert!(serde_json::from_value::<InboxEntry>(invalid_result).is_err());
+    let mut invalid_result = inbox;
+    invalid_result["claimResult"]["epoch"] = json!(0);
+    assert!(serde_json::from_value::<InboxEntry>(invalid_result).is_err());
 
     let meta = json!({
         "thread": "relay-rust",

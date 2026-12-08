@@ -33,7 +33,7 @@ jobs:
         run: cargo test --workspace --locked --lib
       - name: Integration tests
         run: |
-          cargo test --workspace --locked --test integration
+          cargo test --workspace --locked --test integration -- --show-output
           cargo test --workspace --locked --doc
       - name: Functional tests
         run: cargo test -p relay-cli --locked --test functional
