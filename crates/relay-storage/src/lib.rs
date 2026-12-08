@@ -1,7 +1,256 @@
+//! Conditional storage for Relay's serialized JSON objects.
+
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use data_encoding::{BASE32_NOPAD, HEXLOWER};
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+use thiserror::Error;
+
+/// The required precondition for a write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PutCondition<'a> {
+    /// Create only when the key is absent (If-None-Match: *).
+    IfNoneMatchStar,
+    /// Replace only when the key exists with this exact etag.
+    IfMatch(&'a str),
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct StoredObject {
+    pub body: Vec<u8>,
+    pub etag: String,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum GetResult {
+    Missing,
+    NotModified,
+    Found(StoredObject),
+}
+
+#[derive(Debug, Error)]
+pub enum StorageError {
+    #[error("invalid storage key {0:?}")]
+    InvalidKey(String),
+    #[error("unsafe storage path {0:?}")]
+    UnsafePath(PathBuf),
+    #[error("write precondition failed for {0:?}")]
+    PreconditionFailed(String),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+pub trait Storage: Send + Sync {
+    /// Return `NotModified` when the present object's etag exactly matches `if_none_match`.
+    fn get(&self, key: &str, if_none_match: Option<&str>) -> Result<GetResult, StorageError>;
+
+    /// Store the serialized bytes when the condition holds and return their etag.
+    ///
+    /// The caller must supply a condition.
+    ///
+    /// ```compile_fail
+    /// use relay_storage::Storage;
+    ///
+    /// fn write(storage: &dyn Storage) {
+    ///     storage.put("threads/demo/meta.json", b"{}");
+    /// }
+    /// ```
+    fn put(
+        &self,
+        key: &str,
+        body: &[u8],
+        condition: PutCondition<'_>,
+    ) -> Result<String, StorageError>;
+}
+
+/// A storage root on a local filesystem. Configure the root as a Relay-owned directory
+/// and coordinate access through this backend.
+#[derive(Debug)]
+pub struct LocalDirStorage {
+    root: PathBuf,
+}
+
+impl LocalDirStorage {
+    /// Open the root, creating it if needed.
+    pub fn new(root: impl AsRef<Path>) -> Result<Self, StorageError> {
+        fs::create_dir_all(root.as_ref())?;
+        Ok(Self {
+            root: fs::canonicalize(root.as_ref())?,
+        })
+    }
+
+    fn lock_file(&self) -> Result<File, StorageError> {
+        let path = self.root.join(".relay-lock");
+        regular_file_exists(&path)?;
+        Ok(OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?)
+    }
+
+    fn object_path(
+        &self,
+        relative: &Path,
+        create_parents: bool,
+    ) -> Result<Option<PathBuf>, StorageError> {
+        let mut path = self.root.clone();
+        for directory in relative.parent().expect("validated relative key") {
+            path.push(directory);
+            match checked_metadata(&path)? {
+                Some(metadata) if metadata.is_dir() => {}
+                Some(_) => return Err(StorageError::UnsafePath(path)),
+                None if create_parents => fs::create_dir(&path)?,
+                None => return Ok(None),
+            }
+        }
+        path.push(relative.file_name().expect("validated relative key"));
+        Ok(Some(path))
+    }
+}
+
+impl Storage for LocalDirStorage {
+    fn get(&self, key: &str, if_none_match: Option<&str>) -> Result<GetResult, StorageError> {
+        let relative = encode_key(key)?;
+        let lock = self.lock_file()?;
+        // Close the object before a writer attempts to replace it on Windows.
+        lock.lock_shared()?;
+
+        let Some(path) = self.object_path(&relative, false)? else {
+            return Ok(GetResult::Missing);
+        };
+        if !regular_file_exists(&path)? {
+            return Ok(GetResult::Missing);
+        }
+        let body = fs::read(path)?;
+        let etag = etag_of(&body);
+        if if_none_match == Some(etag.as_str()) {
+            Ok(GetResult::NotModified)
+        } else {
+            Ok(GetResult::Found(StoredObject { body, etag }))
+        }
+    }
+
+    fn put(
+        &self,
+        key: &str,
+        body: &[u8],
+        condition: PutCondition<'_>,
+    ) -> Result<String, StorageError> {
+        let relative = encode_key(key)?;
+        let lock = self.lock_file()?;
+        lock.lock()?;
+
+        let create = condition == PutCondition::IfNoneMatchStar;
+        let conflict = || StorageError::PreconditionFailed(key.to_owned());
+        let path = self.object_path(&relative, create)?.ok_or_else(conflict)?;
+        let exists = regular_file_exists(&path)?;
+        let matches = match condition {
+            PutCondition::IfNoneMatchStar => !exists,
+            PutCondition::IfMatch(expected) => exists && etag_of(&fs::read(&path)?) == expected,
+        };
+        if !matches {
+            return Err(conflict());
+        }
+
+        let mut temp =
+            NamedTempFile::with_prefix_in(".relay-tmp-", path.parent().expect("path under root"))?;
+        temp.write_all(body)?;
+        temp.as_file().sync_all()?;
+        if create {
+            temp.persist_noclobber(&path).map_err(|error| {
+                if error.error.kind() == io::ErrorKind::AlreadyExists {
+                    conflict()
+                } else {
+                    error.error.into()
+                }
+            })?;
+        } else {
+            temp.persist(&path).map_err(|error| error.error)?;
+        }
+        Ok(etag_of(body))
+    }
+}
+
+fn etag_of(body: &[u8]) -> String {
+    format!("\"{}\"", HEXLOWER.encode(&Sha256::digest(body)))
+}
+
+fn encode_key(key: &str) -> Result<PathBuf, StorageError> {
+    let mut path = PathBuf::new();
+    for segment in key.split('/') {
+        if segment.is_empty()
+            || segment.len() > 128
+            || segment.starts_with('.')
+            || segment.ends_with('.')
+            || !segment
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        {
+            return Err(StorageError::InvalidKey(key.to_owned()));
+        }
+
+        let stem = segment.split('.').next().expect("nonempty segment");
+        let device_name = matches!(stem, "aux" | "con" | "nul" | "prn")
+            || matches!(
+                stem.as_bytes(),
+                [b'c', b'o', b'm', b'0'..=b'9'] | [b'l', b'p', b't', b'0'..=b'9']
+            );
+        if device_name || segment.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            let (name, suffix) = match segment.strip_suffix(".json") {
+                Some(name) => (name, ".json"),
+                None => (segment, ""),
+            };
+            let encoded = BASE32_NOPAD.encode(name.as_bytes()).to_ascii_lowercase();
+            path.push(format!("+{encoded}{suffix}"));
+        } else {
+            path.push(segment);
+        }
+    }
+    Ok(path)
+}
+
+fn checked_metadata(path: &Path) -> Result<Option<Metadata>, StorageError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+                if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(StorageError::UnsafePath(path.to_owned()));
+                }
+            }
+            if metadata.is_symlink() {
+                return Err(StorageError::UnsafePath(path.to_owned()));
+            }
+            Ok(Some(metadata))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn regular_file_exists(path: &Path) -> Result<bool, StorageError> {
+    match checked_metadata(path)? {
+        Some(metadata) if metadata.is_file() => Ok(true),
+        Some(_) => Err(StorageError::UnsafePath(path.to_owned())),
+        None => Ok(false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn workspace_smoke() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "relay-storage");
+    fn encoding_preserves_the_standard_key_layout() {
+        let key = "threads/example/log/00000000000000000000.json";
+        let expected: PathBuf = key.split('/').collect();
+        assert_eq!(encode_key(key).unwrap(), expected);
     }
 }
