@@ -103,11 +103,11 @@ jobs:
           dmg="$RUNNER_TEMP/Relay-macos-universal.dmg"
           if ! xcrun notarytool submit "$dmg" --key "$work/auth.p8" --key-id "$APPLE_API_KEY" \
             --issuer "$APPLE_API_ISSUER" --wait --timeout 30m --output-format json > "$work/status.json" 2> "$work/error.log"; then
-            echo "::error::Apple notarization submission failed or timed out. Check the API credentials and App Store Connect notarization history."
+            echo "::error::Apple notarization submission failed or timed out. Check the API credentials and the output of xcrun notarytool history."
             exit 1
           fi
           if ! jq -e '.status == "Accepted"' "$work/status.json" >/dev/null; then
-            echo "::error::Apple did not accept the DMG. Check App Store Connect notarization history."
+            echo "::error::Apple did not accept the DMG. Check the output of xcrun notarytool history."
             exit 1
           fi
           xcrun stapler staple "$dmg"
