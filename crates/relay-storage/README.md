@@ -9,6 +9,9 @@ specified current etag. A failed condition leaves the object intact.
 - The etag is SHA-512 over the exact stored bytes, expressed as quoted lowercase
   hex. Whitespace, field order, and trailing newlines are significant.
   A read with an exact matching etag returns `NotModified`.
+- `Storage::list` returns the logical names of immediate objects in one
+  directory. Missing directories return an empty list. Local listing uses the
+  shared lock and excludes subdirectories and leftover temporary files.
 - Keys use `/` to separate nonempty components of up to 128 ASCII letters,
   digits, underscores, hyphens, and interior dots. This excludes absolute
   paths, traversal, backslashes, and drive or stream separators. Ordinary
