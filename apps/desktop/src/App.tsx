@@ -27,6 +27,7 @@ export default function App() {
   const [endpoint, setEndpoint] = useState("");
   const [pending, setPending] = useState<string | null>("Loading connection…");
   const [error, setError] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState(false);
   const password = useRef<HTMLInputElement>(null);
   const inFlight = useRef<Promise<void> | null>(null);
 
@@ -141,6 +142,15 @@ export default function App() {
           </fieldset>
         </form>
         {error && <p className="error" role="alert">{error}</p>}
+      </section>
+      <section className="panel" aria-labelledby="update-heading">
+        <h2 id="update-heading">Updates</h2>
+        <p>Download the latest preview and install it manually.</p>
+        <button type="button" onClick={() => {
+          setUpdateError(false);
+          void invoke("open_update_page").catch(() => setUpdateError(true));
+        }}>Download update</button>
+        {updateError && <p className="error" role="alert">Could not open the release page.</p>}
       </section>
       <section className="panel" aria-labelledby="appearance-heading">
         <h2 id="appearance-heading">Display</h2>

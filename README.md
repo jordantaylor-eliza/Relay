@@ -30,7 +30,8 @@ Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
 while the app is in the foreground and after an acknowledged write. The header
 shows whether polling is live, stale, or offline. Successful main-branch CI publishes an unsigned universal DMG and CLI preview
-for Apple Silicon and Intel. The unsigned
+for Apple Silicon and Intel. Settings opens the releases page for manual app
+updates, and `relay update` refreshes a managed preview CLI. The unsigned
 package passed the [single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
 including Keychain restore and worker revocation. Signed builds require a
 manual dispatch on `main` by the repository owner. See the
@@ -63,6 +64,7 @@ on a Mac to try Relay against a seeded HTTPS fixture.
 | 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | in progress |
 | 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | in progress |
 | 22 | [Run Relay on Grok Bot's cloud computer](tickets/22-grok-bot-command-connector.md) | in progress |
+| 23 | [Add explicit update controls](tickets/23-explicit-update-controls.md) | in progress |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
@@ -78,7 +80,7 @@ The command downloads the installer completely before running it:
   set +x
   set -e
   umask 077
-  export RELAY_GITHUB_TOKEN="${RELAY_GITHUB_TOKEN:-$(gh auth token)}"
+  export RELAY_GITHUB_TOKEN="${RELAY_GITHUB_TOKEN:-$(gh auth token --hostname github.com)}"
   [[ "$RELAY_GITHUB_TOKEN" =~ ^[A-Za-z0-9_]+$ ]]
   relay_installer="$(mktemp)"
   trap 'rm -f "$relay_installer"' EXIT
@@ -101,6 +103,17 @@ contain the installer, CLI and unsigned DMG; downloading them requires Contents
 read access. The app is unsigned and not notarized; see the
 [desktop distribution guide](apps/desktop/distribution.md). The installer needs
 macOS's Ruby and `shasum`; it does not require `gh` after obtaining a token.
+
+To update a CLI installed by this preview installer, run `relay update`.
+It checks that its own executable is managed, then uses `RELAY_GITHUB_TOKEN`
+or an existing `gh auth login` to download and verify the newest preview.
+The command needs no Relay storage directory and can be run by a script.
+Source installs and the earlier manually published preview lack the ownership
+marker. Move an existing `~/.local/bin/relay` aside before running the bootstrap,
+or set `RELAY_INSTALL_DIR` to a different absolute directory, then put that
+directory on `PATH`. The bootstrap refuses to overwrite an unmanaged binary.
+The desktop Settings **Download update** button opens the private Releases page
+in your browser; download the DMG and install it manually.
 
 To build from source instead:
 

@@ -514,3 +514,13 @@ fn cli_renders_readable_text_with_escaped_controls() {
         assert!(!stdout.contains('\u{1b}'));
     }
 }
+
+#[test]
+fn update_refuses_unmanaged_binary_without_storage() {
+    let message = if cfg!(target_os = "macos") {
+        "managed preview"
+    } else {
+        "requires macOS"
+    };
+    fails(&mut relay(), &["update"], 1, message);
+}

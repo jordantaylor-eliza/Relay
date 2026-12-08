@@ -84,6 +84,19 @@ impl Session {
 }
 
 #[tauri::command]
+fn open_update_page() -> Result<(), &'static str> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg("https://github.com/jordantaylor-eliza/Relay/releases")
+        .status()
+        .map_err(|_| "could not open release page")?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("could not open release page")
+    }
+}
+
+#[tauri::command]
 async fn connect(
     state: State<'_, Mutex<Connection>>,
     endpoint: String,
@@ -252,6 +265,7 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             read_pod,
             read_thread,
             read_inbox,
+            open_update_page,
             send,
             reply,
             steer,
