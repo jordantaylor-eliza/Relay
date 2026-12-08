@@ -1,9 +1,10 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::Path,
     sync::{Arc, Barrier, Mutex, Once},
     thread,
+    time::Instant,
 };
 
 use relay_core::{Error, OutgoingMessage, Relay};
@@ -217,6 +218,21 @@ fn racing_appends_are_contiguous() {
 }
 
 #[test]
+fn thread_sequences_are_independent() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let first_thread = id("demo");
+    let other_thread = id("other");
+    let first = relay.send(&first_thread, outgoing(&[], "first")).unwrap();
+    let other = relay.send(&other_thread, outgoing(&[], "other")).unwrap();
+    let second = relay.send(&first_thread, outgoing(&[], "second")).unwrap();
+
+    assert_eq!([first.seq, other.seq, second.seq], [0, 0, 1]);
+    assert_eq!(relay.thread(&first_thread, None).unwrap(), [first, second]);
+    assert_eq!(relay.thread(&other_thread, None).unwrap(), [other]);
+}
+
+#[test]
 fn retry_repairs_derived_records_without_duplicate_append() {
     let root = tempfile::tempdir().unwrap();
     let relay = open(root.path());
@@ -375,6 +391,69 @@ fn handoff_requires_and_persists_stream_and_recipient() {
 }
 
 #[test]
+fn thread_and_inbox_read_stream_events() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = LocalDirStorage::new(root.path()).unwrap();
+    let relay = open(root.path());
+    let thread = id("demo");
+    let recipient = id("alice");
+    let stream = id("stream");
+    let timestamp = UtcDateTime::now();
+    let messages = [
+        MessageContent::Steer {
+            body: "adjust".into(),
+            stream: stream.clone(),
+        },
+        MessageContent::Status {
+            body: "working".into(),
+            stream: stream.clone(),
+        },
+        MessageContent::Done {
+            body: "finished".into(),
+            stream,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(seq, content)| Message {
+        id: Uuid::new_v4(),
+        thread: thread.clone(),
+        seq: seq as u64,
+        timestamp,
+        from: id("sender"),
+        to: vec![recipient.clone()],
+        content,
+    })
+    .collect::<Vec<_>>();
+    for message in &messages {
+        create(
+            &storage,
+            &format!("threads/{thread}/log/{:020}.json", message.seq),
+            message,
+        );
+        create(
+            &storage,
+            &format!("agents/{recipient}/inbox/{}.json", message.id),
+            &InboxEntry {
+                message: message.clone(),
+                lease: None,
+                claim_result: None,
+            },
+        );
+    }
+    assert_eq!(relay.thread(&thread, None).unwrap(), messages);
+    assert_eq!(
+        relay
+            .inbox(&recipient)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.message)
+            .collect::<Vec<_>>(),
+        messages
+    );
+}
+
+#[test]
 fn racing_replays_share_one_append_and_reject_changed_input() {
     let root = tempfile::tempdir().unwrap();
     let thread = id("demo");
@@ -522,6 +601,21 @@ fn first_claim_starts_at_epoch_one() {
 }
 
 #[test]
+fn claim_requires_an_entry_in_the_named_inbox() {
+    let inbox = ClaimInbox::new();
+    let relay = inbox.relay();
+    let stored = inbox.stored();
+    let unrelated = id("unrelated");
+    assert!(matches!(
+        relay.claim(&unrelated, inbox.message.id, &inbox.holder, None),
+        Err(Error::InboxEntryNotFound(id)) if id == inbox.message.id
+    ));
+    assert!(relay.inbox(&unrelated).unwrap().is_empty());
+    assert_eq!(inbox.stored(), stored);
+    assert_eq!(inbox.claim(None).epoch.get(), 1);
+}
+
+#[test]
 fn live_claim_rejects_foreign_holder_and_repeats_idempotently() {
     let inbox = ClaimInbox::new();
     let relay = inbox.relay();
@@ -574,6 +668,18 @@ fn renew_extends_expiry_at_same_epoch() {
     let relay = inbox.relay();
     let lease = inbox.claim(Some(2));
     *inbox.clock.lock().unwrap() += SignedDuration::minutes(1);
+    let stored = inbox.stored();
+    assert!(matches!(
+        relay.renew(
+            &inbox.recipient,
+            inbox.message.id,
+            &inbox.holder,
+            lease.epoch,
+            Some(1)
+        ),
+        Err(Error::RenewalDoesNotExtend)
+    ));
+    assert_eq!(inbox.stored(), stored);
     let renewed = relay
         .renew(
             &inbox.recipient,
@@ -825,4 +931,215 @@ fn corrupt_or_implausible_leases_refuse_changes() {
         });
         assert_eq!(inbox.stored(), stored);
     }
+}
+
+fn run_concurrently<T: Send>(count: usize, run: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let start = Barrier::new(count);
+    thread::scope(|scope| {
+        let tasks: Vec<_> = (0..count)
+            .map(|index| {
+                let (start, run) = (&start, &run);
+                scope.spawn(move || {
+                    start.wait();
+                    run(index)
+                })
+            })
+            .collect();
+        tasks.into_iter().map(|task| task.join().unwrap()).collect()
+    })
+}
+
+#[test]
+fn twenty_agent_soak_delivers_all_messages_and_fences_claims() {
+    const AGENTS: usize = 20;
+    let started = Instant::now();
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let agents: Vec<_> = (0..AGENTS)
+        .map(|index| id(&format!("agent-{index}")))
+        .collect();
+    let thread = id("soak");
+    let stream = id("soak-stream");
+    let request = |sender: usize, recipients: [usize; 2], body: String| {
+        OutgoingMessage::new(
+            agents[sender].clone(),
+            recipients
+                .into_iter()
+                .map(|index| agents[index % AGENTS].clone())
+                .collect(),
+            body,
+        )
+    };
+    let check = |committed: Message, request: OutgoingMessage, content| {
+        assert_eq!(committed.thread, thread);
+        assert_eq!(committed.id, request.id);
+        assert_eq!(committed.from, request.from);
+        assert_eq!(committed.to, request.to);
+        assert_eq!(committed.content, content);
+        committed
+    };
+    let send_wave = |wave| {
+        run_concurrently(AGENTS, |index| {
+            let body = format!("send {wave} from {index}");
+            let request = request(index, [index + 1, index + 2], body.clone());
+            let sent = open(root).send(&thread, request.clone()).unwrap();
+            check(sent, request, MessageContent::Send { body })
+        })
+    };
+    let first_sends = send_wave(1);
+    let second_sends = send_wave(2);
+    let replies = run_concurrently(AGENTS, |index| {
+        let reply_to = first_sends[index].id;
+        let body = format!("reply to {index}");
+        let request = request((index + 1) % AGENTS, [index, index + 2], body.clone());
+        let sent = open(root).reply(reply_to, request.clone()).unwrap();
+        check(sent, request, MessageContent::Reply { body, reply_to })
+    });
+    let handoffs = run_concurrently(AGENTS / 2, |index| {
+        let sender = 2 * index;
+        let body = format!("handoff from {sender}");
+        let request = request(sender, [sender + 1, sender + 2], body.clone());
+        let sent = open(root)
+            .handoff(&thread, &stream, request.clone())
+            .unwrap();
+        check(
+            sent,
+            request,
+            MessageContent::Handoff {
+                body,
+                stream: stream.clone(),
+            },
+        )
+    });
+
+    let relay = open(root);
+    let storage = LocalDirStorage::new(root).unwrap();
+    let expected: HashMap<_, _> = first_sends
+        .iter()
+        .chain(&second_sends)
+        .chain(&replies)
+        .chain(&handoffs)
+        .map(|message| (message.id, message))
+        .collect();
+    assert_eq!(expected.len(), 70);
+    let log = relay.thread(&thread, None).unwrap();
+    assert_eq!(log.len(), 70);
+    let mut committed = HashSet::new();
+    for (seq, message) in log.iter().enumerate() {
+        assert_eq!(message.seq, seq as u64);
+        assert!(committed.insert(message.id), "duplicate {}", message.id);
+        assert_eq!(message, expected[&message.id]);
+    }
+    let latest = log.last().unwrap();
+    assert_eq!(
+        read::<ThreadMeta>(&storage, "threads/soak/meta.json"),
+        ThreadMeta {
+            thread: thread.clone(),
+            last_seq: latest.seq,
+            updated_at: latest.timestamp
+        }
+    );
+
+    for agent in &agents {
+        let mut delivered: Vec<_> = expected
+            .values()
+            .filter(|message| message.to.contains(agent))
+            .copied()
+            .collect();
+        delivered.sort_unstable_by_key(|message| (message.timestamp, message.seq, message.id));
+        let inbox = relay.inbox(agent).unwrap();
+        assert_eq!(inbox.len(), 7, "{agent}");
+        assert_eq!(
+            inbox.iter().map(|entry| &entry.message).collect::<Vec<_>>(),
+            delivered,
+            "{agent}"
+        );
+        assert!(
+            inbox
+                .iter()
+                .all(|entry| entry.lease.is_none() && entry.claim_result.is_none())
+        );
+    }
+
+    assert_soak_claim_fences(root, &agents, &first_sends[0]);
+    assert_eq!(relay.thread(&thread, None).unwrap(), log);
+    println!("20-agent soak elapsed: {:.3?}", started.elapsed());
+}
+
+fn assert_soak_claim_fences(root: &Path, agents: &[Identifier], message: &Message) {
+    let clock = Arc::new(Mutex::new(UtcDateTime::now()));
+    let expiring = &message.to[0];
+    let releasing = &message.to[1];
+    let claims = run_concurrently(agents.len(), |index| {
+        ClaimInbox::open_at(root, &clock).claim(expiring, message.id, &agents[index], Some(1))
+    });
+    let mut winners = claims.iter().filter_map(|result| result.as_ref().ok());
+    let first = winners.next().expect("one agent should win the claim");
+    assert!(
+        winners.next().is_none(),
+        "only one agent should win the claim"
+    );
+    let holder = first.holder.as_ref().unwrap();
+    assert_eq!(first.epoch.get(), 1);
+    for rejected in claims.iter().filter_map(|result| result.as_ref().err()) {
+        assert!(
+            matches!(rejected, Error::AlreadyClaimed(winner) if winner == holder),
+            "{rejected:?}"
+        );
+    }
+
+    let relay = ClaimInbox::open_at(root, &clock);
+    assert_eq!(
+        relay.claim(expiring, message.id, holder, Some(5)).unwrap(),
+        *first
+    );
+    let renewed = relay
+        .renew(expiring, message.id, holder, first.epoch, Some(2))
+        .unwrap();
+    assert_eq!(renewed.epoch, first.epoch);
+    assert_eq!(renewed.holder, first.holder);
+    assert!(renewed.expires_at > first.expires_at);
+    let next_holder = agents.iter().find(|agent| *agent != holder).unwrap();
+    *clock.lock().unwrap() = renewed.expires_at;
+    let takeover = relay
+        .claim(expiring, message.id, next_holder, Some(1))
+        .unwrap();
+    assert_eq!(takeover.epoch.get(), 2);
+    assert_eq!(takeover.holder.as_ref(), Some(next_holder));
+    let result = relay
+        .claim_write(expiring, message.id, next_holder, takeover.epoch, "kept")
+        .unwrap();
+    for (writer, epoch) in [(next_holder, first.epoch), (holder, takeover.epoch)] {
+        assert!(matches!(
+            relay.claim_write(expiring, message.id, writer, epoch, "rejected"),
+            Err(Error::LeaseFenceMismatch)
+        ));
+    }
+    let storage = LocalDirStorage::new(root).unwrap();
+    assert_eq!(
+        read::<InboxEntry>(
+            &storage,
+            &format!("agents/{expiring}/inbox/{}.json", message.id)
+        ),
+        InboxEntry {
+            message: message.clone(),
+            lease: Some(takeover),
+            claim_result: Some(result)
+        }
+    );
+
+    // A second recipient has a separate lease, so release can also lead from epoch 1 to 2.
+    let first = relay.claim(releasing, message.id, holder, Some(1)).unwrap();
+    assert_eq!(first.epoch.get(), 1);
+    let released = relay
+        .complete(releasing, message.id, holder, first.epoch)
+        .unwrap();
+    assert_eq!(released.holder, None);
+    assert_eq!(released.epoch, first.epoch);
+    assert_eq!(released.expires_at, first.expires_at);
+    let takeover = relay
+        .claim(releasing, message.id, next_holder, Some(1))
+        .unwrap();
+    assert_eq!(takeover.epoch.get(), 2);
+    assert_eq!(takeover.holder.as_ref(), Some(next_holder));
 }
