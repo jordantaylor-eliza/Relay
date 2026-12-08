@@ -20,8 +20,8 @@ behavior.
 
 ## Verification
 
-The full `rust` CI matrix runs on Ubuntu and macOS, with separate Cargo caches.
-Windows support and CI coverage are deferred.
+The full `rust` CI suite and the desktop job run on macOS. Linux and Windows
+are unsupported. The Ubuntu preview publisher uploads the macOS artifacts.
 
 For every acceptance checkbox, add a matching row in the ticket's Verification section. Tag the row with its test layer or layers and name the CI command and exact test or named suite that proves the criterion. Use `—` for criteria verified only by a build or review and name the job, step, or manual check. The test names are planned until the corresponding PR adds them. Update a ticket if the test names change. Check a box after its verification passes, including CI for automated checks, and mark the ticket done once every box is checked.
 
@@ -59,8 +59,9 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | done |
 | 20 | [Run the desktop app against a local HTTPS demo](20-local-desktop-demo.md) | Desktop | 17 | in-progress |
 | 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) | Follow-up | 18 | in-progress |
-| 22 | [Run Relay on Grok Bot's cloud computer](22-grok-bot-command-connector.md) | Follow-up | 08 | in-progress |
+| 22 | [Remove the desktop Tasks view](22-remove-desktop-tasks.md) | Desktop | 17 | in-progress |
 | 23 | [Add explicit update controls](23-explicit-update-controls.md) | Follow-up | 21 | in-progress |
+| 24 | [Connect local and cloud agents to Relay on a Mac](24-connect-agents-on-macos.md) | Follow-up | 08, 10, 11 | in-progress |
 
 Ticket 18 stays in progress until the repository owner's first signed release
 run and packaged smoke pass.

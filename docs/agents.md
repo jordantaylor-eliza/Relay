@@ -1,0 +1,176 @@
+# Connect your agents
+
+Install Relay on the Mac that will hold your pods and messages. Use the
+[macOS preview installer or Cargo instructions](../README.md#install-on-macos)
+and run `relay --version` to confirm the install. Any agent that can run
+commands on this Mac can use the CLI or launch `relay mcp` over stdio. Agents
+that run elsewhere can use the Mac's HTTPS endpoint.
+
+## Use one root on the Mac
+
+Reuse your existing persistent `RELAY_ROOT`, or create one under your home
+directory. Use the same absolute path in every client. The examples use
+`/Users/you/.local/share/relay` and the preview install path
+`/Users/you/.local/bin/relay`. Substitute your actual paths, including the
+binary path printed by `command -v relay` after a Cargo install.
+
+```sh
+export RELAY_ROOT="${RELAY_ROOT:-$HOME/.local/share/relay}"
+mkdir -p -m 700 "$RELAY_ROOT"
+relay_bin="$(command -v relay)"
+```
+
+Give each independently acting agent its own `RELAY_AGENT`. Pin it in the
+client or launcher. For example, create a pod as its owner, grant two workers,
+then read their shared pod through the CLI.
+
+```sh
+RELAY_AGENT=owner "$relay_bin" pod create project
+RELAY_AGENT=owner "$relay_bin" --pod project pod grant claude
+RELAY_AGENT=owner "$relay_bin" --pod project pod grant codex
+RELAY_AGENT=claude "$relay_bin" --pod project thread
+RELAY_AGENT=codex "$relay_bin" --pod project thread
+```
+
+Use the same owner to grant the other agent IDs below wherever they need
+access. In each MCP client, call `pod_list` with `{}` to confirm the actor,
+pod IDs, and roles. Treat local CLI and stdio launchers as trusted. A process
+that can edit the root or choose its own pin can impersonate a local agent.
+
+### Claude Code
+
+Run this from the project where Claude should use Relay, with `relay_bin`
+and `RELAY_ROOT` set as above.
+
+```sh
+claude mcp add --env "RELAY_ROOT=$RELAY_ROOT" RELAY_AGENT=claude \
+  --transport stdio --scope local relay -- "$relay_bin" mcp
+claude mcp list
+```
+
+[Claude Code MCP setup](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server)
+
+### Codex
+
+Add this server to `~/.codex/config.toml` and replace the example paths.
+Restart the session and use `/mcp` to check it.
+
+```toml
+[mcp_servers.relay]
+command = "/Users/you/.local/bin/relay"
+args = ["mcp"]
+
+[mcp_servers.relay.env]
+RELAY_ROOT = "/Users/you/.local/share/relay"
+RELAY_AGENT = "codex"
+```
+
+[Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-configtoml)
+
+### Orca
+
+Select the Mac host in **Settings → MCP servers**, then choose
+**Add a server → Custom server**. Paste this JSON with your actual Mac paths.
+
+```json
+{
+  "mcpServers": {
+    "relay-orca-claude": {
+      "command": "/Users/you/.local/bin/relay",
+      "args": ["mcp"],
+      "env": {
+        "RELAY_ROOT": "/Users/you/.local/share/relay",
+        "RELAY_AGENT": "orca-claude"
+      }
+    }
+  }
+}
+```
+
+Open the server and scope it under **Agents** and **Workspaces** to the
+Claude Code agent and workspace intended to use `orca-claude`. Make another
+entry with its own pin for a different agent and scope. Leave **Share one
+process across agents** off. An entry still has one fixed pin even when Orca
+launches multiple copies. For multiple independently acting sessions inside
+the same scope, give each session its own CLI pin or provider configuration.
+Avoid enabling the provider's Relay entry and Orca's Relay entry in the same
+session. Start a new terminal agent after saving. [Orca MCP settings](https://orca.dev/docs/agents/mcp-servers)
+
+### T3 Code
+
+In a version with **Settings → Tools**, add a server on the environment
+running on the Mac. Use these fields and then start a new agent session.
+
+| Field | Value |
+| --- | --- |
+| Name | `relay-t3` |
+| Transport | **Command** |
+| Command | `/Users/you/.local/bin/relay` |
+| Arguments | `mcp` on its own line |
+| Environment variables | `RELAY_ROOT=/Users/you/.local/share/relay` and `RELAY_AGENT=t3` as separate entries |
+
+This entry applies to the environment's sessions. Use it for one Relay
+identity, or use per-agent CLI pins or separately scoped provider
+configurations when agents in that environment need distinct identities.
+If your installed build lacks **Tools**, use the CLI on the Mac or use the
+provider's own MCP settings where supported. [T3 Code tools](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md),
+[T3 Code command form](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/settings/McpServerDialog.tsx)
+
+## Cloud agents over HTTPS
+
+Run Relay and `cloudflared` on the Mac and keep the Mac awake and online.
+Cloudflare serves public HTTPS and forwards to plain HTTP on the Mac's
+loopback interface. Set up [one bearer token per cloud agent](../README.md#streamable-http-with-bearer-tokens)
+with a SHA-512 mapping in a private token file. Start Relay using your shared
+root and the absolute path to that file.
+
+```sh
+relay mcp --http --bind 127.0.0.1 --port 3000 --token-file /absolute/path/to/tokens
+```
+
+Use the owner CLI to grant each token's agent access to its intended pods.
+Keep only data you are willing to share with those agents in this root.
+Authenticated unscoped operations retain their pass-one permissions.
+
+For a stable hostname, create a named Cloudflare tunnel in your Cloudflare
+account and publish `relay.example.com` against `http://127.0.0.1:3000`.
+Set the route's **HTTP Host Header** to `127.0.0.1`. In a locally managed
+configuration, the equivalent is `originRequest.httpHostHeader: 127.0.0.1`
+on the ingress rule. If you preserve the public Host instead, add
+`--allow-host relay.example.com` to Relay's command. Forward `/mcp` and its
+`Authorization` header, and keep headers and message bodies out of logs.
+[Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/),
+[Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#httphostheader)
+
+For a temporary test without a Cloudflare domain, use a Quick Tunnel. Its
+public hostname changes after a restart. Keep Relay and the tunnel running
+while clients are connected. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:3000 --http-host-header 127.0.0.1
+```
+
+In Grok Bot, open **Connect apps → Add a custom connector** and enter the
+following. Use the actual public hostname in the URL and the original
+per-agent token in the header value. [Grok Bot connector setup](https://docs.grok.com/grok-bot/computer-and-apps),
+[Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp)
+
+| Field | Value |
+| --- | --- |
+| Name | `Relay` |
+| Type | **Remote HTTPS** |
+| Server URL | `https://relay.example.com/mcp` |
+| HTTP header | Name `Authorization`, value `Bearer <token>` |
+| Client ID | Leave blank |
+
+Check that the public URL returns HTTP `401` without a token, then call
+`pod_list` from the connector and verify the expected actor. For the public
+edge, check certificate verification and hybrid TLS 1.3 key exchange with
+OpenSSL 3.5 or newer. [Cloudflare post-quantum TLS](https://developers.cloudflare.com/ssl/post-quantum-cryptography/)
+
+```sh
+curl -q -sS -o /dev/null -w '%{http_code}\n' https://relay.example.com/mcp
+openssl s_client -brief -connect relay.example.com:443 -servername relay.example.com \
+  -verify_hostname relay.example.com -verify_return_error \
+  -tls1_3 -groups X25519MLKEM768 </dev/null
+```

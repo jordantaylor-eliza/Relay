@@ -6,7 +6,7 @@ for scope, dependencies, and acceptance criteria.
 
 Put pure logic tests in crate libraries, integration tests in library crates for
 real storage and cross-crate calls, and functional tests in `relay-cli` for the
-CLI and MCP entry points. The full Rust CI matrix runs on Ubuntu and macOS. See
+CLI and MCP entry points. The full Rust CI suite runs on macOS. See
 the [test conventions](tickets/README.md#verification) for paths and commands.
 
 ## Definition of done

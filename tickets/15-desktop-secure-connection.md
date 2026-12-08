@@ -11,7 +11,7 @@
 - [x] A same-Mac or remote Relay endpoint connects through verified TLS 1.3. The app negotiates `X25519MLKEM768` with a capable test server and supports verified classical fallback. It rejects invalid certificates, hostname mismatches, plaintext, redirects, and endpoints containing credentials, query strings, or fragments. Requests and responses have bounded time and size.
 - [x] A token entered during setup can be reused from Keychain on reconnect to the same endpoint. Switching endpoints requires a new token. Forget removes the saved token. No command returns a token, and errors and logs omit credentials and message bodies.
 - [x] The app checks the MCP protocol and tool availability. It shows the server-supplied agent, pod IDs, role and purpose, and distinguishes authentication failure, an unreachable server, a missing tool, and an empty pod list. Child-only access works.
-- [x] The production bundle uses local assets, a restrictive CSP, and a capability that expressly allows only the app's narrow IPC commands for the main WebView. Production navigation outside the bundle and generic IPC are blocked. The new desktop job leaves the Ubuntu and macOS Relay Rust matrix in place.
+- [x] The production bundle uses local assets, a restrictive CSP, and a capability that expressly allows only the app's narrow IPC commands for the main WebView. Production navigation outside the bundle and generic IPC are blocked. The desktop job runs separately from the Relay Rust suite.
 
 ## Verification
 
