@@ -186,14 +186,16 @@ pod. Omitting the selector uses the existing pass-one namespace. Operations
 with a pod selector fail if the pod does not exist or its record is invalid.
 
 - **Steer.** The owner names a stream and a body. The CLI
-  `relay --pod ID steer --stream STREAM --body BODY` and the MCP `steer` tool append
-  the existing `steer` message kind. Relay sends it to every other current
-  member's pod inbox. Clients decide how to act on it.
+  `relay --pod ID steer --stream STREAM --body BODY` and the MCP `steer`
+  tool append the existing `steer` message kind. Clients decide how to act
+  on it.
 - **Handoff.** A member uses the existing `handoff` operation with a stream
   and exactly one other current member as recipient. The owner can instead
   select all other current members with `--all` in the CLI or `all: true`
-  in MCP. The server derives broadcast recipients from the roster. The sender
-  is excluded. An empty broadcast or a request that also supplies explicit
+  in MCP.
+- **Broadcast recipients.** For steer and broadcast handoff, Relay delivers
+  to every other current member’s pod inbox. It derives the recipients from
+  the roster. An empty broadcast or a request that also supplies explicit
   recipients fails.
 - **Claims and results.** Each handoff recipient gets its own inbox entry and
   lease. A broadcast creates one assignment per recipient. Use a targeted
@@ -228,18 +230,19 @@ with a pod selector fail if the pod does not exist or its record is invalid.
 
 The host operator creates a pod using the local CLI and a pinned identity.
 For example, `relay --agent lead pod create alpha` makes `lead` the sole
-owner of `alpha`. An existing pod ID is a conflict. There is no MCP bootstrap
-tool. After bootstrap, use `pod show`, `pod grant`, and `pod revoke` in the
-CLI and member-facing MCP tools for the same operations. Grant and revoke
-target one worker agent ID. A grant of an active worker or revocation of an
+owner of `alpha`. An existing pod ID is a conflict. The bootstrap command is
+local to the host. After bootstrap, use `relay --pod ID pod show`,
+`relay --pod ID pod grant AGENT`, and `relay --pod ID pod revoke AGENT`.
+The MCP tools `pod_show`, `pod_grant`, and `pod_revoke` take the same
+`pod` selector. Grant and revoke also take one target worker agent ID. A grant of an active worker or revocation of an
 already revoked worker succeeds without changing the roster. Revoking an
 unknown worker or attempting to alter the owner's role returns an error.
 
 The authenticated actor proves membership by matching a current roster
 entry. The server or trusted launcher supplies the actor. A grant targets an
 agent ID and a separate credential or launch configuration lets that agent
-act as that ID. A new member can read the full thread history and receives
-inbox entries from subsequent messages. Revocation takes effect for new reads
+act as that ID. A new member can read the full thread history. Their inbox
+receives messages addressed to them after the grant. Revocation takes effect for new reads
 and commits when the roster write succeeds, including claim actions on
 existing leases and message retries. Existing records and copies already
 returned to clients remain. Revoked IDs stay recorded in the pod. Admit a
@@ -270,8 +273,9 @@ Check the actor, derive the recipients, and commit protected writes under
 the same lock as roster changes. A revoke ordered before a message or lease
 commit denies the removed actor's write. A message ordered first keeps its
 log entry, with fanout repair subject to the retry rule above. Reads check
-membership and take their storage snapshot under the same lock. Keep this
-enforcement in the shared core so CLI, stdio, and HTTP use the same rules.
+membership and take their storage snapshot under the same lock. Use storage
+operations that share the held lock for these checks and writes. Keep the
+authorization rules in the shared core for CLI, stdio, and HTTP.
 Denied calls leave the log, inboxes, leases, roster, and UUID bindings intact.
 
 ### One Mac, then two machines

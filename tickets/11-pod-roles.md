@@ -9,7 +9,7 @@
 **Spec:** [Pods and roles](../docs/SPEC.md#11-pods-and-roles)
 
 - [ ] Require a trusted CLI or stdio pin, or the existing HTTP token mapping, for every exposed pod operation. Reject spoofed actor, thread, and inbox arguments. Outsiders and revoked workers cannot access the pod even with a valid token. Ordinary reads and writes retain their pass-one behavior.
-- [ ] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages.
+- [ ] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages addressed to them.
 - [ ] Current members can send and reply within the pod and hand off a stream to one other member. Both roles can read their own inbox and use claim, renew, write, and complete there. Existing lease epoch rules apply.
 - [ ] Only the owner can steer and broadcast handoffs. Relay computes recipients from the roster, excludes the sender, and appends one stream message with one inbox entry per recipient. Reject an empty broadcast and an explicit recipient list on a broadcast.
 - [ ] Retrying a committed request preserves its sequence and original recipients and repairs fanout only for still-active recipients. Reject changes to a UUID-bound request and to the expanded recipients of an uncommitted reservation. Replay of a denied request cannot restore access.
@@ -20,7 +20,7 @@
 
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
-| Each entry point pins the actor and rejects scope and identity substitution. No selector reaches only pass-one data. | Functional | `cargo test -p relay-cli --locked --test functional` runs `pod_cli_and_stdio_require_pins` and `pod_http_token_enforces_actor_and_scope`. Exercise unpinned, mismatched, outsider, and revoked identities, and probe older entry points without a pod selector. |
+| Each entry point pins the actor and rejects scope and identity substitution. Requests without a selector reach only pass-one data. | Functional | `cargo test -p relay-cli --locked --test functional` runs `pod_cli_and_stdio_require_pins` and `pod_http_token_enforces_actor_and_scope`. Exercise unpinned, mismatched, outsider, and revoked identities, and probe older entry points without a pod selector. |
 | The owner manages the worker roster, which grants history access within one pod. | Integration, Functional | `cargo test --workspace --locked --test integration` runs `pod_roster_enforces_owner_and_membership_lifecycle`. `cargo test -p relay-cli --locked --test functional` runs `pod_owner_manages_workers_over_mcp`. |
 | Both roles can collaborate and act on their own leased work. | Functional | `cargo test -p relay-cli --locked --test functional` runs `pod_members_reply_handoff_and_fence_own_claims` with both roles, a wrong recipient, and a stale epoch. |
 | Only the owner broadcasts. Recipients and stream content are derived and validated. | Integration, Functional | `cargo test --workspace --locked --test integration` runs `pod_broadcast_commits_once_to_current_members`. `cargo test -p relay-cli --locked --test functional` runs `pod_worker_cannot_broadcast_or_steer` across CLI and MCP. |
