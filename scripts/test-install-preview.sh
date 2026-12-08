@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin"
+printf '#!/bin/bash\necho Darwin\n' > "$tmp/bin/uname"
+cat > "$tmp/bin/curl" <<'MOCK'
+#!/bin/bash
+set -euo pipefail
+url= out=
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --config|-H|--proto|--proto-redir) shift 2 ;;
+    -o) out=$2; shift 2 ;;
+    https://*) url=$1; shift ;;
+    *) shift ;;
+  esac
+done
+case $url in
+  *releases\?*) cat "$FIXTURE/releases" ;;
+  */assets/22) cp "$FIXTURE/binary" "$out" ;;
+  *) echo "unexpected URL: $url" >&2; exit 1 ;;
+esac
+MOCK
+chmod +x "$tmp/bin/"*
+printf 'fixture binary\n' > "$tmp/binary"
+digest=$(shasum -a 256 "$tmp/binary" | cut -d ' ' -f 1)
+cat > "$tmp/releases" <<JSON
+[{"draft":false,"prerelease":true,"tag_name":"preview-old","published_at":"2026-01-01","assets":[]},{"draft":false,"prerelease":true,"tag_name":"preview-new","published_at":"2026-02-01","assets":[{"name":"relay-macos-universal","state":"uploaded","id":22,"digest":"sha256:$digest"},{"name":"relay-macos-universal.dmg","state":"uploaded"}]}]
+JSON
+export PATH="$tmp/bin:$PATH" FIXTURE="$tmp" RELAY_GITHUB_TOKEN=test RELAY_INSTALL_DIR="$tmp/install"
+bash "$root/scripts/install-preview.sh"
+[[ $(cat "$tmp/install/relay") == 'fixture binary' ]]
+printf 'modified\n' > "$tmp/install/relay"
+if bash "$root/scripts/install-preview.sh"; then echo 'modified target replaced' >&2; exit 1; fi
+[[ $(cat "$tmp/install/relay") == modified ]]
+rm -rf "$tmp/install"
+printf 'corrupt\n' > "$tmp/binary"
+if bash "$root/scripts/install-preview.sh"; then echo 'checksum mismatch accepted' >&2; exit 1; fi
+[[ ! -e $tmp/install ]]
+echo 'Installer fixture checks passed'

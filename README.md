@@ -27,8 +27,8 @@ manual Dark or Light choices from Settings.
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
 while the app is in the foreground and after an acknowledged write. The header
-shows whether polling is live, stale, or offline. macOS CI builds an unsigned
-universal DMG for Apple Silicon and Intel. The unsigned
+shows whether polling is live, stale, or offline. Successful main-branch CI publishes an unsigned universal DMG and CLI preview
+for Apple Silicon and Intel. The unsigned
 package passed the [single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
 including Keychain restore and worker revocation. Signed builds require a
 manual dispatch on `main` by the repository owner. See the
@@ -59,10 +59,39 @@ on a Mac to try Relay against a seeded HTTPS fixture.
 | 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | in progress |
 | 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | done |
 | 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | in progress |
+| 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | in progress |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
 ## Install on macOS
+
+For a macOS 14 or newer preview, use a GitHub token with read access to this
+private repository's Contents. A fine-grained token with Contents: read works;
+if `gh` is already authenticated, `export RELAY_GITHUB_TOKEN="$(gh auth token)"`
+uses its token. Otherwise set `RELAY_GITHUB_TOKEN` in your shell. Download the
+installer completely before running it:
+
+```sh
+umask 077
+relay_installer="$(mktemp)"
+printf 'header = "Authorization: Bearer %s"\n' "$RELAY_GITHUB_TOKEN" | \
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --config - \
+  -H 'Accept: application/vnd.github.raw+json' \
+  'https://api.github.com/repos/jordantaylor-eliza/Relay/contents/scripts/install-preview.sh?ref=main' \
+  -o "$relay_installer" && bash "$relay_installer"
+rm -f "$relay_installer"
+```
+
+The installer selects the latest complete published preview, verifies GitHub's
+SHA-256 asset digest, and installs to `~/.local/bin/relay` without sudo. Add
+`~/.local/bin` to `PATH`. Set `RELAY_INSTALL_DIR` to choose another directory.
+It refuses to overwrite unrelated or modified files and symlinks. Releases also
+contain the installer, CLI and unsigned DMG; downloading them requires Contents
+read access. The app is unsigned and not notarized; see the
+[desktop distribution guide](apps/desktop/distribution.md). The installer needs
+macOS's Ruby and `shasum`; it does not require `gh` after obtaining a token.
+
+To build from source instead:
 
 If your Mac lacks the Xcode Command Line Tools, install them with
 `xcode-select --install`. Install Rust with [rustup](https://rust-lang.org/tools/install/).
