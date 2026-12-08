@@ -24,9 +24,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use input::{
-    ClaimInput, HandoffInput, InboxInput, PodAgentInput, PodInput, PodJoinApproveInput,
-    PodJoinDenyInput, PodJoinInput, PodJoinListInput, PodListInput, ReplyInput, SendInput,
-    SteerInput, ThreadInput,
+    ClaimInput, HandoffInput, InboxInput, PodAgentInput, PodInboxesInput, PodInput,
+    PodJoinApproveInput, PodJoinDenyInput, PodJoinInput, PodJoinListInput, PodListInput,
+    ReplyInput, SendInput, SteerInput, ThreadInput,
 };
 
 /// A Relay MCP server with an optional pinned identity.
@@ -237,8 +237,26 @@ impl RelayMcp {
         input_schema = schema_for_input::<PodListInput>().expect("pod_list has an object schema")
     )]
     async fn pod_list(&self, args: JsonObject) -> CallToolResult {
-        self.run(args, |relay, _: PodListInput, pin| {
-            Ok(relay.list_pods(pin.ok_or(CoreError::PodPinRequired)?)?)
+        self.run(args, |relay, input: PodListInput, pin| {
+            Ok(relay
+                .list_pods_in_scope(pin.ok_or(CoreError::PodPinRequired)?, input.scope.as_ref())?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read the authenticated agent's latest 100 inbox entries per pod in a PARENT/* project. Poll for changes. Each call checks current membership.",
+        input_schema = schema_for_input::<PodInboxesInput>().expect("pod_inboxes has an object schema")
+    )]
+    async fn pod_inboxes(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodInboxesInput, pin| {
+            let mut inboxes =
+                relay.project_inboxes(&input.scope, pin.ok_or(CoreError::PodPinRequired)?)?;
+            for inbox in &mut inboxes {
+                let keep_from = inbox.entries.len().saturating_sub(100);
+                inbox.entries.drain(..keep_from);
+            }
+            Ok(inboxes)
         })
         .await
     }

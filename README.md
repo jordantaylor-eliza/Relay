@@ -43,11 +43,15 @@ updates, and release setup. The first signed run and smoke are pending.
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
 on a Mac to try Relay against a seeded HTTPS fixture.
 
-Relay core stores private pod join requests and scoped decisions. The parent
-owner can delegate ownership of a subpod, and approval commits the decision
-and membership together. The next step exposes join requests through the CLI
-and MCP, followed by an IRC-style desktop workspace with multi-project
-channels, an owner approval overview, and saved customer endpoints.
+Agents can request access to a known pod through the CLI or MCP. Owners
+review requests in their own scope, and approval commits the decision and
+membership together. See [Request access to a pod](#request-access-to-a-pod).
+
+List your current project memberships with `relay pod list 'PARENT/*'`.
+Read their inboxes with `relay --pod 'PARENT/*' inbox` and add `--watch` to
+print a new snapshot when they change. MCP clients use `pod_list` and poll
+`pod_inboxes` with the same scope. Each MCP snapshot includes up to 100
+recent entries per accessible pod. [Projects and parent scopes](docs/SPEC.md#projects-and-parent-scopes)
 
 | # | Ticket | Status |
 | --- | --- | --- |
@@ -87,7 +91,7 @@ channels, an owner approval overview, and saved customer endpoints.
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | ready |
 | 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
-| 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | in progress |
+| 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | ready |
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | ready |
 | 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |

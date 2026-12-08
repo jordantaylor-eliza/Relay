@@ -1,7 +1,8 @@
 use std::io::{self, Write};
 
 use relay_core::{
-    PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodRecord, PodView, WorkerState,
+    PodDiscovery, PodInbox, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodRecord,
+    PodRole, PodView, WorkerState,
 };
 use relay_schema::{ClaimResult, InboxEntry, Lease, Message, MessageContent};
 use serde::Serialize;
@@ -16,6 +17,7 @@ pub(crate) enum Output {
     PodUpdated(PodRecord),
     PodOwnerRevoked(PodRecord),
     Pod(PodView),
+    Pods(PodDiscovery),
     PodJoin(PodJoinRequest),
     PodJoins(PodJoinPage),
 }
@@ -33,6 +35,7 @@ impl Output {
                 | Self::PodUpdated(record)
                 | Self::PodOwnerRevoked(record) => write_json(out, record),
                 Self::Pod(view) => write_json(out, view),
+                Self::Pods(discovery) => write_json(out, discovery),
                 Self::PodJoin(request) => write_json(out, request),
                 Self::PodJoins(page) => write_json(out, page),
             };
@@ -53,24 +56,21 @@ impl Output {
                 }
                 Ok(())
             }
-            Self::Inbox(entries) => {
-                if entries.is_empty() {
-                    writeln!(out, "Inbox is empty.")?;
+            Self::Inbox(entries) => write_inbox(out, entries),
+            Self::Pods(discovery) => {
+                if discovery.pods.is_empty() {
+                    return writeln!(out, "No pods for {}.", discovery.actor);
                 }
-                for entry in entries {
-                    write_message(out, &entry.message)?;
-                    if let Some(lease) = &entry.lease {
-                        write_lease(out, lease)?;
+                for pod in &discovery.pods {
+                    let role = match pod.role {
+                        PodRole::Owner => "owner",
+                        PodRole::Worker => "worker",
+                    };
+                    write!(out, "{} ({role})", pod.id)?;
+                    if let Some(purpose) = &pod.purpose {
+                        write!(out, "  {}", purpose.as_str().escape_debug())?;
                     }
-                    if let Some(result) = &entry.claim_result {
-                        writeln!(
-                            out,
-                            "  Result by {} at epoch {}: {}",
-                            result.holder,
-                            result.epoch,
-                            result.body.escape_debug()
-                        )?;
-                    }
+                    writeln!(out)?;
                 }
                 Ok(())
             }
@@ -171,7 +171,47 @@ fn write_join_request(out: &mut impl Write, request: &PodJoinRequest) -> io::Res
     }
 }
 
-fn write_json(out: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_project_inboxes(
+    out: &mut impl Write,
+    json: bool,
+    inboxes: &[PodInbox],
+) -> io::Result<()> {
+    if json {
+        return write_json(out, inboxes);
+    }
+    if inboxes.is_empty() {
+        return writeln!(out, "No current memberships in this project.");
+    }
+    for inbox in inboxes {
+        writeln!(out, "Pod {}", inbox.pod)?;
+        write_inbox(out, &inbox.entries)?;
+    }
+    Ok(())
+}
+
+fn write_inbox(out: &mut impl Write, entries: &[InboxEntry]) -> io::Result<()> {
+    if entries.is_empty() {
+        return writeln!(out, "Inbox is empty.");
+    }
+    for entry in entries {
+        write_message(out, &entry.message)?;
+        if let Some(lease) = &entry.lease {
+            write_lease(out, lease)?;
+        }
+        if let Some(result) = &entry.claim_result {
+            writeln!(
+                out,
+                "  Result by {} at epoch {}: {}",
+                result.holder,
+                result.epoch,
+                result.body.escape_debug()
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn write_json(out: &mut impl Write, value: &(impl Serialize + ?Sized)) -> io::Result<()> {
     serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;
     writeln!(out)
 }

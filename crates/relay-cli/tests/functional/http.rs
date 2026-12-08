@@ -427,6 +427,7 @@ fn http_initializes_lists_tools_sends_and_claims() {
             "handoff",
             "inbox",
             "pod_grant",
+            "pod_inboxes",
             "pod_join_approve",
             "pod_join_deny",
             "pod_join_list",
@@ -498,6 +499,69 @@ fn http_pod_list_uses_bearer_actor() {
         send(&client, &server.url, UNKNOWN, body).status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[test]
+fn mcp_project_inbox_snapshots_reauthorize_and_redact() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for pod in ["work", "work/child"] {
+        output(at(root).args(["--agent", "alice"]), &["pod", "create", pod]);
+        output(
+            at(root).args(["--agent", "alice", "--pod", pod]),
+            &["pod", "grant", "bob"],
+        );
+    }
+    let send_entry = || {
+        output(
+            at(root).args(["--agent", "alice", "--pod", "work/child"]),
+            &["send", "--to", "bob", "--body", "sensitive-text"],
+        )
+    };
+    let oldest = send_entry();
+    for _ in 0..100 {
+        send_entry();
+    }
+    let server = Server::start(root, &mapping(root), &[]);
+    let client = client();
+    let args = json!({"scope":"work/*"});
+    let snapshot = |token| call(&client, &server.url, token, "pod_inboxes", args.clone());
+    let alice = tool_output(snapshot(ALICE));
+    assert_eq!(
+        alice,
+        json!([{"pod":"work","entries":[]},{"pod":"work/child","entries":[]}])
+    );
+    let bob = tool_output(snapshot(BOB));
+    assert_eq!(bob[0], json!({"pod":"work","entries":[]}));
+    assert_eq!(bob[1]["pod"], "work/child");
+    let entries = bob[1]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 100);
+    assert_eq!(entries[0]["message"]["seq"], 1);
+    assert_eq!(entries[99]["message"]["seq"], 100);
+
+    let key = format!(
+        "pods/work/subpods/child/agents/bob/inbox/{}.json",
+        oldest["id"].as_str().unwrap()
+    );
+    fs::write(root.join(key), br#"{"message":"sensitive-text"}"#).unwrap();
+    let rejected = snapshot(BOB);
+    assert_eq!(rejected["isError"], true);
+    assert_eq!(
+        rejected["content"],
+        json!([{"type":"text","text":"invalid or inconsistent record in Relay storage"}])
+    );
+    for secret in [ALICE, BOB, "sensitive-text", "Authorization"] {
+        assert!(!rejected.to_string().contains(secret));
+    }
+    output(
+        at(root).args(["--agent", "alice", "--pod", "work/child"]),
+        &["pod", "revoke", "bob"],
+    );
+    assert_eq!(
+        tool_output(snapshot(BOB)),
+        json!([{"pod":"work","entries":[]}])
+    );
+    assert!(server.stderr.try_recv().is_err());
 }
 
 // Ticket 14 AC 3, functional

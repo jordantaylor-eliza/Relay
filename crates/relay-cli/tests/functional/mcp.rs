@@ -157,6 +157,16 @@ fn stdio_initializes_lists_tools_sends_and_claims() {
         names.push(tool["name"].as_str().unwrap());
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert!(!tool["description"].as_str().unwrap().is_empty());
+        if tool["name"] == "pod_inboxes" {
+            let schema = &tool["inputSchema"];
+            assert_eq!(schema["additionalProperties"], false);
+            assert_eq!(schema["required"], json!(["scope"]));
+            let reference = schema["properties"]["scope"]["$ref"].as_str().unwrap();
+            let scope = schema
+                .pointer(reference.strip_prefix('#').unwrap())
+                .unwrap();
+            assert_eq!(scope["pattern"], r"^[A-Za-z0-9_-]{1,128}/\*$");
+        }
     }
     names.sort_unstable();
     assert_eq!(
@@ -166,6 +176,7 @@ fn stdio_initializes_lists_tools_sends_and_claims() {
             "handoff",
             "inbox",
             "pod_grant",
+            "pod_inboxes",
             "pod_join_approve",
             "pod_join_deny",
             "pod_join_list",
