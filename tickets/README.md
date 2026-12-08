@@ -6,7 +6,7 @@ These tickets implement the [Rust CLI specification](../docs/SPEC.md). Ticket 01
 
 - Start the stack on `main` after Jordan approves implementation. Base each PR on the preceding ticket's branch until that work merges.
 - Pick up tickets whose blockers are all `done`. Work in the stated stack order.
-- Use the status values `needs-triage`, `ready-for-agent`, `in-progress`, and `done`. Update the ticket's status and this index together.
+- Use the status values `needs-triage`, `ready-for-agent`, `in-progress`, and `done`. Use `needs scoping` for future tickets with open scope. Update the ticket's status and this index together.
 - Use the next free number for a new ticket. Follow the What to build, Blocked by, Status, Spec, acceptance checkboxes, and Verification format.
 
 ## Verification
@@ -36,6 +36,7 @@ For every acceptance checkbox, add a matching row in the ticket's Verification s
 | 08 | [Expose the pass-one MCP tools over stdio](08-relay-mcp-stdio.md) | Pass one | 07 | needs-triage |
 | 09 | [Document and verify pass-one usage](09-pass-one-usage-and-verification.md) | Pass one | 08 | needs-triage |
 | 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | needs-triage |
+| 11 | [Define roles within a pod](11-pod-roles.md) | Future | 09, 10, pods (ticket TBD) | needs scoping |
 
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10
