@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
 const endpoint = "https://relay.test/mcp";
 const child = "root/child";
+const childButton = "#child in root";
 const other = "other";
 const purpose = "<iframe src='https://remote.test'>";
 const listing: PodList = {
@@ -102,13 +103,15 @@ describe("Pod thread and roster", () => {
       return args.after === message.seq ? [event] : [];
     } });
     const container = await showApp();
-    await click(child);
-    expect(screen.getByRole("button", { name: child, pressed: true })).toBeTruthy();
+    await click(childButton);
+    expect(screen.getByRole("button", { name: childButton, pressed: true })).toBeTruthy();
+    await click("Roster");
     expect(region("Roster").getByText("owner-1")).toBeTruthy();
     expect(region("Roster").getByText("worker-1 · active")).toBeTruthy();
     expect(region("Roster").getByText("former-worker · revoked")).toBeTruthy();
+    await click(childButton);
     expect(region("Thread").getByText(message.content.body)).toBeTruthy();
-    expect(region("Pods").getByText(purpose)).toBeTruthy();
+    expect(region("Thread").getByText(purpose)).toBeTruthy();
 
     await advance(5_000);
     expect(calls("read_thread")).toEqual([
@@ -132,7 +135,8 @@ describe("Inbox lease changes", () => {
     let entry: InboxItem = { message: event, lease: null, lastResult: null };
     stub({ read_inbox: () => [entry] });
     const container = await showApp();
-    await click(child);
+    await click(childButton);
+    await click("Tasks");
     expect(region("Inbox").getByText("unclaimed")).toBeTruthy();
     const expiresAt = "2026-12-07T00:15:00Z";
     entry = {
@@ -165,7 +169,7 @@ describe("Refresh and access changes", () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     stub();
     await showApp();
-    await click(child);
+    await click(childButton);
     fireEvent(window, new Event("blur"));
     await advance(30_000);
     expect(calls("list_pods")).toHaveLength(1);
@@ -188,7 +192,7 @@ describe("Refresh and access changes", () => {
       return listing;
     } });
     await showApp();
-    await click(child);
+    await click(childButton);
     unreachable = true;
     await advance(5_000);
     expect(screen.getByRole("alert").textContent).toContain("last successful refresh");
@@ -210,7 +214,7 @@ describe("Refresh and access changes", () => {
     const delayed = deferredThread();
     stub({ read_thread: (args) => args && "pod" in args && args.pod === child ? delayed.promise : [event] });
     await showApp();
-    await click(child);
+    await click(childButton);
     await click(other);
     await click("Refresh");
     await advance(30_000);
@@ -232,7 +236,7 @@ describe("Refresh and access changes", () => {
       },
     });
     await showApp();
-    await click(child);
+    await click(childButton);
     expect(region("Thread").getByText(message.content.body)).toBeTruthy();
     revoked = true;
     await advance(5_000);
@@ -240,7 +244,7 @@ describe("Refresh and access changes", () => {
     for (const name of ["Thread", "Roster", "Inbox"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
-    expect(screen.queryByRole("button", { name: child })).toBeNull();
+    expect(screen.queryByRole("button", { name: childButton })).toBeNull();
     expect(screen.getByRole("button", { name: other })).toBeTruthy();
   });
 
@@ -251,7 +255,7 @@ describe("Refresh and access changes", () => {
       return [];
     } });
     await showApp();
-    await click(child);
+    await click(childButton);
     expect(region("Thread").getByText(message.content.body)).toBeTruthy();
     unauthorized = true;
     await advance(5_000);
@@ -277,16 +281,17 @@ describe("Refresh and access changes", () => {
     });
     const replacement = { ...session, listing: { ...listing, actor: "worker-2" } };
     await showApp();
-    await click(child);
+    await click(childButton);
     expect(region("Thread").getByText(message.content.body)).toBeTruthy();
     await advance(5_000);
     expect(calls("read_thread")).toHaveLength(2);
+    await click("Settings");
     await click("Disconnect");
     for (const name of ["Pods", "Thread", "Roster", "Inbox"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
     await click("Reconnect");
-    await click(child);
+    await click(childButton);
     expect(calls("read_thread")).toHaveLength(2);
     await act(async () => { delayed.resolve([message]); });
     expect(region("Pods").getByText("worker-2")).toBeTruthy();
@@ -302,7 +307,7 @@ describe("Send and reply", () => {
     const write = vi.fn();
     stub({ send: write, reply: write });
     await showApp();
-    await click(child);
+    await click(childButton);
 
     expect(screen.queryByRole("checkbox", { name: "former-worker" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "owner-1" }));
@@ -330,7 +335,7 @@ describe("Steer and worker management", () => {
   test("workers see member actions only", async () => {
     stub();
     await showApp();
-    await click(child);
+    await click(childButton);
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
     expect(screen.getByRole("button", { name: `Reply to #${message.seq}` })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Steer a stream" })).toBeNull();
@@ -351,7 +356,7 @@ describe("Steer and worker management", () => {
       revoke_worker: revoke,
     });
     await showApp();
-    await click(child);
+    await click(childButton);
     await click("Steer a stream");
     fireEvent.change(screen.getByLabelText("Stream"), { target: { value: "build" } });
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Wait for tests" } });
@@ -360,6 +365,7 @@ describe("Steer and worker management", () => {
       sessionId: session.sessionId,
       input: { pod: child, id: expect.any(String), stream: "build", body: "Wait for tests" },
     } }]]);
+    await click("Roster");
     fireEvent.change(screen.getByLabelText("Worker agent ID"), { target: { value: "new-worker" } });
     await click("Grant access");
     expect(calls("grant_worker")).toEqual([["grant_worker", { request: {
@@ -399,7 +405,7 @@ describe("Draft recovery and scope changes", () => {
       send,
     });
     await showApp();
-    await click(child);
+    await click(childButton);
     await sendDraft();
 
     expect(screen.getByRole("alert", { name: "" }).textContent).not.toContain("Private draft");
@@ -421,18 +427,19 @@ describe("Draft recovery and scope changes", () => {
       connect: () => ({ ...session, sessionId: "replacement-session", listing: { ...listing, actor: "worker-2" } }),
     });
     await showApp();
-    await click(child);
+    await click(childButton);
     await sendDraft();
     expect(screen.getByRole("alert").textContent).not.toMatch(/Private draft|bearer token/);
     expect(screen.getByRole("button", { name: "Retry write" })).toBeTruthy();
     await click(other);
-    await click(child);
+    await click(childButton);
     expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
     expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
 
     await sendDraft();
+    await click("Settings");
     await click("Reconnect");
-    await click(child);
+    await click(childButton);
     expect(region("Pods").getByText("worker-2")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
     expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
@@ -441,13 +448,104 @@ describe("Draft recovery and scope changes", () => {
   test("clears a revoked member's view immediately when Relay refuses a write", async () => {
     stub({ send: () => { throw "accessDenied"; } });
     await showApp();
-    await click(child);
+    await click(childButton);
     await sendDraft();
 
     expect(screen.getByRole("alert").textContent).toBe("Pod access denied.");
     expect(screen.queryByRole("region", { name: "Thread" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
-    expect(screen.queryByRole("button", { name: child })).toBeNull();
+    expect(screen.queryByRole("button", { name: childButton })).toBeNull();
   });
 
+});
+
+// Ticket 19 AC 2 and 3, UI
+describe("Desktop workspace navigation", () => {
+  test("groups authorized lanes, keeps parent threads selectable, and displays the selected role", async () => {
+    const pods: PodList = {
+      ...listing,
+      pods: [...listing.pods, { id: "root", role: "owner", purpose: null }],
+    };
+    stub({
+      connection_status: () => ({ ...session, listing: pods }),
+      list_pods: () => pods,
+    });
+    await showApp();
+    expect(screen.getByRole("heading", { name: "relay.test" })).toBeTruthy();
+    expect(screen.getByText("relay.test:443")).toBeTruthy();
+
+    const group = within(screen.getByRole("list", { name: "root" }));
+    expect(group.getByRole("button", { name: childButton }).textContent).toContain("#child");
+    await click("root");
+    expect(screen.getByRole("heading", { name: "#root" })).toBeTruthy();
+    expect(screen.getByText("owner", { selector: ".identity-role" })).toBeTruthy();
+    await click(childButton);
+    expect(screen.getByRole("heading", { name: "#root/child" })).toBeTruthy();
+    expect(screen.getByText("worker", { selector: ".identity-role" })).toBeTruthy();
+
+    await click("Collapse sidebar");
+    expect(screen.queryByRole("button", { name: childButton })).toBeNull();
+    await click("Expand sidebar");
+    expect(screen.getByRole("button", { name: childButton, pressed: true })).toBeTruthy();
+  });
+
+  test("opens activity, tasks, roster, and settings without discarding the selected draft", async () => {
+    stub({
+      read_thread: () => [message, event],
+      read_inbox: () => [{ message, lease: null, lastResult: null }],
+    });
+    await showApp();
+    await click(childButton);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "draft" } });
+    await click("Activity");
+    expect(region("Activity").getByText(event.content.body)).toBeTruthy();
+    expect(region("Activity").queryByText(message.content.body)).toBeNull();
+    await click("Tasks");
+    expect(region("Inbox").getByText("unclaimed")).toBeTruthy();
+    await click("Roster");
+    expect(region("Roster").getByText("owner-1")).toBeTruthy();
+    await click("Settings");
+    expect(screen.getByLabelText("Appearance")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Forget connection" })).toBeTruthy();
+    await click(childButton);
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("draft");
+  });
+
+  test("reports live polling, stale cached views, and an offline pod until refresh succeeds", async () => {
+    let unreachable = false;
+    stub({ list_pods: () => {
+      if (unreachable) throw "unreachable";
+      return listing;
+    } });
+    await showApp();
+    await click(childButton);
+    const health = () => screen.getByRole("status", { name: "Polling status" }).textContent;
+    expect(health()).toContain("live");
+    fireEvent(window, new Event("blur"));
+    expect(health()).toContain("stale");
+    await act(async () => { fireEvent(window, new Event("focus")); });
+    unreachable = true;
+    await click("Refresh");
+    expect(health()).toContain("stale");
+    expect(region("Thread").getByText(message.content.body)).toBeTruthy();
+    await click(other);
+    expect(health()).toContain("offline");
+    unreachable = false;
+    await click("Refresh");
+    expect(health()).toContain("live");
+  });
+
+  test("uses Enter to submit and leaves Shift+Enter and IME composition to the textarea", async () => {
+    stub({ send: () => undefined });
+    await showApp();
+    await click(childButton);
+    fireEvent.click(screen.getByRole("checkbox", { name: "owner-1" }));
+    const draft = screen.getByLabelText("Message");
+    fireEvent.change(draft, { target: { value: "Ready" } });
+    expect(fireEvent.keyDown(draft, { key: "Enter", shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(draft, { key: "Enter", isComposing: true })).toBe(true);
+    expect(calls("send")).toHaveLength(0);
+    await act(async () => { fireEvent.keyDown(draft, { key: "Enter" }); });
+    expect(calls("send")).toHaveLength(1);
+  });
 });

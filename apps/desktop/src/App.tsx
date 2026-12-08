@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { errorMessage, type PodList } from "./ipc";
 import PodWorkspace from "./PodWorkspace";
@@ -8,14 +8,49 @@ type ConnectionStatus =
   | { kind: "connected"; endpoint: string; listing: PodList; sessionId: string };
 
 const emptyStatus: ConnectionStatus = { kind: "disconnected", endpoint: null };
+const appearanceKey = "relay.appearance";
+type Appearance = "system" | "dark" | "light";
+
+function readAppearance(): Appearance {
+  try {
+    const stored = localStorage.getItem(appearanceKey);
+    if (stored === "light" || stored === "dark") return stored;
+  } catch {
+    // The app can follow system appearance with WebView storage disabled.
+  }
+  return "system";
+}
 
 export default function App() {
+  const [appearance, setAppearance] = useState(readAppearance);
   const [status, setStatus] = useState<ConnectionStatus>(emptyStatus);
   const [endpoint, setEndpoint] = useState("");
   const [pending, setPending] = useState<string | null>("Loading connection…");
   const [error, setError] = useState<string | null>(null);
   const password = useRef<HTMLInputElement>(null);
   const inFlight = useRef<Promise<void> | null>(null);
+
+  useLayoutEffect(() => {
+    const preference = window.matchMedia?.("(prefers-color-scheme: dark)");
+    function applyAppearance() {
+      document.documentElement.dataset.theme = appearance === "system"
+        ? preference?.matches === false ? "light" : "dark"
+        : appearance;
+    }
+    applyAppearance();
+    if (appearance === "system") preference?.addEventListener("change", applyAppearance);
+    return () => preference?.removeEventListener("change", applyAppearance);
+  }, [appearance]);
+
+  function changeAppearance(value: string) {
+    if (value !== "system" && value !== "dark" && value !== "light") return;
+    setAppearance(value);
+    try {
+      localStorage.setItem(appearanceKey, value);
+    } catch {
+      // Keep the selected appearance for this session if storage is unavailable.
+    }
+  }
 
   const onConnectionLost = useCallback((failure: "authentication" | "disconnected") => {
     setStatus((current) => ({ kind: "disconnected", endpoint: current.endpoint }));
@@ -84,14 +119,8 @@ export default function App() {
   const connected = status.kind === "connected";
   const savedEndpoint = endpoint === status.endpoint;
 
-  return (
-    <main>
-      <header className="app-header">
-        <h1>Relay</h1>
-        <p className="connection-state" role="status">
-          {pending ?? (connected ? "Connected" : "Disconnected")}
-        </p>
-      </header>
+  const settings = (
+    <div className="settings">
       <section className="panel" aria-labelledby="connection-heading">
         <h2 id="connection-heading">Connection</h2>
         <form onSubmit={connect} autoComplete="off">
@@ -113,10 +142,30 @@ export default function App() {
         </form>
         {error && <p className="error" role="alert">{error}</p>}
       </section>
-      {connected && (
-        <PodWorkspace key={status.sessionId} sessionId={status.sessionId} initial={status.listing}
-          inFlight={inFlight} onConnectionLost={onConnectionLost} />
-      )}
+      <section className="panel" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading">Display</h2>
+        <label htmlFor="appearance">Appearance</label>
+        <select id="appearance" value={appearance} onChange={(event) => changeAppearance(event.currentTarget.value)}>
+          <option value="system">System</option>
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+        </select>
+      </section>
+    </div>
+  );
+
+  if (connected) {
+    return <PodWorkspace key={status.sessionId} sessionId={status.sessionId} initial={status.listing}
+      endpoint={status.endpoint} settings={settings} inFlight={inFlight} onConnectionLost={onConnectionLost} />;
+  }
+
+  return (
+    <main className="setup">
+      <header className="app-header">
+        <h1>Relay</h1>
+        <p className="connection-state" role="status">{pending ?? "Disconnected"}</p>
+      </header>
+      {settings}
     </main>
   );
 }

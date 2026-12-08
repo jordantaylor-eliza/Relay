@@ -134,25 +134,26 @@ and clearing the clipboard after pasting with `pbcopy </dev/null`. Substitute
 `smoke-owner.token` when switching to the owner.
 
 1. **Connect and restore.** Enter the HTTPS endpoint and worker token. Confirm
-   the displayed actor, the parent and subpod, and their worker roles. Quit
+   the displayed actor, then select the parent pod and its subpod and confirm
+   the worker role for each in the sidebar. Quit
    Relay and reopen the same installed copy. Confirm the saved endpoint
    appears. Choose **Reconnect** with a blank token and verify that the
    actor and pods reappear. If Keychain prompts, approve access
    for this copy and confirm that Relay resumes.
 2. **Worker reads and writes.** Select `smoke/lane`. Read the seeded thread
-   message and verify that the worker inbox shows an active lease, the worker
-   as holder, and an expiry. Send to `smoke-owner`, reply to the seeded
+   message and open **Tasks**. Verify that the worker inbox shows an active lease, the worker
+   as holder, and an expiry. Select the channel again, send to `smoke-owner`, reply to the seeded
    message, and verify both thread entries appear.
-3. **Forget.** Choose **Forget connection**, quit and reopen Relay. Confirm
+3. **Forget.** Open **Settings**, choose **Forget connection**, then quit and reopen Relay. Confirm
    setup is empty. Enter the same endpoint with a blank token and confirm
    Relay requires a token.
-4. **Owner reads and writes.** Enter the owner token and confirm owner roles
-   on both pods. In `smoke/lane`, verify the worker's send and reply in the
+4. **Owner reads and writes.** Enter the owner token and select both pods in
+   turn to confirm the owner role. In `smoke/lane`, verify the worker's send and reply in the
    thread, then use **Steer a stream** with stream `smoke-stream`. Verify
-   the steer appears in the thread. Grant `smoke-observer` and confirm the
+   the steer appears in the thread. Open **Roster**, grant `smoke-observer`, and confirm the
    roster shows it as active. Select **Revoke smoke-worker** and confirm
    permanent revocation.
-5. **Worker loses access.** Forget the owner connection and reconnect using
+5. **Worker loses access.** Forget the owner connection from **Settings** and reconnect using
    the original worker token. Choose **Refresh**. Confirm `smoke` stays in
    the worker's list, `smoke/lane` is gone, and its thread, inbox, and write
    controls are unavailable. With a host reachable by both Macs, keep the

@@ -23,8 +23,8 @@
     ],
     "security": {
       "capabilities": ["main"],
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc:; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-      "devCsp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src ipc: ws://127.0.0.1:1420; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc:; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+      "devCsp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src ipc: ws://127.0.0.1:1420; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
     }
   },
   "bundle": {

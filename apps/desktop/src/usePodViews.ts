@@ -16,6 +16,9 @@ export function usePodViews(
   const [selected, setSelected] = useState<string | null>(null);
   const [details, setDetails] = useState<PodDetails | null>(null);
   const [fresh, setFresh] = useState(false);
+  const [health, setHealth] = useState<"live" | "stale" | "offline">(
+    () => document.hasFocus() && document.visibilityState === "visible" ? "live" : "stale",
+  );
   const [issue, setIssue] = useState<string | null>(null);
   const actions = useRef<{
     select: (pod: string) => void;
@@ -34,6 +37,7 @@ export function usePodViews(
     let pod: string | null = null;
     let selection = 0;
     let thread: ThreadMessage[] = [];
+    let hasDetails = false;
 
     function foreground() {
       return focused && document.visibilityState === "visible";
@@ -43,6 +47,7 @@ export function usePodViews(
       pod = next;
       selection += 1;
       thread = [];
+      hasDetails = false;
       setSelected(next);
       setDetails(null);
       setFresh(false);
@@ -68,6 +73,7 @@ export function usePodViews(
         if (!current()) return;
         if (target && !latest.pods.some(({ id }) => id === target)) {
           dropAccess(target, "You no longer have access to this pod.", latest);
+          setHealth(foreground() ? "live" : "stale");
           return;
         }
         setListing(latest);
@@ -81,11 +87,13 @@ export function usePodViews(
           const inbox = await invoke<InboxItem[]>("read_inbox", { pod: target });
           if (!current() || !foreground()) return;
           if (added.length) thread = [...thread, ...added];
+          hasDetails = true;
           setDetails({ roster, thread, inbox });
           setFresh(true);
         }
         interval = pollInterval;
         setIssue(null);
+        setHealth(foreground() ? "live" : "stale");
       } catch (failure: unknown) {
         if (!active) return;
         if (failure === "authentication" || failure === "disconnected") {
@@ -96,15 +104,19 @@ export function usePodViews(
         setFresh(false);
         if (failure === "accessDenied" && target && latest) {
           dropAccess(target, "You no longer have access to this pod.", latest);
+          setHealth(foreground() ? "live" : "stale");
           return;
         }
         interval = Math.min(interval * 2, maxInterval);
         if (failure === "unreachable") {
+          setHealth(hasDetails ? "stale" : "offline");
           setIssue("Could not reach Relay. Showing the last successful refresh.");
           return;
         }
         if (!latest) setListing(null);
         thread = [];
+        hasDetails = false;
+        setHealth("stale");
         setDetails(null);
         setIssue(errorMessage(failure));
       }
@@ -144,11 +156,15 @@ export function usePodViews(
     function blur() {
       focused = false;
       clearTimeout(timer);
+      setHealth((current) => current === "offline" ? current : "stale");
     }
 
     function visibilityChanged() {
       if (foreground()) void refresh();
-      else clearTimeout(timer);
+      else {
+        clearTimeout(timer);
+        setHealth((current) => current === "offline" ? current : "stale");
+      }
     }
 
     actions.current = {
@@ -162,7 +178,10 @@ export function usePodViews(
         if (pod === target) dropAccess(target, "Pod access denied.");
       },
       markStale(target) {
-        if (pod === target) setFresh(false);
+        if (pod === target) {
+          setFresh(false);
+          setHealth("stale");
+        }
       },
     };
     window.addEventListener("focus", focus);
@@ -179,5 +198,5 @@ export function usePodViews(
     };
   }, [initial, inFlight, onConnectionLost]);
 
-  return { listing, selected, details, issue, fresh, actions };
+  return { listing, selected, details, issue, fresh, health, actions };
 }

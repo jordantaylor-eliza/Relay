@@ -58,6 +58,7 @@ fn production_ipc_is_main_webview_only() {
     let csp = release.app.security.csp.as_ref().unwrap().to_string();
     assert!(csp.contains("connect-src ipc:"));
     assert!(csp.contains("frame-src 'none'"));
+    assert!(csp.contains("font-src 'self';"));
     assert!(!csp.contains("http"));
     assert!(!csp.contains("unsafe-inline"));
 
