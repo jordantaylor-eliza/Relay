@@ -58,7 +58,7 @@ pub struct Worker {
     pub state: WorkerState,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkerState {
     Active,

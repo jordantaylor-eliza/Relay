@@ -17,7 +17,7 @@ const listing: PodList = {
     { id: child, role: "worker", purpose },
   ],
 };
-const session = { kind: "connected", endpoint, listing };
+const session = { kind: "connected", endpoint, listing, sessionId: "test-session" };
 const message: ThreadMessage = {
   id: "m1",
   seq: "9007199254740993",
@@ -294,4 +294,160 @@ describe("Refresh and access changes", () => {
     expect(screen.queryByText(message.content.body)).toBeNull();
     expect(calls("read_thread").at(-1)).toEqual(["read_thread", { pod: child, after: undefined }]);
   });
+});
+
+// Ticket 17 AC 1, UI
+describe("Send and reply", () => {
+  test("sends to current members, replies with the parent UUID, and refreshes after writes", async () => {
+    const write = vi.fn();
+    stub({ send: write, reply: write });
+    await showApp();
+    await click(child);
+
+    expect(screen.queryByRole("checkbox", { name: "former-worker" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "owner-1" }));
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello" } });
+    await click("Send");
+    expect(calls("send")).toEqual([["send", { request: {
+      sessionId: session.sessionId,
+      input: { pod: child, id: expect.stringMatching(/^[\da-f-]{36}$/), to: ["owner-1"], body: "Hello" },
+    } }]]);
+    expect(calls("read_thread")).toHaveLength(2);
+
+    await click(`Reply to #${message.seq}`);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Answer" } });
+    await click("Send reply");
+    expect(calls("reply")).toEqual([["reply", { request: {
+      sessionId: session.sessionId,
+      input: { pod: child, id: expect.any(String), parent: message.id, to: ["owner-1"], body: "Answer" },
+    } }]]);
+    expect(calls("read_thread")).toHaveLength(3);
+  });
+});
+
+// Ticket 17 AC 2, UI
+describe("Steer and worker management", () => {
+  test("workers see member actions only", async () => {
+    stub();
+    await showApp();
+    await click(child);
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Reply to #${message.seq}` })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Steer a stream" })).toBeNull();
+    expect(screen.queryByLabelText("Worker agent ID")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revoke worker-1" })).toBeNull();
+  });
+
+  test("owners steer, grant, confirm revocation, and see Relay refuse a stale action", async () => {
+    const owned: PodList = { actor: "owner-1", pods: [{ id: child, role: "owner", purpose }] };
+    const grant = vi.fn();
+    const steer = vi.fn();
+    const revoke = vi.fn(() => { throw "accessDenied"; });
+    stub({
+      connection_status: () => ({ ...session, listing: owned }),
+      list_pods: () => owned,
+      steer,
+      grant_worker: grant,
+      revoke_worker: revoke,
+    });
+    await showApp();
+    await click(child);
+    await click("Steer a stream");
+    fireEvent.change(screen.getByLabelText("Stream"), { target: { value: "build" } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Wait for tests" } });
+    await click("Send steer");
+    expect(calls("steer")).toEqual([["steer", { request: {
+      sessionId: session.sessionId,
+      input: { pod: child, id: expect.any(String), stream: "build", body: "Wait for tests" },
+    } }]]);
+    fireEvent.change(screen.getByLabelText("Worker agent ID"), { target: { value: "new-worker" } });
+    await click("Grant access");
+    expect(calls("grant_worker")).toEqual([["grant_worker", { request: {
+      sessionId: session.sessionId, input: { pod: child, agent: "new-worker" },
+    } }]]);
+    await click("Revoke worker-1");
+    expect(revoke).not.toHaveBeenCalled();
+    await click("Cancel revocation");
+    expect(revoke).not.toHaveBeenCalled();
+    await click("Revoke worker-1");
+    await click("Confirm revocation");
+    expect(calls("revoke_worker")).toEqual([["revoke_worker", { request: {
+      sessionId: session.sessionId, input: { pod: child, agent: "worker-1" },
+    } }]]);
+    expect(screen.getByRole("alert").textContent).toBe("Pod access denied.");
+  });
+});
+
+// Ticket 17 AC 3, UI
+describe("Draft recovery and scope changes", () => {
+  async function sendDraft() {
+    fireEvent.click(screen.getByRole("checkbox", { name: "owner-1" }));
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Private draft" } });
+    await click("Send");
+  }
+
+  test("waits for Relay to recover, then retries exactly the original request", async () => {
+    let offline = false;
+    const send = vi.fn(() => {
+      if (!offline && send.mock.calls.length === 1) {
+        offline = true;
+        throw "unreachable";
+      }
+    });
+    stub({
+      list_pods: () => { if (offline) throw "unreachable"; return listing; },
+      send,
+    });
+    await showApp();
+    await click(child);
+    await sendDraft();
+
+    expect(screen.getByRole("alert", { name: "" }).textContent).not.toContain("Private draft");
+    const draft = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    expect(draft.value).toBe("Private draft");
+    expect(draft.matches(":disabled")).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Retry write" }).disabled).toBe(true);
+    offline = false;
+    await click("Refresh");
+    await click("Retry write");
+    expect(calls("send")).toHaveLength(2);
+    expect(calls("send")[1]).toEqual(calls("send")[0]);
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+  });
+
+  test("discards a pending draft when switching pods and when replacing credentials", async () => {
+    stub({
+      send: () => { throw { message: "Private draft and bearer token" }; },
+      connect: () => ({ ...session, sessionId: "replacement-session", listing: { ...listing, actor: "worker-2" } }),
+    });
+    await showApp();
+    await click(child);
+    await sendDraft();
+    expect(screen.getByRole("alert").textContent).not.toMatch(/Private draft|bearer token/);
+    expect(screen.getByRole("button", { name: "Retry write" })).toBeTruthy();
+    await click(other);
+    await click(child);
+    expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+
+    await sendDraft();
+    await click("Reconnect");
+    await click(child);
+    expect(region("Pods").getByText("worker-2")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(calls("send")).toHaveLength(2);
+  });
+  test("clears a revoked member's view immediately when Relay refuses a write", async () => {
+    stub({ send: () => { throw "accessDenied"; } });
+    await showApp();
+    await click(child);
+    await sendDraft();
+
+    expect(screen.getByRole("alert").textContent).toBe("Pod access denied.");
+    expect(screen.queryByRole("region", { name: "Thread" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
+    expect(screen.queryByRole("button", { name: child })).toBeNull();
+  });
+
 });
