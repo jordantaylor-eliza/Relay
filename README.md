@@ -21,8 +21,8 @@ or MCP. Authenticated MCP clients can discover their current pods and subpods.
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS, saves its token in macOS Keychain, and lists the connected
 agent's accessible pods and subpods as channels. Select a channel to read its
-thread and roster or follow recent stream events in Activity. The app follows macOS appearance by default and saves
-manual Dark or Light choices from Settings.
+thread and roster or follow recent stream events in Activity. The app follows
+macOS appearance by default and saves manual Dark or Light choices from Settings.
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
 while the app is in the foreground and after an acknowledged write. The header
