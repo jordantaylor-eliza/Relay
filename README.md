@@ -39,7 +39,9 @@ manual dispatch on `main` by the repository owner. See the
 [desktop distribution guide](apps/desktop/distribution.md) for installation,
 updates, and release setup. The first signed run and smoke are pending.
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
-on a Mac to try Relay against a seeded HTTPS fixture.
+on a Mac to open the client. Preview installation and desktop startup leave
+Relay roots and saved connections alone. Use the launcher's `--demo` option
+to start a seeded HTTPS fixture with its own credentials and trust.
 
 Relay core stores private pod join requests and scoped decisions. The parent
 owner can delegate ownership of a subpod, and approval commits the decision
@@ -99,7 +101,7 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 
 | # | Ticket | Status |
 | --- | --- | --- |
-| 34 | [Start Relay with an empty workspace](tickets/34-bare-workspaces.md) | ready |
+| 34 | [Start Relay with an empty workspace](tickets/34-bare-workspaces.md) | done |
 | 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | ready |
 | 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | ready |
 | 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | ready |

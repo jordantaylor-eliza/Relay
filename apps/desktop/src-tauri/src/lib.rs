@@ -7,11 +7,11 @@ pub mod views;
 mod credential_tests;
 
 use actions::{WriteRequest, write_request};
-use credentials::{Credentials, MacKeychain};
+use credentials::{Credentials, MacKeychain, Token};
 use reqwest::Url;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use tauri::{Builder, Runtime, State, WebviewWindowBuilder, webview::NewWindowResponse};
+use tauri::{Builder, Manager, Runtime, State, WebviewWindowBuilder, webview::NewWindowResponse};
 use tokio::sync::Mutex;
 use transport::{ConnectionError, Endpoint, PodList, RelayClient};
 use uuid::Uuid;
@@ -20,7 +20,35 @@ use zeroize::Zeroizing;
 
 struct Connection {
     credentials: Credentials<MacKeychain>,
+    demo: Option<Demo>,
     session: Option<Session>,
+}
+
+const DEMO_ENDPOINT: &str = "https://127.0.0.1:18444/mcp";
+
+struct Demo {
+    tls: rustls::ClientConfig,
+    token: Option<Token>,
+}
+
+impl Demo {
+    fn load() -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        #[cfg(not(feature = "custom-protocol"))]
+        if let [flag, path] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
+            && flag == "--demo-ca"
+        {
+            use rustls::pki_types::{CertificateDer, pem::PemObject};
+
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(CertificateDer::from_pem_file(path)?)?;
+            let tls = transport::tls_builder()
+                .map_err(|_| std::io::Error::other("could not configure demo TLS"))?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            return Ok(Some(Self { tls, token: None }));
+        }
+        Ok(None)
+    }
 }
 
 struct Session {
@@ -107,12 +135,27 @@ async fn connect(
     state.session = None;
     let endpoint = Endpoint::parse(&endpoint)?;
     let supplied = token.is_some();
-    let token = state.credentials.resolve(&endpoint, token)?;
-    let client = RelayClient::new(endpoint.clone(), &token)?;
+    let (client, token) = if let Some(demo) = &state.demo {
+        if endpoint.as_str() != DEMO_ENDPOINT {
+            return Err(ConnectionError::InvalidEndpoint);
+        }
+        let token = token
+            .or_else(|| demo.token.clone())
+            .ok_or(ConnectionError::TokenRequired)?;
+        let client = RelayClient::with_tls(endpoint.clone(), &token, demo.tls.clone())?;
+        (client, token)
+    } else {
+        let token = state.credentials.resolve(&endpoint, token)?;
+        (RelayClient::new(endpoint.clone(), &token)?, token)
+    };
     client.initialize().await?;
     let listing = client.list_pods().await?;
     if supplied {
-        state.credentials.save(&endpoint, &token)?;
+        if let Some(demo) = &mut state.demo {
+            demo.token = Some(token);
+        } else {
+            state.credentials.save(&endpoint, &token)?;
+        }
     }
     let session = Session {
         id: Uuid::new_v4(),
@@ -134,7 +177,11 @@ async fn connection_status(
         return Ok(session.status());
     }
     Ok(ConnectionStatus::Disconnected {
-        endpoint: state.credentials.saved_endpoint()?,
+        endpoint: match &state.demo {
+            Some(demo) if demo.token.is_some() => Some(Endpoint::parse(DEMO_ENDPOINT)?),
+            Some(_) => None,
+            None => state.credentials.saved_endpoint()?,
+        },
     })
 }
 
@@ -148,7 +195,12 @@ async fn disconnect(state: State<'_, Mutex<Connection>>) -> Result<(), Connectio
 async fn forget_connection(state: State<'_, Mutex<Connection>>) -> Result<(), ConnectionError> {
     let mut state = state.lock().await;
     state.session = None;
-    state.credentials.forget()
+    if let Some(demo) = &mut state.demo {
+        demo.token = None;
+        Ok(())
+    } else {
+        state.credentials.forget()
+    }
 }
 
 #[tauri::command]
@@ -240,10 +292,6 @@ pub fn navigation_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
 
 pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
-        .manage(Mutex::new(Connection {
-            credentials: Credentials(MacKeychain),
-            session: None,
-        }))
         .invoke_handler(tauri::generate_handler![
             connect,
             connection_status,
@@ -260,6 +308,11 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             revoke_worker
         ])
         .setup(|app| {
+            app.manage(Mutex::new(Connection {
+                credentials: Credentials(MacKeychain),
+                demo: Demo::load()?,
+                session: None,
+            }));
             let dev_url = if tauri::is_dev() {
                 app.config().build.dev_url.clone()
             } else {
@@ -285,6 +338,7 @@ mod action_tests {
         let client = RelayClient::new(endpoint.clone(), &[b'a'; 64]).unwrap();
         let mut connection = Connection {
             credentials: Credentials(MacKeychain),
+            demo: None,
             session: Some(Session {
                 id: Uuid::new_v4(),
                 endpoint,

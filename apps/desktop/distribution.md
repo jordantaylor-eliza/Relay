@@ -55,20 +55,27 @@ On macOS 14 or later, install the Xcode Command Line Tools, Rust through
 rustup, and Node.js 24 with npm. From the repository root, run:
 
 ```sh
-scripts/dev-desktop.sh --copy-owner-token
+scripts/dev-desktop.sh
+scripts/dev-desktop.sh --packaged  # Build and open a local unsigned Relay.app.
 ```
 
-Approve the macOS prompt to trust the fixture CA for localhost HTTPS. The
-launcher prints `https://localhost:18443/mcp` and starts Tauri dev. Use
-`--packaged` to open a locally built unsigned Relay.app instead. Enter the
-printed endpoint and paste the token into Relay, then clear the clipboard
-with `pbcopy </dev/null`. You can omit `--copy-owner-token` and run
-`scripts/dev-desktop.sh copy-owner-token` when you're ready to paste.
-To connect as the worker, use `pbcopy < .relay-dev/fixture/dev-worker.token`
-and enter that token for the same endpoint. Relay saves one connection in
-Keychain, so connecting to the fixture can replace a previously saved connection.
+Both launch modes open the client. Connect it to your HTTPS host or reconnect
+to the endpoint already saved in Keychain.
 
-The fixture binds to `127.0.0.1` on port `18443`. It seeds `relay` and
+To run the demo, use OpenSSL and start a Tauri dev session with:
+
+```sh
+scripts/dev-desktop.sh --demo --copy-owner-token
+```
+
+Enter `https://127.0.0.1:18444/mcp` and paste the token, then clear the
+clipboard with `pbcopy </dev/null`. If you skip `--copy-owner-token`, copy
+the owner token when needed with `pbcopy < .relay-dev/demo/dev-owner.token`.
+Use `.relay-dev/demo/dev-worker.token` to connect as the worker. The demo app
+uses its own CA for that endpoint and keeps the connection in memory until
+you quit. It leaves macOS certificate trust and saved connections alone.
+
+The fixture binds to `127.0.0.1` on port `18444`. It seeds `relay` and
 its `frontend`, `backend`, and `outcome-a` subpods with demo messages and
 two one-day claims for CLI and MCP use. Repeat launches reuse the private
 `.relay-dev/` directory and its one-year certificates. If the certificates
@@ -76,10 +83,26 @@ expire or you want fresh demo data, clean the fixture and start again.
 
 Quit Relay or press Control-C in the Tauri dev terminal to close the app.
 Run `scripts/dev-desktop.sh stop` to stop the HTTPS listener and keep the
-fixture. To remove it, first use **Settings → Forget connection** in the app
-if it has saved the fixture token, then quit Relay and run
-`scripts/dev-desktop.sh clean`. Approve macOS authorization to remove the
-CA from your login Keychain. Cleaning deletes the local demo data and tokens.
+fixture. Run `scripts/dev-desktop.sh clean` to delete the local demo data and
+tokens. If you used an older launcher that installed the Dev CA in Keychain,
+run `clean` from that checkout and approve removal of that CA. Use **Forget
+connection** in the connection screen if it still shows the old demo endpoint
+`https://localhost:18443/mcp`.
+
+### Desktop launcher with and without --demo smoke
+
+1. In a fresh checkout, run `scripts/dev-desktop.sh`. Confirm Relay shows
+   connection setup or a saved real endpoint, creates no `.relay-dev`
+   directory, and starts no fixture listener.
+2. Quit and run `scripts/dev-desktop.sh --demo`. Enter the printed endpoint
+   and test token. Verify the actor and the seeded pods. Quit and keep the
+   fixture server and files running.
+3. Relaunch normally and with `--packaged`. Verify each keeps any ordinary
+   saved connection. Enter the demo endpoint with a blank token, then with
+   the fixture token. Expect a token-required error and a connection error
+   respectively. The demo pods should be absent in both modes.
+4. Run `stop` to verify the listener stops and the files remain. Run `clean`
+   to verify the checkout-local fixture files are removed.
 
 ### Run a local HTTPS fixture on one Mac
 
@@ -159,6 +182,20 @@ openssl s_client -brief -connect localhost:18443 -servername localhost \
 ```
 
 ## Packaged macOS smoke
+
+### Fresh preview install and upgrade smoke
+
+1. Use a disposable macOS home with no Relay Keychain item. Run the
+   [preview installer](../../README.md#install-on-macos) and launch the
+   packaged app. Confirm the setup screen appears without a saved endpoint,
+   and the home has no Relay root or demo fixture.
+2. Start a Relay host with a new, explicitly selected root and connect.
+   Verify the authenticated app lists no pods. Create a parent pod and send
+   a message to make the upgrade check observable.
+3. Install a newer preview CLI, replace the app, and reopen it. Verify
+   **Reconnect** works with the saved token and the pod and message survive.
+
+### Connected client smoke
 
 Mount the DMG, copy Relay.app out, and run that copy. Use a signed release
 candidate for release sign-off and the unsigned CI DMG while signing setup

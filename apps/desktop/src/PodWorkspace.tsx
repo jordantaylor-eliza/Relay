@@ -85,7 +85,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
           </nav>
           <nav className="channels" aria-label="Channels">
             <h3>Channels</h3>
-            {listing?.pods.length === 0 && <p className="muted">This agent has no accessible pods.</p>}
+            {!issue && listing?.pods.length === 0 && <p className="muted">This agent has no accessible pods.</p>}
             {Array.from(groups, ([parent, pods]) => (
               <ul className="channel-group" key={parent} role="list" aria-label={parent}>
                 {pods[0]?.id !== parent && <li className="group-label">{parent}</li>}
@@ -139,8 +139,10 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
         <div className="workspace-pane">
           {issue && <p className="error workspace-note" role="alert">{issue}</p>}
           {view === "settings" && settings}
-          {view !== "settings" && !selected && (
-            <p className="workspace-note muted">Select a channel to {view === "activity" ? "see recent stream events" : "open its thread"}.</p>
+          {view !== "settings" && !selected && !issue && (
+            <p className="workspace-note muted">{listing?.pods.length === 0
+              ? <>Create the first parent pod on your host with <code>relay pod create POD_ID</code> using your pinned identity, or ask the owner for the exact pod ID.</>
+              : <>Select a channel to {view === "activity" ? "see recent stream events" : "open its thread"}.</>}</p>
           )}
           {view !== "settings" && selected && !details && !issue && <p className="workspace-note muted" role="status">Loading {selected}…</p>}
           {selected && (
