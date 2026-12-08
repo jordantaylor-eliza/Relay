@@ -4,7 +4,7 @@
 
 **Blocked by:** [26 (Pod join CLI and MCP)](26-pod-join-cli-mcp.md), [19 (Desktop design and themes)](19-desktop-design-themes.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [IRC workspace](../docs/SPEC.md#irc-workspace)
 

@@ -1,44 +1,39 @@
-import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import type { PodList, ThreadMessage } from "./ipc";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { activeWorkers, type PodList, type ThreadMessage } from "./ipc";
 import { usePodViews, type PodDetails } from "./usePodViews";
 import { messageId, requiresOwner, usePodWrites, type PodWrite } from "./usePodWrites";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-function messageTime(timestamp: string, now: number) {
-  const date = new Date(timestamp);
-  const minutes = Math.floor((now - date.getTime()) / 60_000);
-  if (!Number.isFinite(minutes)) return timestamp;
-  if (minutes < 0 || minutes >= 1_440) return shortDate.format(date);
-  if (minutes === 0) return "now";
-  if (minutes < 60) return relativeTime.format(-minutes, "minute");
-  return relativeTime.format(-Math.floor(minutes / 60), "hour");
+function Time({ timestamp }: { timestamp: string }) {
+  return <time dateTime={timestamp} title={timestamp}>{clock.format(new Date(timestamp))}</time>;
 }
 
 function Avatar({ actor }: { actor: string }) {
   return <span className="avatar" aria-hidden="true">{actor.slice(0, 1).toUpperCase()}</span>;
 }
 
-function Message({ message, now }: { message: ThreadMessage; now: number }) {
+function Message({ message }: { message: ThreadMessage }) {
   const { content } = message;
   return (
     <div className="message">
-      <Avatar actor={message.from} />
-      <div className="message-content">
-        <div className="message-meta">
-          <strong>{message.from}</strong>
-          <time dateTime={message.timestamp} title={message.timestamp}>{messageTime(message.timestamp, now)}</time>
-          <span>#{message.seq} · {content.type}{"stream" in content && ` · ${content.stream}`}</span>
-        </div>
-        <p className="message-body">{content.body}</p>
-      </div>
+      <Time timestamp={message.timestamp} />
+      <strong className="nick">{message.from}</strong>
+      <p className="message-body">
+        {"stream" in content && (
+          <span className="event-kind">
+            {content.type === "handoff" ? "Handoff" : content.type} · {content.stream}
+          </span>
+        )}
+        {content.body}
+      </p>
     </div>
   );
 }
 
 type ConnectionLost = (failure: "authentication" | "disconnected") => void;
-type View = "thread" | "activity" | "roster" | "settings";
+type View = "thread" | "activity" | "settings";
 
 export default function PodWorkspace({ endpoint, settings, initial, sessionId, inFlight, onConnectionLost }: {
   endpoint: string;
@@ -50,7 +45,14 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
 }) {
   const [view, setView] = useState<View>("thread");
   const [collapsed, setCollapsed] = useState(false);
-  const { listing, selected, details, issue, fresh, health, actions } =
+  const [showRoster, setShowRoster] = useState(window.innerWidth >= 760);
+  useEffect(() => {
+    const wide = window.matchMedia?.("(min-width: 760px)");
+    const resize = (event: MediaQueryListEvent) => setShowRoster(event.matches);
+    wide?.addEventListener("change", resize);
+    return () => wide?.removeEventListener("change", resize);
+  }, []);
+  const { listing, selected, details, issue, fresh, health, actions, unread } =
     usePodViews(initial, inFlight, onConnectionLost);
   const membership = listing?.pods.find((pod) => pod.id === selected);
   const { hostname, port } = new URL(endpoint);
@@ -63,16 +65,15 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
     groups.set(parent, group);
   }
   const heading = view === "settings" ? "Settings" : view === "activity" ? "Activity"
-    : view === "roster" && selected ? `#${selected} / roster`
     : selected ? `#${selected}` : "Relay";
   return (
     <main className="workspace" data-collapsed={collapsed}>
       <section className="sidebar" aria-labelledby="pods-heading">
         <h2 className="visually-hidden" id="pods-heading">Pods</h2>
         <header className="sidebar-header">
-          <div className="endpoint-name" hidden={collapsed}>
-            <h2 title={hostname}>{hostname}</h2>
-            <p className="muted" title={`${hostname}:${port || "443"}`}>{hostname}:{port || "443"}</p>
+          <div className="brand" hidden={collapsed}>
+            <h2>Relay</h2>
+            <p className="tagline">AI IRC</p>
           </div>
           <button className="collapse" type="button" aria-controls="sidebar-content"
             aria-expanded={!collapsed} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -85,26 +86,30 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
           </nav>
           <nav className="channels" aria-label="Channels">
             <h3>Channels</h3>
+            <p className="network" title={`${hostname}:${port || "443"}`}>{hostname}:{port || "443"}</p>
             {!issue && listing?.pods.length === 0 && <p className="muted">This agent has no accessible pods.</p>}
             {Array.from(groups, ([parent, pods]) => (
               <ul className="channel-group" key={parent} role="list" aria-label={parent}>
-                {pods[0]?.id !== parent && <li className="group-label">{parent}</li>}
+                {pods[0]?.id !== parent && <li className="group-label">#{parent}</li>}
                 {pods.map((pod) => {
-                  const lane = pod.id.split("/")[1];
+                  const lane = pod.id !== parent;
+                  const isUnread = unread.has(pod.id);
                   return (
                     <li key={pod.id}>
-                      <button type="button" aria-label={lane ? `#${lane} in ${parent}` : undefined} aria-pressed={selected === pod.id}
+                      <button type="button" aria-pressed={selected === pod.id}
+                        aria-describedby={isUnread ? "unread-description" : undefined}
                         className={lane ? "lane" : "parent-pod"}
                         title={pod.purpose ? `${pod.role} · ${pod.purpose}` : pod.role}
                         onClick={() => {
                           setView("thread");
                           actions.current?.select(pod.id);
-                        }}>{lane ? `#${lane}` : parent}</button>
+                        }}>{`#${pod.id}`}{isUnread && <span className="unread" aria-hidden="true">●</span>}</button>
                     </li>
                   );
                 })}
               </ul>
             ))}
+            <span id="unread-description" hidden>Unread messages</span>
           </nav>
           <footer className="sidebar-footer">
             <button type="button" aria-pressed={view === "settings"} onClick={() => setView("settings")}>Settings</button>
@@ -121,14 +126,14 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
         <header className="workspace-header">
           <div className="workspace-title">
             <h1>{heading}</h1>
-            {selected && view !== "thread" && view !== "settings" && view !== "roster" && (
+            {selected && view !== "thread" && view !== "settings" && (
               <p className="muted">#{selected}</p>
             )}
           </div>
           <div className="workspace-tools">
-            {details && view !== "settings" && (
-              <button type="button" aria-pressed={view === "roster"}
-                onClick={() => setView(view === "roster" ? "thread" : "roster")}>Roster</button>
+            {details && view === "thread" && (
+              <button type="button" aria-label="Toggle nick list" aria-expanded={showRoster} aria-controls="roster"
+                onClick={() => setShowRoster(!showRoster)}>Nicks</button>
             )}
             {view !== "settings" && <button type="button" onClick={() => actions.current?.refresh()}>Refresh</button>}
             <p className="poll-status" data-health={health} role="status" aria-label="Polling status">
@@ -147,7 +152,8 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
           {view !== "settings" && selected && !details && !issue && <p className="workspace-note muted" role="status">Loading {selected}…</p>}
           {selected && (
             <SelectedPod key={selected} pod={selected} sessionId={sessionId} actor={initial.actor}
-              view={view} role={membership?.role} purpose={membership?.purpose} details={details} fresh={fresh}
+              view={view} showRoster={showRoster} purpose={membership?.purpose} details={details} fresh={fresh}
+              markSeen={(seq) => actions.current?.markSeen(selected, seq)}
               refresh={() => actions.current?.refresh()}
               markStale={() => actions.current?.markStale(selected)}
               denyAccess={() => actions.current?.denyAccess(selected)}
@@ -161,44 +167,61 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
 
 type Compose = { kind: "send" | "steer" } | { kind: "reply"; parent: ThreadMessage };
 
-function ThreadHistory({ thread, locked, now, visible, chooseReply }: {
+function ThreadHistory({ thread, notices, locked, visible, chooseReply, markSeen }: {
   thread: ThreadMessage[];
+  notices: PodDetails["notices"];
   locked: boolean;
-  now: number;
   visible: boolean;
   chooseReply: (message: ThreadMessage) => void;
+  markSeen: (seq: string) => void;
 }) {
   const scrollArea = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const last = thread.at(-1)?.id;
-  const today = new Date(now).toDateString();
+  const last = thread.at(-1)?.seq;
+  const today = new Date().toDateString();
 
   useLayoutEffect(() => {
     const area = scrollArea.current;
-    if (visible && follow.current && area) area.scrollTop = area.scrollHeight;
-  }, [last, visible]);
+    if (!visible || !follow.current || !area) return;
+    area.scrollTop = area.scrollHeight;
+    if (last !== undefined) markSeen(last);
+  }, [last, notices, visible, markSeen]);
+
+  function membershipRows(after?: string) {
+    return notices.get(after)?.map(({ nick, kind, timestamp }, index) => (
+      <li className="membership-notice" key={`notice-${after}-${index}`}>
+        <Time timestamp={timestamp} /> <span>{nick} {kind}</span>
+      </li>
+    ));
+  }
 
   return (
-    <div className="thread-history" ref={scrollArea} onScroll={(event) => {
+    <div className="thread-history" role="region" aria-label="Scrollback" tabIndex={0} ref={scrollArea} onScroll={(event) => {
+      if (!visible) return;
       const area = event.currentTarget;
-      follow.current = area.scrollHeight - area.clientHeight - area.scrollTop < 24;
+      follow.current = area.scrollHeight - area.clientHeight - area.scrollTop <= 1;
+      if (follow.current && last !== undefined) markSeen(last);
     }}>
-      {thread.length === 0 ? <p className="muted">No messages yet.</p> : (
+      {thread.length === 0 && notices.size === 0 ? <p className="muted">No messages yet.</p> : (
         <ol className="messages" role="list">
+          {membershipRows()}
           {thread.map((message, index) => {
             const date = new Date(message.timestamp);
             const day = date.toDateString();
             const previous = thread[index - 1];
             const startsDay = !previous || new Date(previous.timestamp).toDateString() !== day;
             return (
-              <li className="thread-message" key={message.id}>
-                {startsDay && Number.isFinite(date.getTime()) && (
-                  <div className="date-divider">{day === today ? "today" : shortDate.format(date)}</div>
-                )}
-                <Message message={message} now={now} />
-                <button type="button" className="reply-link" disabled={locked}
-                  aria-label={`Reply to #${message.seq}`} onClick={() => chooseReply(message)}>Reply</button>
-              </li>
+              <Fragment key={message.id}>
+                <li className={message.content.type === "handoff" ? "thread-message handoff" : "thread-message"}>
+                  {startsDay && <div className="date-divider">{day === today ? "today" : shortDate.format(date)}</div>}
+                  <div className="thread-row">
+                    <Message message={message} />
+                    <button type="button" className="reply-link" disabled={locked}
+                      aria-label={`Reply to #${message.seq}`} onClick={() => chooseReply(message)}>Reply</button>
+                  </div>
+                </li>
+                {membershipRows(message.seq)}
+              </Fragment>
             );
           })}
         </ol>
@@ -207,15 +230,16 @@ function ThreadHistory({ thread, locked, now, visible, chooseReply }: {
   );
 }
 
-function SelectedPod({ pod, sessionId, actor, view, role, purpose, details, fresh, refresh, markStale, denyAccess, onConnectionLost }: {
+function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details, fresh, markSeen, refresh, markStale, denyAccess, onConnectionLost }: {
   pod: string;
   sessionId: string;
   actor: string;
   view: View;
-  role: PodList["pods"][number]["role"] | undefined;
+  showRoster: boolean;
   purpose: string | null | undefined;
   details: PodDetails | null;
   fresh: boolean;
+  markSeen: (seq: string) => void;
   refresh: () => void;
   markStale: () => void;
   denyAccess: () => void;
@@ -227,7 +251,7 @@ function SelectedPod({ pod, sessionId, actor, view, role, purpose, details, fres
   const [stream, setStream] = useState("");
   const [agent, setAgent] = useState("");
   const [revoke, setRevoke] = useState<string | null>(null);
-  const draft = useRef<HTMLTextAreaElement>(null);
+  const draft = useRef<HTMLInputElement>(null);
 
   function finish(command: PodWrite["command"]) {
     switch (command) {
@@ -242,17 +266,20 @@ function SelectedPod({ pod, sessionId, actor, view, role, purpose, details, fres
   }
 
   const writes = usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAccess, onConnectionLost, onFinish: finish });
-  if (!details || !role) return null;
+  if (!details) return null;
 
-  const owner = role === "owner";
+  const roster = details.roster;
+  const owner = roster.owner === actor || roster.delegated_owners.includes(actor);
   const locked = !fresh || writes.busy || writes.retry !== null;
-  const activeWorkers = details.roster.workers.filter((worker) => worker.state === "active");
-  const recipients = [details.roster.owner, ...activeWorkers.map((worker) => worker.agent)]
-    .filter((member) => member !== actor);
+  const nicks = [
+    { agent: roster.owner, marker: "~", role: "Parent owner" },
+    ...roster.delegated_owners.map((agent) => ({ agent, marker: "@", role: "Delegated owner" })),
+    ...activeWorkers(roster).map((agent) => ({ agent, marker: "+", role: "Worker" })),
+  ];
+  const recipients = nicks.map(({ agent }) => agent).filter((member) => member !== actor);
   const selectedRecipients = recipients.filter((member) => to.includes(member));
   const steering = compose.kind === "steer" && owner;
   const canSend = !locked && Boolean(body.trim() && (steering ? stream : selectedRecipients.length));
-  const now = Date.now();
   const progress = writes.progress;
   const command = progress?.kind === "retry" ? progress.write.command : progress?.command;
   const rosterWrite = command === "grant_worker" || command === "revoke_worker";
@@ -296,128 +323,128 @@ function SelectedPod({ pod, sessionId, actor, view, role, purpose, details, fres
 
   return (
     <>
-      <section className="view-panel roster" aria-labelledby="roster-heading" hidden={view !== "roster"}>
-        <h2 id="roster-heading">Roster</h2>
-        <dl>
-          <dt>Owner</dt><dd>{details.roster.owner}</dd>
-          <dt>Workers</dt>
-          <dd>{details.roster.workers.length === 0 ? "None" : (
-            <ul>
-              {details.roster.workers.map((worker) => (
-                <li key={worker.agent} className="worker">
-                  <span>{worker.agent} · {worker.state}</span>
-                  {owner && worker.state === "active" && (
-                    <button type="button" disabled={locked || revoke !== null}
-                      onClick={() => setRevoke(worker.agent)}>Revoke {worker.agent}</button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}</dd>
-        </dl>
-        {owner && (
-          <form onSubmit={(event) => {
-            event.preventDefault();
-            if (!locked && agent) void writes.submit({ command: "grant_worker", input: { agent } });
-          }}>
+      <div className="channel-layout" hidden={view !== "thread"}>
+        <section className="thread" aria-labelledby="thread-heading">
+          <h2 id="thread-heading" className="visually-hidden">Thread</h2>
+          {purpose && <p className="thread-purpose muted">{purpose}</p>}
+          <ThreadHistory thread={details.thread} notices={details.notices} locked={locked} visible={view === "thread"}
+            chooseReply={chooseReply} markSeen={markSeen} />
+          <form className="composer" onSubmit={send} autoComplete="off">
             <fieldset disabled={locked}>
-              <label htmlFor="worker-agent">Worker agent ID</label>
-              <input id="worker-agent" value={agent} onChange={(event) => setAgent(event.currentTarget.value)}
-                required maxLength={128} pattern="[A-Za-z0-9_\-]{1,128}" spellCheck={false} />
-              <button type="submit" className="action-button">Grant access</button>
+              <div className="compose-fields">
+                {compose.kind === "reply" && (
+                  <p>Replying to #{compose.parent.seq} from {compose.parent.from}</p>
+                )}
+                {steering ? (
+                  <>
+                    <label htmlFor="message-stream">Stream</label>
+                    <input id="message-stream" value={stream} onChange={(event) => setStream(event.currentTarget.value)}
+                      required maxLength={128} pattern="[A-Za-z0-9_\-]{1,128}" spellCheck={false} />
+                    <p className="field-note">Relay delivers steers to every other current pod member.</p>
+                  </>
+                ) : (
+                  <fieldset className="recipients">
+                    <legend>Recipients</legend>
+                    {recipients.length === 0 && <p>No other current pod members.</p>}
+                    {recipients.map((member) => (
+                      <label key={member}>
+                        <input type="checkbox" checked={to.includes(member)}
+                          onChange={(event) => setTo(event.currentTarget.checked
+                            ? [...to, member] : to.filter((name) => name !== member))} />
+                        {member}
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+              </div>
+              <div className="compose-toolbar">
+                {owner && !steering && (
+                  <button type="button" onClick={() => setCompose({ kind: "steer" })}>Steer a stream</button>
+                )}
+                {compose.kind !== "send" && (
+                  <button type="button" onClick={() => {
+                    setCompose({ kind: "send" });
+                    setTo([]);
+                  }}>New message</button>
+                )}
+                <p className="field-note" id="composer-hint">Enter to send</p>
+              </div>
+              <div className="compose-line">
+                <label className="visually-hidden" htmlFor="message-draft">Message</label>
+                <input id="message-draft" ref={draft} value={body} placeholder={`Message #${pod}…`}
+                  aria-describedby="composer-hint"
+                  onChange={(event) => setBody(event.currentTarget.value)} required
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    if (!event.shiftKey && canSend) event.currentTarget.form?.requestSubmit();
+                  }} />
+                <button className="primary" type="submit" disabled={!canSend}>
+                  {steering ? "Send steer" : compose.kind === "reply" ? "Send reply" : "Send"}
+                </button>
+              </div>
             </fieldset>
           </form>
-        )}
-        {owner && revoke && (
-          <div className="revoke-confirm" role="group" aria-label="Revoke worker access">
-            <p>Permanently revoke access for <strong>{revoke}</strong>?</p>
-            <div className="actions">
-              <button type="button" disabled={locked}
-                onClick={() => void writes.submit({ command: "revoke_worker", input: { agent: revoke } })}>
-                Confirm revocation
-              </button>
-              <button type="button" disabled={writes.busy || writes.retry !== null}
-                onClick={() => setRevoke(null)}>Cancel revocation</button>
+          {!rosterWrite && writeFeedback}
+        </section>
+        <section className="roster" id="roster" aria-labelledby="roster-heading" hidden={!showRoster}>
+          <h2 id="roster-heading"><span className="visually-hidden">Roster</span><span aria-hidden="true">Nicks</span></h2>
+          <ul className="nick-list" role="list">
+            {nicks.map(({ agent, marker, role }) => (
+              <li key={agent} className="nick-entry">
+                <span className="nick"><span className="mode" aria-hidden="true">{marker}</span>{agent}</span>
+                <span className="visually-hidden">{role}</span>
+                {owner && marker === "+" && (
+                  <button type="button" className="revoke-link" disabled={locked || revoke !== null}
+                    aria-label={`Revoke ${agent}`} onClick={() => setRevoke(agent)}>Revoke</button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {owner && (
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              if (!locked && agent) void writes.submit({ command: "grant_worker", input: { agent } });
+            }}>
+              <fieldset disabled={locked}>
+                <label htmlFor="worker-agent">Worker agent ID</label>
+                <input id="worker-agent" value={agent} onChange={(event) => setAgent(event.currentTarget.value)}
+                  required maxLength={128} pattern="[A-Za-z0-9_\-]{1,128}" spellCheck={false} />
+                <button type="submit" className="action-button">Grant access</button>
+              </fieldset>
+            </form>
+          )}
+          {owner && revoke && (
+            <div className="revoke-confirm" role="group" aria-label="Revoke worker access">
+              <p>Permanently revoke access for <strong>{revoke}</strong>?</p>
+              <div className="actions">
+                <button type="button" disabled={locked}
+                  onClick={() => void writes.submit({ command: "revoke_worker", input: { agent: revoke } })}>
+                  Confirm revocation
+                </button>
+                <button type="button" disabled={writes.busy || writes.retry !== null}
+                  onClick={() => setRevoke(null)}>Cancel revocation</button>
+              </div>
             </div>
-          </div>
-        )}
-        {rosterWrite && writeFeedback}
-      </section>
-      <section className="thread" aria-labelledby="thread-heading" hidden={view !== "thread"}>
-        <h2 id="thread-heading" className="visually-hidden">Thread</h2>
-        {purpose && <p className="thread-purpose muted">{purpose}</p>}
-        <ThreadHistory thread={details.thread} locked={locked} now={now} visible={view === "thread"} chooseReply={chooseReply} />
-        <form className="composer" onSubmit={send} autoComplete="off">
-          <fieldset disabled={locked}>
-            <label className="visually-hidden" htmlFor="message-draft">Message</label>
-            <textarea id="message-draft" ref={draft} rows={2} value={body} placeholder={`Message #${pod}…`}
-              aria-describedby="composer-hint"
-              onChange={(event) => setBody(event.currentTarget.value)} required
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-                event.preventDefault();
-                if (canSend) event.currentTarget.form?.requestSubmit();
-              }} />
-            <div className="compose-fields">
-              {compose.kind === "reply" && (
-                <p>Replying to #{compose.parent.seq} from {compose.parent.from}</p>
-              )}
-              {steering ? (
-                <>
-                  <label htmlFor="message-stream">Stream</label>
-                  <input id="message-stream" value={stream} onChange={(event) => setStream(event.currentTarget.value)}
-                    required maxLength={128} pattern="[A-Za-z0-9_\-]{1,128}" spellCheck={false} />
-                  <p className="field-note">Relay delivers steers to every other current pod member.</p>
-                </>
-              ) : (
-                <fieldset className="recipients">
-                  <legend>Recipients</legend>
-                  {recipients.length === 0 && <p>No other current pod members.</p>}
-                  {recipients.map((member) => (
-                    <label key={member}>
-                      <input type="checkbox" checked={to.includes(member)}
-                        onChange={(event) => setTo(event.currentTarget.checked
-                          ? [...to, member] : to.filter((name) => name !== member))} />
-                      {member}
-                    </label>
-                  ))}
-                </fieldset>
-              )}
-            </div>
-            <div className="compose-toolbar">
-              {owner && !steering && (
-                <button type="button" onClick={() => setCompose({ kind: "steer" })}>Steer a stream</button>
-              )}
-              {compose.kind !== "send" && (
-                <button type="button" onClick={() => {
-                  setCompose({ kind: "send" });
-                  setTo([]);
-                }}>New message</button>
-              )}
-              <p className="field-note" id="composer-hint">Enter to send · Shift+Enter for a new line</p>
-              <button className="primary" type="submit" disabled={!canSend}>
-                {steering ? "Send steer" : compose.kind === "reply" ? "Send reply" : "Send"}
-              </button>
-            </div>
-          </fieldset>
-        </form>
-        {!rosterWrite && writeFeedback}
-      </section>
+          )}
+          {rosterWrite && writeFeedback}
+        </section>
+      </div>
       {view === "activity" && (
         <section className="view-panel" aria-label="Activity">
           <h2>Recent stream events</h2>
-          <StreamActivity thread={details.thread} now={now} />
+          <StreamActivity thread={details.thread} />
         </section>
       )}
     </>
   );
 }
 
-function StreamActivity({ thread, now }: { thread: ThreadMessage[]; now: number }) {
+function StreamActivity({ thread }: { thread: ThreadMessage[] }) {
   const events = thread.filter(({ content }) => "stream" in content).slice(-20).reverse();
   return events.length === 0 ? <p className="muted">No stream events yet.</p> : (
     <ol className="messages" role="list">
-      {events.map((message) => <li key={message.id}><Message message={message} now={now} /></li>)}
+      {events.map((message) => <li key={message.id}><Message message={message} /></li>)}
     </ol>
   );
 }

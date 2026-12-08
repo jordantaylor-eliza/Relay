@@ -78,7 +78,7 @@ run and packaged smoke pass.
 | --- | --- | --- | --- | --- |
 | 25 | [Store pod join requests and enforce approval scope](25-pod-join-requests.md) | Pods | 11, 12 | done |
 | 26 | [Expose pod join requests through the CLI and MCP](26-pod-join-cli-mcp.md) | Pods | 14, 25 | done |
-| 27 | [Give the desktop app an IRC-style workspace](27-desktop-irc-layout.md) | Desktop | 19, 26 | ready-for-agent |
+| 27 | [Give the desktop app an IRC-style workspace](27-desktop-irc-layout.md) | Desktop | 19, 26 | in-progress |
 | 28 | [Review pod join requests in the desktop workspace](28-desktop-join-approvals.md) | Desktop | 26, 27 | ready-for-agent |
 | 29 | [Run Relay actions from the IRC input line](29-desktop-irc-commands.md) | Desktop | 27, 28 | ready-for-agent |
 | 30 | [List and watch Relay projects with a parent scope](30-project-scope-reads.md) | Pods | 26 | done |

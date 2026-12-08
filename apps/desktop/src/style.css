@@ -134,9 +134,8 @@ button:enabled:hover { background: var(--raised); }
   padding-inline: 1rem;
 }
 
-.endpoint-name { min-width: 0; }
-.endpoint-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sidebar-header .muted { font-size: 0.85rem; }
+.brand h1, .brand h2 { font-size: 1.4rem; line-height: 1.15; }
+.tagline { color: var(--muted); font-size: 0.8rem; margin-top: 0.25rem; }
 .collapse { flex: none; line-height: 1; font-size: 1.25rem; padding: 0.22rem 0.46rem; }
 .sidebar-content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 
@@ -144,6 +143,7 @@ button:enabled:hover { background: var(--raised); }
 .workspace-nav { padding-block: 0.75rem 0.35rem; }
 .channels { flex: 1; min-height: 0; overflow-y: auto; padding-block: 0.55rem; }
 .channels h3, .channels p { padding: 0.25rem 0.55rem; color: var(--muted); }
+.channels .network { font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-group { list-style: none; margin: 0.7rem 0 0; padding: 0; }
 
 .sidebar-content button {
@@ -167,6 +167,8 @@ button:enabled:hover { background: var(--raised); }
 .sidebar-content :is(.parent-pod, .group-label) { font-weight: 600; }
 .group-label { color: var(--muted); padding: 0.35rem 0.65rem; overflow-wrap: anywhere; }
 .channel-group .lane { padding-inline-start: 1.6rem; }
+.sidebar-content button[aria-describedby="unread-description"] { color: var(--ink); font-weight: 600; }
+.unread { float: right; margin-inline-start: 0.35rem; }
 
 .sidebar-footer { padding-block: 0.5rem; border-top: 1px solid var(--line); }
 .identity { display: flex; align-items: center; gap: 0.55rem; margin: 0.55rem; overflow-wrap: anywhere; }
@@ -195,17 +197,20 @@ button:enabled:hover { background: var(--raised); }
 .view-panel { padding: var(--inset); overflow-wrap: anywhere; }
 .view-panel h2 { margin-bottom: 0.75rem; }
 
+.channel-layout { display: flex; flex: 1; min-height: 0; }
 .thread {
-  flex: 1 0 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: min(24rem, 100%);
+  min-width: 0;
+  min-height: 0;
   padding: 0 var(--inset) var(--inset);
   overflow-wrap: anywhere;
 }
 
 .thread-purpose { padding: 0.7rem 0 0.5rem; font-size: 0.86rem; }
-.thread-history { flex: 1; min-height: 7rem; overflow-y: auto; display: flex; flex-direction: column; }
+.thread-history { flex: 1; min-height: 4rem; overflow-y: auto; display: flex; flex-direction: column; }
+.thread-history:focus-visible { outline-offset: -2px; }
 .thread-history > :first-child { margin-top: auto; }
 .thread-history > .muted { padding: 0.65rem 0; }
 .messages { list-style: none; margin: 0; padding: 0; }
@@ -220,22 +225,24 @@ button:enabled:hover { background: var(--raised); }
 }
 
 .date-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.thread-message { padding: 0.35rem 0; }
-.message { display: flex; align-items: flex-start; gap: 0.75rem; }
-.message-content { min-width: 0; }
-.message-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.1rem 0.65rem; }
-.message-meta span, .message-meta time { color: var(--muted); font-size: 0.85rem; }
-.message-body { white-space: pre-wrap; margin-top: 0.15rem; }
-.reply-link { margin-left: 2.75rem; padding: 0.18rem 0; color: var(--muted); border-color: transparent; font-size: 0.85rem; }
-.roster dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0.5rem 0 0; }
-.roster dt { color: var(--muted); }
-.roster dd { margin: 0; }
-.roster ul { list-style: none; margin: 0; padding: 0; }
-.worker { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.35rem; }
+.thread-message, .membership-notice { padding: 0.3rem 0; }
+.thread-row { display: flex; align-items: start; gap: 0.45rem; }
+.message { display: grid; grid-template-columns: 5ch minmax(0, 1fr) minmax(0, 2.5fr); flex: 1; min-width: 0; gap: 0.6rem; align-items: baseline; }
+.message time, .event-kind, .membership-notice, .mode { color: var(--muted); }
+.message-body { white-space: pre-wrap; }
+.event-kind { display: block; font-size: 0.85rem; }
+.membership-notice time { margin-inline-end: 0.6rem; }
+.handoff .message-body { border-inline-start: 1px solid var(--control-line); padding-inline-start: 0.6rem; }
+.reply-link, .revoke-link { padding: 0 0.25rem; color: var(--muted); border-color: transparent; font-size: 0.82rem; }
+.roster { width: clamp(10rem, 19vw, 14rem); flex: none; overflow: auto; padding: 0.8rem; border-inline-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.nick-list { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.nick-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 0.35rem; margin-bottom: 0.35rem; }
+.mode { display: inline-block; width: 2ch; }
 .action-button, .revoke-confirm { margin-top: 0.7rem; }
 
 .composer { padding: 0.55rem 0.7rem; border: 1px dotted var(--control-line); border-radius: 5px; margin-top: 0.65rem; }
-.composer textarea { border: 0; padding: 0.25rem 0.3rem; margin: 0; max-height: 12rem; }
+.compose-line { display: flex; gap: 0.45rem; margin-top: 0.45rem; }
+.compose-line input { min-width: 0; margin: 0; }
 .compose-fields { max-height: 8rem; overflow: auto; padding: 0.35rem; font-size: 0.86rem; }
 .compose-fields label { margin-top: 0.25rem; }
 .compose-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; font-size: 0.86rem; }
@@ -245,8 +252,14 @@ button:enabled:hover { background: var(--raised); }
 .recipients label { display: inline-flex; align-items: baseline; gap: 0.35rem; margin-right: 0.85rem; overflow-wrap: anywhere; }
 .recipients input { width: auto; margin: 0; accent-color: var(--ink); }
 
+@media (max-width: 759px) {
+  .channel-layout { flex-direction: column; }
+  .roster { width: auto; max-height: 35%; border-inline-start: 0; border-top: 1px solid var(--line); }
+}
+
 @media (max-width: 600px) {
   .workspace { margin: 0; height: 100dvh; border: 0; border-radius: 0; }
   .workspace-header { align-content: center; }
-  .compose-toolbar .field-note { order: 1; width: 100%; }
+  .message { grid-template-columns: 5ch minmax(0, 1fr); }
+  .message-body { grid-column: 2; }
 }

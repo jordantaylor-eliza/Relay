@@ -108,6 +108,12 @@ pub struct PodSummary {
     pub id: PodId,
     pub role: PodRole,
     pub purpose: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::views::message_head"
+    )]
+    pub head: Option<ThreadCursor>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]

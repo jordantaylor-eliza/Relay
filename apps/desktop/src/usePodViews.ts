@@ -1,11 +1,17 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, type PodList, type Roster, type ThreadMessage } from "./ipc";
+import { activeWorkers, errorMessage, type PodList, type Roster, type ThreadMessage } from "./ipc";
 
 const pollInterval = 5_000;
 const maxInterval = 60_000;
 
-export type PodDetails = { thread: ThreadMessage[]; roster: Roster };
+export type Notice = { nick: string; kind: "joined" | "parted"; timestamp: string };
+type Membership = { nicks: Set<string>; notices: Map<string | undefined, Notice[]> };
+export type PodDetails = { thread: ThreadMessage[]; roster: Roster; notices: Membership["notices"] };
+
+function advanced(head: string | undefined, seen: string | undefined) {
+  return head !== undefined && (seen === undefined || BigInt(head) > BigInt(seen));
+}
 
 export function usePodViews(
   initial: PodList,
@@ -15,6 +21,7 @@ export function usePodViews(
   const [listing, setListing] = useState<PodList | null>(initial);
   const [selected, setSelected] = useState<string | null>(null);
   const [details, setDetails] = useState<PodDetails | null>(null);
+  const [seen, setSeen] = useState(() => new Map(initial.pods.map(({ id, head }) => [id, head])));
   const [fresh, setFresh] = useState(false);
   const [health, setHealth] = useState<"live" | "stale" | "offline">(
     () => document.hasFocus() && document.visibilityState === "visible" ? "live" : "stale",
@@ -25,6 +32,7 @@ export function usePodViews(
     refresh: () => void;
     denyAccess: (pod: string) => void;
     markStale: (pod: string) => void;
+    markSeen: (pod: string, seq: string) => void;
   }>(null);
 
   useLayoutEffect(() => {
@@ -38,6 +46,7 @@ export function usePodViews(
     let selection = 0;
     let thread: ThreadMessage[] = [];
     let hasDetails = false;
+    const memberships = new Map<string, Membership>();
 
     function foreground() {
       return focused && document.visibilityState === "visible";
@@ -58,6 +67,12 @@ export function usePodViews(
         const current = latest ?? previous;
         return current && { ...current, pods: current.pods.filter(({ id }) => id !== deniedPod) };
       });
+      memberships.delete(deniedPod);
+      setSeen((previous) => {
+        const next = new Map(previous);
+        next.delete(deniedPod);
+        return next;
+      });
       changeSelection(null);
       setIssue(message);
       interval = pollInterval;
@@ -71,7 +86,13 @@ export function usePodViews(
       try {
         latest = await invoke<PodList>("list_pods");
         if (!current()) return;
-        if (target && !latest.pods.some(({ id }) => id === target)) {
+        const pods = latest.pods;
+        const allowed = new Set(pods.map(({ id }) => id));
+        for (const id of memberships.keys()) {
+          if (!allowed.has(id)) memberships.delete(id);
+        }
+        setSeen((previous) => new Map(pods.map(({ id, head }) => [id, previous.has(id) ? previous.get(id) : head])));
+        if (target && !allowed.has(target)) {
           dropAccess(target, "You no longer have access to this pod.", latest);
           setHealth(foreground() ? "live" : "stale");
           return;
@@ -84,9 +105,28 @@ export function usePodViews(
           const after = thread.at(-1)?.seq;
           const added = await invoke<ThreadMessage[]>("read_thread", { pod: target, after });
           if (!current() || !foreground()) return;
-          if (added.length) thread = [...thread, ...added];
+          const delta = added.filter(({ seq }) => advanced(seq, after));
+          if (delta.length) thread = [...thread, ...delta];
+          const nicks = new Set([roster.owner, ...roster.delegated_owners, ...activeWorkers(roster)]);
+          const previous = memberships.get(target);
+          let notices = previous?.notices ?? new Map<string | undefined, Notice[]>();
+          if (previous) {
+            const timestamp = new Date().toISOString();
+            const changes: Notice[] = [];
+            for (const nick of nicks) {
+              if (!previous.nicks.has(nick)) changes.push({ nick, kind: "joined", timestamp });
+            }
+            for (const nick of previous.nicks) {
+              if (!nicks.has(nick)) changes.push({ nick, kind: "parted", timestamp });
+            }
+            if (changes.length) {
+              const anchor = thread.at(-1)?.seq;
+              notices = new Map(notices).set(anchor, [...(notices.get(anchor) ?? []), ...changes]);
+            }
+          }
+          memberships.set(target, { nicks, notices });
           hasDetails = true;
-          setDetails({ roster, thread });
+          setDetails({ roster, thread, notices });
           setFresh(true);
         }
         interval = pollInterval;
@@ -154,6 +194,7 @@ export function usePodViews(
     function blur() {
       focused = false;
       clearTimeout(timer);
+      setFresh(false);
       setHealth((current) => current === "offline" ? current : "stale");
     }
 
@@ -161,6 +202,7 @@ export function usePodViews(
       if (foreground()) void refresh();
       else {
         clearTimeout(timer);
+        setFresh(false);
         setHealth((current) => current === "offline" ? current : "stale");
       }
     }
@@ -181,6 +223,11 @@ export function usePodViews(
           setHealth("stale");
         }
       },
+      markSeen(target, seq) {
+        if (pod !== target || !foreground()) return;
+        setSeen((previous) => previous.has(target) && advanced(seq, previous.get(target))
+          ? new Map(previous).set(target, seq) : previous);
+      },
     };
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
@@ -196,5 +243,6 @@ export function usePodViews(
     };
   }, [initial, inFlight, onConnectionLost]);
 
-  return { listing, selected, details, issue, fresh, health, actions };
+  const unread = new Set(listing?.pods.filter(({ id, head }) => advanced(head, seen.get(id))).map(({ id }) => id));
+  return { listing, selected, details, issue, fresh, health, actions, unread };
 }

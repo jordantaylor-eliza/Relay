@@ -217,11 +217,14 @@ async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     app.initialize().await.unwrap();
     let child = PodId::try_from(CHILD.to_owned()).unwrap();
 
+    let listing = serde_json::to_value(app.list_pods().await.unwrap()).unwrap();
+    assert_eq!(listing["pods"][0]["head"], "0");
+    assert_eq!(listing["pods"][1]["head"], "1");
     let roster = serde_json::to_value(app.read_pod(&child).await.unwrap()).unwrap();
     assert_eq!(
         roster,
         json!({
-            "id": CHILD, "owner": "owner",
+            "id": CHILD, "owner": "owner", "delegated_owners": [],
             "workers": [{"agent": "worker-1", "state": "active"}, {"agent": "worker-2", "state": "active"}]
         })
     );
@@ -251,7 +254,7 @@ async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     let remaining = serde_json::to_value(app.list_pods().await.unwrap()).unwrap();
     assert_eq!(
         remaining["pods"],
-        json!([{"id": "project", "role": "worker", "purpose": null}])
+        json!([{"id": "project", "role": "worker", "purpose": null, "head": "0"}])
     );
 }
 
