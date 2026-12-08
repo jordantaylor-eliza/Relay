@@ -70,6 +70,25 @@ pub trait Storage: Send + Sync {
     ) -> Result<String, StorageError>;
 }
 
+impl Storage for &dyn Storage {
+    fn get(&self, key: &str, if_none_match: Option<&str>) -> Result<GetResult, StorageError> {
+        (**self).get(key, if_none_match)
+    }
+
+    fn list(&self, directory: &str) -> Result<Vec<String>, StorageError> {
+        (**self).list(directory)
+    }
+
+    fn put(
+        &self,
+        key: &str,
+        body: &[u8],
+        condition: PutCondition<'_>,
+    ) -> Result<String, StorageError> {
+        (**self).put(key, body, condition)
+    }
+}
+
 /// A storage root on a local filesystem. Configure the root as a Relay-owned directory
 /// and coordinate access through this backend.
 #[derive(Debug)]

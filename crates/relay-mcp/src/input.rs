@@ -1,16 +1,25 @@
 use std::{borrow::Cow, num::NonZeroU64};
 
-use relay_core::MAX_LEASE_TTL_MINUTES;
+use relay_core::{MAX_LEASE_TTL_MINUTES, PodId};
 use relay_schema::Identifier;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SendInput {
-    #[schemars(with = "IdentifierSchema")]
-    pub thread: Identifier,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodId>,
+    #[schemars(with = "Option<IdentifierSchema>")]
+    pub thread: Option<Identifier>,
     /// Sender. Omit when the server has a pinned identity.
     #[schemars(with = "Option<IdentifierSchema>")]
     pub from: Option<Identifier>,
@@ -24,6 +33,11 @@ pub(super) struct SendInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReplyInput {
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodId>,
+    #[schemars(with = "Option<IdentifierSchema>")]
+    pub thread: Option<Identifier>,
     /// UUID of the committed parent message.
     pub parent: Uuid,
     /// Sender. Omit when the server has a pinned identity.
@@ -39,22 +53,67 @@ pub(super) struct ReplyInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HandoffInput {
-    #[schemars(with = "IdentifierSchema")]
-    pub thread: Identifier,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodId>,
+    #[schemars(with = "Option<IdentifierSchema>")]
+    pub thread: Option<Identifier>,
     #[schemars(with = "IdentifierSchema")]
     pub stream: Identifier,
     /// Sender. Omit when the server has a pinned identity.
     #[schemars(with = "Option<IdentifierSchema>")]
     pub from: Option<Identifier>,
-    #[schemars(with = "Vec<IdentifierSchema>", length(min = 1))]
-    pub to: Vec<Identifier>,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(
+        with = "Vec<IdentifierSchema>",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub to: Option<Vec<Identifier>>,
+    /// Send to all other members of the selected pod. Owners only.
+    #[serde(default)]
+    pub all: bool,
     pub id: Option<Uuid>,
     pub body: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct SteerInput {
+    #[schemars(with = "PodIdSchema")]
+    pub pod: PodId,
+    #[schemars(with = "Option<IdentifierSchema>")]
+    pub thread: Option<Identifier>,
+    #[schemars(with = "IdentifierSchema")]
+    pub stream: Identifier,
+    #[schemars(with = "Option<IdentifierSchema>")]
+    pub from: Option<Identifier>,
+    pub id: Option<Uuid>,
+    pub body: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PodInput {
+    #[schemars(with = "PodIdSchema")]
+    pub pod: PodId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WorkerInput {
+    #[schemars(with = "PodIdSchema")]
+    pub pod: PodId,
+    /// Target worker agent ID.
+    #[schemars(with = "IdentifierSchema")]
+    pub agent: Identifier,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct InboxInput {
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodId>,
     #[schemars(with = "Option<IdentifierSchema>")]
     pub recipient: Option<Identifier>,
 }
@@ -62,8 +121,11 @@ pub(super) struct InboxInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ThreadInput {
-    #[schemars(with = "IdentifierSchema")]
-    pub thread: Identifier,
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodId>,
+    #[schemars(with = "Option<IdentifierSchema>")]
+    pub thread: Option<Identifier>,
     pub after: Option<u64>,
 }
 
@@ -73,8 +135,11 @@ pub(super) struct ThreadInput {
 pub(super) enum ClaimInput {
     /// Acquire a lease. The result includes the fencing epoch.
     Claim {
-        #[schemars(with = "IdentifierSchema")]
-        recipient: Identifier,
+        #[serde(default, deserialize_with = "present")]
+        #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+        pod: Option<PodId>,
+        #[schemars(with = "Option<IdentifierSchema>")]
+        recipient: Option<Identifier>,
         id: Uuid,
         #[schemars(with = "Option<IdentifierSchema>")]
         claimer: Option<Identifier>,
@@ -84,8 +149,11 @@ pub(super) enum ClaimInput {
     },
     /// Extend a live lease at its current epoch.
     Renew {
-        #[schemars(with = "IdentifierSchema")]
-        recipient: Identifier,
+        #[serde(default, deserialize_with = "present")]
+        #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+        pod: Option<PodId>,
+        #[schemars(with = "Option<IdentifierSchema>")]
+        recipient: Option<Identifier>,
         id: Uuid,
         #[schemars(with = "Option<IdentifierSchema>")]
         claimer: Option<Identifier>,
@@ -96,8 +164,11 @@ pub(super) enum ClaimInput {
     },
     /// Release a live lease at its current epoch.
     Complete {
-        #[schemars(with = "IdentifierSchema")]
-        recipient: Identifier,
+        #[serde(default, deserialize_with = "present")]
+        #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+        pod: Option<PodId>,
+        #[schemars(with = "Option<IdentifierSchema>")]
+        recipient: Option<Identifier>,
         id: Uuid,
         #[schemars(with = "Option<IdentifierSchema>")]
         claimer: Option<Identifier>,
@@ -105,8 +176,11 @@ pub(super) enum ClaimInput {
     },
     /// Record a result under a live lease at its current epoch.
     Write {
-        #[schemars(with = "IdentifierSchema")]
-        recipient: Identifier,
+        #[serde(default, deserialize_with = "present")]
+        #[schemars(with = "PodIdSchema", skip_serializing_if = "Option::is_none")]
+        pod: Option<PodId>,
+        #[schemars(with = "Option<IdentifierSchema>")]
+        recipient: Option<Identifier>,
         id: Uuid,
         #[schemars(with = "Option<IdentifierSchema>")]
         claimer: Option<Identifier>,
@@ -116,12 +190,32 @@ pub(super) enum ClaimInput {
 }
 
 impl ClaimInput {
-    pub fn claimer(&self) -> Option<&Identifier> {
+    pub fn scope(&self) -> (Option<&PodId>, Option<&Identifier>, Option<&Identifier>) {
         match self {
-            Self::Claim { claimer, .. }
-            | Self::Renew { claimer, .. }
-            | Self::Complete { claimer, .. }
-            | Self::Write { claimer, .. } => claimer.as_ref(),
+            Self::Claim {
+                pod,
+                recipient,
+                claimer,
+                ..
+            }
+            | Self::Renew {
+                pod,
+                recipient,
+                claimer,
+                ..
+            }
+            | Self::Complete {
+                pod,
+                recipient,
+                claimer,
+                ..
+            }
+            | Self::Write {
+                pod,
+                recipient,
+                claimer,
+                ..
+            } => (pod.as_ref(), recipient.as_ref(), claimer.as_ref()),
         }
     }
 }
@@ -136,5 +230,17 @@ impl JsonSchema for IdentifierSchema {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"})
+    }
+}
+
+struct PodIdSchema;
+
+impl JsonSchema for PodIdSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "PodId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128})?$"})
     }
 }

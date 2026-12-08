@@ -11,6 +11,7 @@ pub(crate) enum Output {
     Lease(Lease),
     ClaimResult(ClaimResult),
     PodCreated(PodRecord),
+    PodUpdated(PodRecord),
     Pod(PodView),
 }
 
@@ -23,7 +24,7 @@ impl Output {
                 Self::Inbox(entries) => write_json(out, entries),
                 Self::Lease(lease) => write_json(out, lease),
                 Self::ClaimResult(result) => write_json(out, result),
-                Self::PodCreated(record) => write_json(out, record),
+                Self::PodCreated(record) | Self::PodUpdated(record) => write_json(out, record),
                 Self::Pod(view) => write_json(out, view),
             };
         }
@@ -79,6 +80,7 @@ impl Output {
                     record.id, record.owner
                 )
             }
+            Self::PodUpdated(record) => writeln!(out, "Updated worker roster for {}.", record.id),
             Self::Pod(view) => {
                 let record = &view.record;
                 writeln!(out, "Pod {}\nOwner: {}", record.id, record.owner)?;

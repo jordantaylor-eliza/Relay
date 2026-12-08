@@ -1,6 +1,6 @@
 use std::{ffi::OsString, net::IpAddr, num::NonZeroU64, path::PathBuf};
 
-use clap::{ArgGroup, Args, Parser, Subcommand, value_parser};
+use clap::{Args, Parser, Subcommand, value_parser};
 use relay_core::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES, PodId, PodPurpose};
 use relay_schema::Identifier;
 use uuid::Uuid;
@@ -20,7 +20,7 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "AGENT")]
     pub agent: Option<Identifier>,
 
-    /// Select a pod for pod show. Use NAME or PARENT/CHILD.
+    /// Select a pod for a roster or work operation. Use NAME or PARENT/CHILD.
     #[arg(long, value_name = "POD")]
     pub pod: Option<PodId>,
 
@@ -36,9 +36,9 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Append a message to a thread.
     Send {
-        /// Thread to append to.
+        /// Thread to append to. Defaults to the selected pod's thread.
         #[arg(long)]
-        thread: Identifier,
+        thread: Option<Identifier>,
         #[command(flatten)]
         message: MessageArgs,
     },
@@ -54,7 +54,7 @@ pub(crate) enum Command {
     Thread {
         /// Thread to read.
         #[arg(long)]
-        thread: Identifier,
+        thread: Option<Identifier>,
         /// Return messages strictly after this sequence number.
         #[arg(long, value_name = "SEQ")]
         after: Option<u64>,
@@ -64,16 +64,31 @@ pub(crate) enum Command {
         /// UUID of the message to reply to.
         #[arg(long, value_name = "UUID")]
         parent: Uuid,
+        /// Optional check against the selected pod's thread.
+        #[arg(long)]
+        thread: Option<Identifier>,
         #[command(flatten)]
         message: MessageArgs,
     },
     /// Append a stream handoff to a thread.
-    #[command(group(ArgGroup::new("handoff_recipient").required(true).arg("to")))]
     Handoff {
-        /// Thread to append to.
+        /// Thread to append to. Defaults to the selected pod's thread.
         #[arg(long)]
-        thread: Identifier,
+        thread: Option<Identifier>,
         /// Stream to hand off.
+        #[arg(long)]
+        stream: Identifier,
+        /// Deliver to all other members of the selected pod. Owners only.
+        #[arg(long, conflicts_with = "to")]
+        all: bool,
+        #[command(flatten)]
+        message: MessageArgs,
+    },
+    /// Steer a pod stream as its owner and notify all other members.
+    Steer {
+        /// Optional check against the selected pod's thread.
+        #[arg(long)]
+        thread: Option<Identifier>,
         #[arg(long)]
         stream: Identifier,
         #[command(flatten)]
@@ -81,7 +96,7 @@ pub(crate) enum Command {
     },
     /// Acquire a lease on an inbox entry, or act on a lease you hold.
     Claim(Claim),
-    /// Create or inspect a pod as its pinned local owner.
+    /// Create a pod, inspect its roster, or manage workers.
     #[command(subcommand)]
     Pod(PodAction),
     /// Serve Relay tools over MCP (stdio by default).
@@ -104,6 +119,10 @@ pub(crate) enum PodAction {
     },
     /// Show the roster, purpose, and subpods of the pod selected by --pod.
     Show,
+    /// Grant worker access to the selected pod. Owners only.
+    Grant { agent: Identifier },
+    /// Permanently revoke worker access to the selected pod. Owners only.
+    Revoke { agent: Identifier },
 }
 
 #[derive(Args)]
@@ -190,8 +209,8 @@ pub(crate) enum ClaimAction {
 
 #[derive(Args)]
 pub(crate) struct ClaimTarget {
-    /// Inbox owner.
-    #[arg(long, required = true)]
+    /// Inbox owner. Defaults to the pinned identity in a pod.
+    #[arg(long)]
     pub recipient: Option<Identifier>,
     /// UUID of the message in the inbox.
     #[arg(long, required = true, value_name = "UUID")]

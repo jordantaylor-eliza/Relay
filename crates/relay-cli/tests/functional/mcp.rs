@@ -15,14 +15,14 @@ use super::{ID, SEND, at, claim_args, fails, output, relay};
 const PROTOCOL: &str = "2025-11-25";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-struct Client {
+pub(super) struct Client {
     child: Child,
     replies: Receiver<Value>,
     next_id: u64,
 }
 
 impl Client {
-    fn start(root: &Path, flag_pin: Option<&str>, env_pin: Option<&str>) -> Self {
+    pub(super) fn start(root: &Path, flag_pin: Option<&str>, env_pin: Option<&str>) -> Self {
         let mut command = Command::new(assert_cmd::cargo::cargo_bin!("relay"));
         command.env_remove("RELAY_ROOT").env_remove("RELAY_AGENT");
         if let Some(pin) = flag_pin {
@@ -75,7 +75,7 @@ impl Client {
         writeln!(self.child.stdin.as_mut().unwrap(), "{message}").unwrap();
     }
 
-    fn finish(mut self) {
+    pub(super) fn finish(mut self) {
         drop(self.child.stdin.take());
         assert_eq!(
             self.replies.recv_timeout(TIMEOUT),
@@ -104,18 +104,18 @@ impl Client {
         response["result"].clone()
     }
 
-    fn tool(&mut self, name: &str, arguments: Value) -> Value {
+    pub(super) fn tool(&mut self, name: &str, arguments: Value) -> Value {
         self.request("tools/call", json!({"name": name, "arguments": arguments}))
     }
 
-    fn call(&mut self, name: &str, arguments: Value) -> Value {
+    pub(super) fn call(&mut self, name: &str, arguments: Value) -> Value {
         let result = self.tool(name, arguments);
         assert_eq!(result["isError"], false, "{result}");
         assert_eq!(result["content"][0]["type"], "text");
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 
-    fn tool_error(&mut self, name: &str, arguments: Value, message: &str) {
+    pub(super) fn tool_error(&mut self, name: &str, arguments: Value, message: &str) {
         let result = self.tool(name, arguments);
         assert_eq!(result["isError"], true, "{result}");
         assert!(
@@ -161,7 +161,18 @@ fn stdio_initializes_lists_tools_sends_and_claims() {
     names.sort_unstable();
     assert_eq!(
         names,
-        ["claim", "handoff", "inbox", "reply", "send", "thread"]
+        [
+            "claim",
+            "handoff",
+            "inbox",
+            "pod_grant",
+            "pod_revoke",
+            "pod_show",
+            "reply",
+            "send",
+            "steer",
+            "thread"
+        ]
     );
     assert!(listed.get("nextCursor").is_none());
 

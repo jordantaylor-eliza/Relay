@@ -24,6 +24,7 @@ impl<S: Storage> Relay<S> {
         holder: &Identifier,
         ttl_minutes: Option<u32>,
     ) -> Result<Lease, Error> {
+        self.check_claim_actor(recipient, holder)?;
         let ttl = lease_ttl(ttl_minutes)?;
         self.update_claim(recipient, id, |entry, now| {
             if let Some(lease) = &entry.lease
@@ -60,6 +61,7 @@ impl<S: Storage> Relay<S> {
         epoch: NonZeroU64,
         ttl_minutes: Option<u32>,
     ) -> Result<Lease, Error> {
+        self.check_claim_actor(recipient, holder)?;
         let ttl = lease_ttl(ttl_minutes)?;
         self.update_claim(recipient, id, |entry, now| {
             let lease = require_live_lease(entry, holder, epoch, now)?;
@@ -80,6 +82,7 @@ impl<S: Storage> Relay<S> {
         holder: &Identifier,
         epoch: NonZeroU64,
     ) -> Result<Lease, Error> {
+        self.check_claim_actor(recipient, holder)?;
         self.update_claim(recipient, id, |entry, now| {
             let lease = require_live_lease(entry, holder, epoch, now)?;
             lease.holder = None;
@@ -96,6 +99,7 @@ impl<S: Storage> Relay<S> {
         epoch: NonZeroU64,
         body: &str,
     ) -> Result<ClaimResult, Error> {
+        self.check_claim_actor(recipient, holder)?;
         self.update_claim(recipient, id, |entry, now| {
             require_live_lease(entry, holder, epoch, now)?;
             let result = ClaimResult {
@@ -108,6 +112,11 @@ impl<S: Storage> Relay<S> {
         })
     }
 
+    fn check_claim_actor(&self, recipient: &Identifier, holder: &Identifier) -> Result<(), Error> {
+        self.check_pod_actor(recipient)?;
+        self.check_pod_actor(holder)
+    }
+
     fn update_claim<T>(
         &self,
         recipient: &Identifier,
@@ -118,6 +127,7 @@ impl<S: Storage> Relay<S> {
         loop {
             let (mut entry, etag) = self.read(&key)?.ok_or(Error::InboxEntryNotFound(id))?;
             validate_inbox_entry(&entry, recipient, &key)?;
+            self.check_pod_inbox(&entry, &key)?;
             let now = (self.now)();
             if entry.lease.as_ref().is_some_and(|lease| {
                 lease.expires_at - now > SignedDuration::minutes(i64::from(MAX_LEASE_TTL_MINUTES))

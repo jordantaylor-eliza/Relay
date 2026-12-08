@@ -4,16 +4,31 @@
 
 **Blocked by:** [12 (Pod storage and local bootstrap)](12-pod-storage.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [Pods and roles](../docs/SPEC.md#11-pods-and-roles)
 
-**Open decision.** Decide whether a parent owner has implicit authority in
-subpods. The recommended default lets the parent owner act as an owner in
-every subpod, including steering and roster management. Subpod owners and
-workers receive no rights in the parent or sibling subpods from a subpod role.
-Membership is not inherited. Ticket 12 records the pinned creator as the
-owner of each successfully created subpod.
+**Owner decision.** The parent owner is also an owner in every subpod,
+with read, steer, broadcast, and roster management access. Subpod roles
+confer no access to the parent or siblings. Workers need a separate grant
+for each subpod. Subpods are optional and generic. Pod members can read the
+shared thread and only their own inbox.
+
+## Defaults for owner approval
+
+- Use `relay --pod POD pod show|grant|revoke` and MCP `pod_show`,
+  `pod_grant`, and `pod_revoke`. Grant and revoke take a target agent ID.
+  Pod creation stays available through the host CLI.
+- Use `--pod POD` for CLI work and a `pod` argument on each MCP call.
+  An explicit thread must match the selected pod. Both interfaces default a
+  pod claim or inbox read to the authenticated actor.
+- Use `steer` and `handoff --all` in the CLI, and `steer` and
+  `handoff` with `all: true` in MCP.
+- Unauthorized pod operations return `pod access denied`. Missing pins,
+  conflicting identity or thread arguments, invalid recipients, and UUID
+  conflicts get specific errors. Roster reads list immediate subpod IDs.
+- Workers leave a pod through an owner revocation. Revoked agent IDs
+  remain recorded and require a fresh ID to return.
 
 - [ ] Require a trusted CLI or stdio pin, or the existing HTTP token mapping, for every exposed pod operation. Reject spoofed actor, thread, and inbox arguments. Outsiders and revoked workers cannot access the pod even with a valid token. Ordinary reads and writes retain their pass-one behavior.
 - [ ] Owners can show, grant, and revoke worker membership. The owner is fixed and revoked IDs stay revoked. A worker cannot change membership or affect another pod. A new worker can read the thread history and receives future messages addressed to them.

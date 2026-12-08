@@ -131,7 +131,7 @@ pub struct PodWorker {
     pub state: WorkerState,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerState {
     Active,
@@ -164,6 +164,44 @@ impl PodRecord {
         }
         Ok(record)
     }
+
+    pub(crate) fn is_member(&self, agent: &Identifier) -> bool {
+        &self.owner == agent
+            || self
+                .workers
+                .iter()
+                .any(|worker| &worker.agent == agent && worker.state == WorkerState::Active)
+    }
+
+    pub(crate) fn require_owner(&self, actor: &Identifier) -> Result<(), Error> {
+        if &self.owner != actor {
+            return Err(Error::PodAccessDenied);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn recipients_except(&self, actor: &Identifier) -> Vec<Identifier> {
+        let mut recipients: Vec<_> = std::iter::once(&self.owner)
+            .chain(self.workers.iter().filter_map(|worker| {
+                (worker.state == WorkerState::Active).then_some(&worker.agent)
+            }))
+            .filter(|agent| *agent != actor)
+            .cloned()
+            .collect();
+        recipients.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+        recipients
+    }
+}
+
+pub(crate) struct PodAccess {
+    pub(crate) record: PodRecord,
+    pub(crate) actor: Identifier,
+}
+
+impl PodAccess {
+    pub(crate) fn thread(&self) -> &Identifier {
+        &self.record.id.name
+    }
 }
 
 impl Relay<LocalDirStorage> {
@@ -176,7 +214,7 @@ impl Relay<LocalDirStorage> {
     ) -> Result<PodRecord, Error> {
         let locked = self.storage.lock_exclusive()?;
         if let Some(parent) = id.parent_id() {
-            check_owner(&require_pod(&locked, &parent)?, actor)?;
+            require_pod(&locked, &parent)?.0.require_owner(actor)?;
         }
         let record = PodRecord {
             id: id.clone(),
@@ -197,11 +235,13 @@ impl Relay<LocalDirStorage> {
         }
     }
 
-    /// Read the roster and immediate subpod names for the pinned owner.
+    /// Read the roster and immediate subpod names for a current member.
     pub fn show_pod(&self, id: &PodId, actor: &Identifier) -> Result<PodView, Error> {
         let locked = self.storage.lock_exclusive()?;
-        let record = require_pod(&locked, id)?;
-        check_owner(&record, actor)?;
+        let (record, _) = require_pod(&locked, id)?;
+        if !record.is_member(actor) {
+            return Err(Error::PodAccessDenied);
+        }
         let mut subpods = Vec::new();
         if id.parent.is_none() {
             let directory = format!("{}/subpods", id.prefix());
@@ -215,7 +255,7 @@ impl Relay<LocalDirStorage> {
                         .map_err(|_| Error::InconsistentRecord(format!("{directory}/{name}")))?,
                 };
                 // An interrupted create can leave a directory without a published record.
-                if let Some(child_record) = read_pod(&locked, &child)? {
+                if let Some((child_record, _)) = read_pod(&locked, &child)? {
                     check_parent_owner(&child_record, &record)?;
                     subpods.push(child);
                 }
@@ -224,54 +264,101 @@ impl Relay<LocalDirStorage> {
         Ok(PodView { record, subpods })
     }
 
-    /// Run a storage operation in one pod for a trusted caller. Ticket 12
-    /// leaves this seam unwired from CLI and MCP work operations.
-    ///
-    /// Use only the supplied Relay while the closure holds the root lock.
-    pub fn with_pod_data<T>(
+    /// Grant or revoke a worker under the same lock used for pod work.
+    pub fn set_pod_worker(
         &self,
         id: &PodId,
         actor: &Identifier,
-        operation: impl FnOnce(&Relay<PodData<'_>>, &Identifier) -> Result<T, Error>,
-    ) -> Result<T, Error> {
+        agent: &Identifier,
+        state: WorkerState,
+    ) -> Result<PodRecord, Error> {
         let locked = self.storage.lock_exclusive()?;
-        check_owner(&require_pod(&locked, id)?, actor)?;
-        let scoped = Relay {
-            storage: PodData {
-                locked: &locked,
-                prefix: id.prefix(),
-                thread: &id.name,
-            },
-            now: Arc::clone(&self.now),
+        let (mut record, etag) = require_pod(&locked, id)?;
+        record.require_owner(actor)?;
+        if agent == &record.owner {
+            return Err(Error::PodOwnerFixed);
+        }
+        match record
+            .workers
+            .iter_mut()
+            .find(|worker| &worker.agent == agent)
+        {
+            Some(worker) if worker.state == state => return Ok(record),
+            Some(worker) if worker.state == WorkerState::Revoked => {
+                return Err(Error::PodWorkerRevoked);
+            }
+            Some(worker) => worker.state = state,
+            None if state == WorkerState::Revoked => return Err(Error::PodWorkerNotFound),
+            None => record.workers.push(PodWorker {
+                agent: agent.clone(),
+                state,
+            }),
+        }
+        let key = id.record_key();
+        let bytes = serde_json::to_vec(&record).map_err(|source| Error::RecordJson {
+            key: key.clone(),
+            source,
+        })?;
+        locked.put(&key, &bytes, PutCondition::IfMatch(&etag))?;
+        Ok(record)
+    }
+
+    /// Use pass-one storage or run authorized work in a pod while holding the root lock.
+    pub fn with_work<T, E: From<Error>>(
+        &self,
+        pod: Option<&PodId>,
+        pin: Option<&Identifier>,
+        operation: impl FnOnce(&Relay<&dyn Storage>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let Some(id) = pod else {
+            return operation(&Relay {
+                storage: &self.storage as &dyn Storage,
+                now: Arc::clone(&self.now),
+                pod: None,
+            });
         };
-        operation(&scoped, &id.name)
+        let actor = pin.ok_or(Error::PodPinRequired)?;
+        let locked = self.storage.lock_exclusive().map_err(Error::from)?;
+        let (record, _) = require_pod(&locked, id)?;
+        if !record.is_member(actor) {
+            return Err(Error::PodAccessDenied.into());
+        }
+        let storage = PodData {
+            locked: &locked,
+            prefix: id.prefix(),
+            thread: &id.name,
+        };
+        operation(&Relay {
+            storage: &storage as &dyn Storage,
+            now: Arc::clone(&self.now),
+            pod: Some(PodAccess {
+                record,
+                actor: actor.clone(),
+            }),
+        })
     }
 }
 
-fn read_pod(storage: &LockedLocalDir<'_>, id: &PodId) -> Result<Option<PodRecord>, Error> {
+fn read_pod(
+    storage: &LockedLocalDir<'_>,
+    id: &PodId,
+) -> Result<Option<(PodRecord, String)>, Error> {
     let key = id.record_key();
     match storage.get(&key, None)? {
-        GetResult::Found(object) => Ok(Some(PodRecord::decode(&object.body, id)?)),
+        GetResult::Found(object) => Ok(Some((PodRecord::decode(&object.body, id)?, object.etag))),
         GetResult::Missing => Ok(None),
         GetResult::NotModified => Err(Error::InconsistentRecord(key)),
     }
 }
 
-fn require_pod(storage: &LockedLocalDir<'_>, id: &PodId) -> Result<PodRecord, Error> {
-    let record = read_pod(storage, id)?.ok_or(Error::PodNotFound)?;
+fn require_pod(storage: &LockedLocalDir<'_>, id: &PodId) -> Result<(PodRecord, String), Error> {
+    let (record, etag) = read_pod(storage, id)?.ok_or(Error::PodNotFound)?;
     if let Some(parent) = id.parent_id() {
-        let parent = read_pod(storage, &parent)?
+        let (parent, _) = read_pod(storage, &parent)?
             .ok_or_else(|| Error::InconsistentRecord(id.record_key()))?;
         check_parent_owner(&record, &parent)?;
     }
-    Ok(record)
-}
-
-fn check_owner(record: &PodRecord, actor: &Identifier) -> Result<(), Error> {
-    if &record.owner != actor {
-        return Err(Error::PodAccessDenied);
-    }
-    Ok(())
+    Ok((record, etag))
 }
 
 fn check_parent_owner(child: &PodRecord, parent: &PodRecord) -> Result<(), Error> {
@@ -283,7 +370,7 @@ fn check_parent_owner(child: &PodRecord, parent: &PodRecord) -> Result<(), Error
 }
 
 /// A view of one pod's message, inbox and UUID storage under the held root lock.
-pub struct PodData<'a> {
+struct PodData<'a> {
     locked: &'a LockedLocalDir<'a>,
     prefix: String,
     thread: &'a Identifier,
