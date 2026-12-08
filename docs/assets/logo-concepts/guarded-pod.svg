@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 32 32">
+  <title>Guarded pod</title>
+  <path fill="none" stroke="#008579" stroke-width="3.5" stroke-linejoin="round"
+    d="M16 3.5 28 8v9c0 5-5 9-12 12.5C9 26 4 22 4 17V8Z"/>
+  <g fill="#008579">
+    <circle cx="16" cy="11.5" r="2.5"/>
+    <circle cx="11.5" cy="18.5" r="2.5"/>
+    <circle cx="20.5" cy="18.5" r="2.5"/>
+  </g>
+</svg>

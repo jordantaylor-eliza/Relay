@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/relay-logo.svg" alt="Meta Relay GraphQL icon" width="72" height="72">
+  <img src="docs/assets/relay-logo.svg" alt="Relay logo" width="72" height="72">
 </p>
 
 # Relay
