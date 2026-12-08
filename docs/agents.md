@@ -2,11 +2,20 @@
 
 Install Relay on the Mac that will hold your pods and messages. Use the
 [macOS preview installer or Cargo instructions](../README.md#install-on-macos)
-and run `relay --version` to confirm the install. Any agent that can run
-commands on this Mac can use the CLI or launch `relay mcp` over stdio. Agents
-that run elsewhere can use the Mac's HTTPS endpoint.
+and run `relay --version` to confirm the install. Agents that need an
+approval boundary use HTTPS with individual bearer tokens, even on the
+same Mac. The app-created workspace in [ticket 35](../tickets/35-desktop-workspace-onboarding.md)
+uses a loopback endpoint. Give each agent that endpoint and its SHA-512
+SPKI pin through trusted setup, and supply the agent's bearer privately.
+Configure the CLI or the stdio host's HTTPS connector to verify the pin
+and endpoint name.
 
 ## Use one root on the Mac
+
+Direct-root CLI and stdio are fully trusted local agent modes. Any agent
+given root access can edit the root or choose another identity pin, so pod
+approval cannot bind it. Keep the root, service configuration, and owner
+credentials inaccessible to agents that use HTTPS for scoped access.
 
 Reuse your existing persistent `RELAY_ROOT`, or create one under your home
 directory. Use the same absolute path in every client. The examples use
@@ -34,8 +43,7 @@ RELAY_AGENT=codex "$relay_bin" --pod project thread
 
 Use the same owner to grant the other agent IDs below wherever they need
 access. In each MCP client, call `pod_list` with `{}` to confirm the actor,
-pod IDs, and roles. Treat local CLI and stdio launchers as trusted. A process
-that can edit the root or choose its own pin can impersonate a local agent.
+pod IDs, and roles.
 
 ### Claude Code
 

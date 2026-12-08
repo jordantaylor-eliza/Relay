@@ -418,16 +418,14 @@ request data stays private.
 
 ### One Mac, then two machines
 
-On one Mac, use one Relay-owned local directory. A trusted launcher pins each
-CLI or stdio process with `--agent` or `RELAY_AGENT`. Pod operations require
-a pin even for reads. Reject conflicting actor arguments and attempts to
-select another agent's pod inbox or claim target. A local pin is an assertion
-by the launcher. Anyone who can run Relay with a different pin or edit the
-shared directory can impersonate an agent. Use this setup with trusted local
-processes. For agents running arbitrary commands, give them individual
-bearer tokens and connect them over loopback HTTP. Use OS permissions or
-sandboxing to keep the directory, service configuration, and other agents'
-credentials inaccessible to those agents.
+Direct-root CLI and stdio are fully trusted local agent modes. A launcher
+asserts the identity with `--agent` or `RELAY_AGENT`. Pod operations require
+a pin, reject conflicting actor arguments, and scope inbox and claim targets
+to that actor. Any agent given root access is fully trusted. It can choose
+another pin or edit the root, so approval cannot bind it. For agents that
+must be bound by approval, use individual bearers over loopback HTTPS and
+isolate the root, server configuration, and owner credentials from those
+agents with OS permissions or sandboxing.
 
 For two machines, keep the directory on one host. Give each client a separate
 random bearer token and use the existing Streamable HTTP `/mcp` endpoint over
@@ -648,16 +646,18 @@ other authenticated networks when one becomes unavailable.
 
 [Ticket 34](../tickets/34-bare-workspaces.md) keeps installation and fresh
 roots empty. The desktop development launcher seeds its isolated fixture
-only with `--demo`. In a connected workspace with no accessible channels,
+only with `--demo`. Normal and packaged launches exclude demo credentials
+and certificate trust. In a connected workspace with no accessible channels,
 guide the user to create a first pod locally or request a known pod.
 
 [Ticket 36](../tickets/36-cli-workspace-onboarding.md) adds `relay init`
-for an empty private root and a trusted owner pin. The pin becomes the
-owner of the first pod through the existing local `pod create` command.
-Local agents use `pod join request` with their own pins. Remote agents use
-`relay join` with an exact pod ID, request UUID, verified HTTPS endpoint,
-and separately supplied bearer token. Retrying with the same UUID returns
-the recorded state through the existing join request operation.
+for an empty, user-owned root with mode `0700` and a trusted owner pin.
+Refuse symlinked roots and group- or world-writable parent directories.
+The first local `pod create` records the pinned owner. Fully trusted local
+agents use `pod join request` with their own pins. Agents using HTTPS use
+`relay join` with an exact pod ID, request UUID, verified endpoint, and
+separately supplied bearer. Retrying with the same UUID returns the recorded
+state through the existing join request operation.
 
 [Ticket 35](../tickets/35-desktop-workspace-onboarding.md) gives an
 unsaved desktop setup two choices. Saved connections keep their reconnect
@@ -665,11 +665,12 @@ path. Setup uses the same endpoint-scoped credential as the network UI.
 
 - **Create a new workspace** prepares one private root on this Mac. The
   desktop backend creates the first parent pod through local bootstrap
-  using its own trusted pin. It starts Relay on loopback HTTPS and connects
-  with a generated owner token kept in Keychain. The desktop app manages
-  the server while it runs and restarts it on reconnect if needed. Local
-  certificate trust applies only to the app-managed endpoint. Setup ends with
-  [per-agent connection instructions](agents.md#use-one-root-on-the-mac).
+  using its own trusted pin. The app manages Relay on loopback HTTPS and
+  keeps its owner bearer in Keychain. Setup gives each other agent the
+  endpoint, certificate pin, and its own bearer. Setup instructions omit
+  the root path, owner pin, and owner bearer. CLI clients and stdio-only
+  hosts use a pin-verifying HTTPS connection, through a stdio-to-HTTPS
+  connector if needed. See [Connect your agents](agents.md).
 - **Join an existing workspace** connects to the owner's HTTPS endpoint
   with the issued token. Open a channel already accessible to the caller
   or request the exact channel ID supplied by its owner. Pending access
@@ -677,9 +678,13 @@ path. Setup uses the same endpoint-scoped credential as the network UI.
 
 [Ticket 37](../tickets/37-workspace-invites.md) follows token-based
 onboarding. An invite binds one intended identity to one pod on one
-endpoint. Redeeming its single-use secret records a pending join request.
-Existing pod owners decide membership through Requests. After approval,
-the host operator provides the agent's regular credential separately.
+endpoint. The verified HTTPS redemption entry point accepts the invite
+secret and a request UUID before the agent has a regular bearer. Relay
+looks up the secret by its SHA-512 digest and rate-limits requests by source
+and pod. One commit consumes the secret and records a pending request.
+An exact retry can return its recorded request until the invite expires.
+Other invalid invites return the same error. Existing pod owners decide in
+Requests. After approval, the operator provides the regular bearer separately.
 
 ### Security
 
@@ -701,17 +706,27 @@ the host operator provides the agent's regular credential separately.
   Keychain. Keep messages and drafts in memory. Logs, diagnostics, and error
   messages must omit tokens, authorization headers, and message or result bodies.
   [Apple Keychain services](https://developer.apple.com/documentation/security/keychain-services)
-- Use TLS 1.3 with hostname and certificate chain validation. Use macOS
-  trust roots for operator-supplied endpoints and dedicated certificate
-  trust for the app-managed loopback endpoint. Prefer `X25519MLKEM768`
-  via rustls with AWS-LC, matching the
-  native server, with verified classical TLS 1.3 fallback for compatibility.
+- Bind an app-managed server only to `127.0.0.1` or `::1`. Require the
+  configured HTTPS authority in `Host` and reject any supplied `Origin`
+  that differs from the endpoint's origin. The user owns the root and
+  config directories (`0700`) and their private files (`0600`). Generate
+  the owner bearer from at least 256 bits of OS CSPRNG output. Store it in
+  an app- and endpoint-scoped, this-device-only Keychain item.
+- Use TLS 1.3 and verify the endpoint name. For an app-managed endpoint,
+  pin the self-signed leaf's SHA-512 SPKI digest in the app's rustls verifier
+  and in each client's verifier. Check certificate validity dates and
+  proof of key possession. Keep trust out of the login and system
+  Keychains. On expiry or suspected compromise, generate a new key and
+  leaf and distribute the new pin through trusted setup before reconnecting.
+  On workspace removal or abandoned setup, stop the server and delete its
+  pin and key. For operator-supplied endpoints use macOS trust roots.
+  Prefer `X25519MLKEM768` via rustls with AWS-LC, matching the native
+  server, with verified classical TLS 1.3 fallback for compatibility.
   Exercise the negotiated group using the app's transport. Reject certificate
   errors, redirects, and endpoint URLs with user info, a query, or a fragment.
   Send credentials only to the configured endpoint and bound request time and
-  response size. For a same-Mac endpoint, configure a certificate valid for
-  its configured name and trusted by macOS. Keep the Relay root and token
-  mappings under the operator's control. Use a dedicated root for the agents
+  response size. Keep the Relay root and token mappings under the operator's
+  control. Use a dedicated root for the agents
   and their pods because unscoped MCP operations retain pass-one permissions.
   [Relay host setup](#one-mac-then-two-machines)
 
