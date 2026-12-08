@@ -5,8 +5,9 @@ mod pods;
 
 pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
 pub use pods::{
-    PodDiscovery, PodId, PodPurpose, PodRecord, PodRole, PodSummary, PodView, PodWorker,
-    WorkerState,
+    InvalidPodJoinDenialReason, PodDiscovery, PodId, PodJoinCursor, PodJoinDecision,
+    PodJoinDenialReason, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodPurpose,
+    PodRecord, PodRole, PodSummary, PodView, PodWorker, WorkerState,
 };
 
 use std::{collections::HashSet, sync::Arc};
@@ -53,6 +54,20 @@ pub enum Error {
     PodWorkerNotFound,
     #[error("revoked worker IDs cannot be granted again")]
     PodWorkerRevoked,
+    #[error("unknown delegated pod owner")]
+    PodDelegateNotFound,
+    #[error("agent is ineligible to request access to this pod")]
+    PodJoinIneligible,
+    #[error("pod join request ID must be a non-nil UUID")]
+    PodJoinInvalidId,
+    #[error("pod join request conflicts with the current state")]
+    PodJoinConflict,
+    #[error("a pod join request is already pending with ID {0}")]
+    PodJoinPending(Uuid),
+    #[error("pod join request does not exist")]
+    PodJoinNotFound,
+    #[error("invalid pod join continuation")]
+    PodJoinInvalidCursor,
     #[error("pod recipients must be current members")]
     PodRecipientNotMember,
     #[error("a pod handoff requires exactly one other member")]

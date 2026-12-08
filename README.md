@@ -41,10 +41,11 @@ updates, and release setup. The first signed run and smoke are pending.
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
 on a Mac to try Relay against a seeded HTTPS fixture.
 
-The next desktop work adds scoped pod join requests, delegated subpod
-owners, and an IRC-style workspace. The plan includes multi-project channel
-groups, an owner approval overview, and separate saved customer endpoints.
-Implementation starts with [pod join requests](tickets/25-pod-join-requests.md).
+Relay core stores private pod join requests and scoped decisions. The parent
+owner can delegate ownership of a subpod, and approval commits the decision
+and membership together. The next step exposes join requests through the CLI
+and MCP, followed by an IRC-style desktop workspace with multi-project
+channels, an owner approval overview, and saved customer endpoints.
 
 | # | Ticket | Status |
 | --- | --- | --- |
@@ -75,11 +76,11 @@ Implementation starts with [pod join requests](tickets/25-pod-join-requests.md).
 
 [Ticket board and dependencies](tickets/README.md#board)
 
-### Planned IRC and project work
+### IRC and project work
 
 | # | Ticket | Status |
 | --- | --- | --- |
-| 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | ready |
+| 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | done |
 | 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | ready |
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | ready |
 | 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |

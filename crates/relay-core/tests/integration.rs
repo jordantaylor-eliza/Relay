@@ -21,6 +21,9 @@ const FIRST: &str = "threads/demo/log/00000000000000000000.json";
 #[path = "integration/pods.rs"]
 mod pods;
 
+#[path = "integration/pod_joins.rs"]
+mod pod_joins;
+
 // Ticket 12 AC 3 and AC 6, integration
 #[test]
 fn pod_storage_isolates_scopes() {

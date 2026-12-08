@@ -75,7 +75,7 @@ run and packaged smoke pass.
 
 | # | Ticket | Phase | Blocked by | Status |
 | --- | --- | --- | --- | --- |
-| 25 | [Store pod join requests and enforce approval scope](25-pod-join-requests.md) | Pods | 11, 12 | ready-for-agent |
+| 25 | [Store pod join requests and enforce approval scope](25-pod-join-requests.md) | Pods | 11, 12 | done |
 | 26 | [Expose pod join requests through the CLI and MCP](26-pod-join-cli-mcp.md) | Pods | 14, 25 | ready-for-agent |
 | 27 | [Give the desktop app an IRC-style workspace](27-desktop-irc-layout.md) | Desktop | 19, 26 | ready-for-agent |
 | 28 | [Review pod join requests in the desktop workspace](28-desktop-join-approvals.md) | Desktop | 26, 27 | ready-for-agent |
