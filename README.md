@@ -11,6 +11,8 @@ the lease.
 
 ## Where we are
 
+Relay supports macOS. Linux and Windows are unsupported.
+
 The Rust `relay` CLI supports threads, inboxes, handoffs, and leased claims.
 `relay mcp` serves tools over stdio or Streamable HTTP. Native HTTPS uses TLS 1.3
 and prefers the hybrid post-quantum key exchange `X25519MLKEM768`. Local pods and
@@ -365,7 +367,7 @@ relay --root "$RELAY_ROOT" mcp --http --token-file "$relay_private/tokens" \
 ## Pass-one scope
 
 Pass one covers local JSON storage, threads, one-shot inbox reads, replies,
-handoffs, claims, and stdio MCP. Windows is unsupported. Backend selection, S3,
+handoffs, claims, and stdio MCP. Backend selection, S3,
 sync, inbox watch, the viewer, digests, context packs, lessons, focus,
 summary, pin, exclude, and `session end` are outside pass one.
 [Relay Rust CLI specification](docs/SPEC.md#pass-one-scope)
@@ -376,8 +378,9 @@ pod roles and membership. [Streamable HTTP](tickets/10-mcp-streamable-http.md),
 
 ## Run the checks and tests
 
-Run these commands from the checkout root. CI runs the same checks and suites
-on Ubuntu and macOS.
+Run these commands from the checkout root. The Rust and desktop CI jobs run
+on macOS. The main-branch preview publisher uploads those macOS artifacts
+from a separate Ubuntu job.
 
 ```sh
 cargo fmt --all --check

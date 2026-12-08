@@ -8,6 +8,9 @@
 
 **Spec:** [Relay Rust CLI](../docs/SPEC.md#1-crate-layout)
 
+This ticket records the original Rust CI setup. See the [current macOS
+verification job](README.md#verification).
+
 - [x] Cargo recognizes all five members and only `relay-cli` defines a binary target named `relay`.
 - [x] The sole CI job, `rust`, uses the pinned stable toolchain and Cargo caching on Ubuntu. Formatting, check, Clippy, and all five smoke tests pass.
 - [x] The TypeScript and Bun source, tests, configuration, and CI jobs are gone. The README describes the Rust workspace and its verification commands.

@@ -40,6 +40,5 @@ and lock file in place during operations. An interrupted process can leave a
 hidden temporary file. Atomic publication covers concurrent visibility and
 does not guarantee directory metadata survives power loss.
 
-The Ubuntu and macOS `rust` CI jobs run the storage integration suite,
+The macOS `rust` CI job runs the storage integration suite,
 including the create and replace races, whole-object reads, and path safety.
-Windows support and CI coverage are deferred.

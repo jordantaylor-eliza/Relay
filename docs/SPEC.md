@@ -78,9 +78,8 @@ The Rust schema owns the JSON contract. The scaffold's [Zod schemas](https://git
 
 ## 5. Native Rust behaviour checklist
 
-The `rust` CI matrix runs Format, Check, Clippy, and all three test layers on
-`ubuntu-latest` and `macos-latest`. Each OS has its own Cargo cache and runs to
-completion if the other fails. Windows support and CI coverage are deferred.
+The cached `rust` job runs Format, Check, Clippy, and all three test layers
+on `macos-latest`. Relay supports macOS. Linux and Windows are unsupported.
 
 | Layer | Placement and scope | CI command |
 | --- | --- | --- |
@@ -467,8 +466,8 @@ baseline and lock the dependencies. [Tauri core releases](https://v2.tauri.app/r
 Place the app in `apps/desktop` with a separate Cargo workspace in
 `apps/desktop/src-tauri`. Reuse `relay-schema` via a path dependency for
 messages and inbox records. In production the app uses `relay-core` and
-`relay-storage` through the server. Keep the existing Relay Rust matrix on
-Ubuntu and macOS. Add a macOS desktop job for locked Rust command and
+`relay-storage` through the server. Run the Relay Rust suite on macOS. Use a
+separate macOS desktop job for locked Rust command and
 transport tests, frontend component tests with a mocked IPC boundary, and a
 universal build with `tauri build --target universal-apple-darwin`. Install
 both the Apple Silicon and Intel Rust targets. Run a short manual end-to-end
@@ -478,8 +477,9 @@ smoke with the packaged WebView and a real server before release.
 Distribute a universal DMG directly to the team. Use Developer ID Application
 signing with the hardened runtime, submit to Apple's notary service, staple
 the ticket, and verify the app signature, Gatekeeper assessment, and staple
-before publication. Keep signing and notarization credentials in a protected
-release workflow. PR builds use no release credentials.
+before publication. The unsigned preview publisher runs on Ubuntu and uploads
+the macOS artifacts after both macOS jobs pass. Keep signing and notarization
+credentials in a protected release workflow. PR builds use no release credentials.
 [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/), [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ### Deferred

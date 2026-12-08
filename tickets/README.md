@@ -20,8 +20,8 @@ behavior.
 
 ## Verification
 
-The full `rust` CI matrix runs on Ubuntu and macOS, with separate Cargo caches.
-Windows support and CI coverage are deferred.
+The full `rust` CI suite and the desktop job run on macOS. Linux and Windows
+are unsupported. The Ubuntu preview publisher uploads the macOS artifacts.
 
 For every acceptance checkbox, add a matching row in the ticket's Verification section. Tag the row with its test layer or layers and name the CI command and exact test or named suite that proves the criterion. Use `—` for criteria verified only by a build or review and name the job, step, or manual check. The test names are planned until the corresponding PR adds them. Update a ticket if the test names change. Check a box after its verification passes, including CI for automated checks, and mark the ticket done once every box is checked.
 
