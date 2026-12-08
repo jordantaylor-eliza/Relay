@@ -114,6 +114,82 @@ fn pod_discovery_lists_current_memberships() {
     assert_eq!(list(&worker), empty);
 }
 
+#[test]
+fn project_inboxes_read_only_current_memberships() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, parent) = setup(dir.path(), &[]);
+    let owner = id("owner");
+    let worker = id("worker");
+    let other = id("other");
+    let scope = "project/*".parse().unwrap();
+    let child: PodId = "project/child".parse().unwrap();
+    let sibling: PodId = "project/sibling".parse().unwrap();
+    let unrelated: PodId = "project-z".parse().unwrap();
+    for pod in [&child, &sibling, &unrelated] {
+        relay.create_pod(pod, &owner, None).unwrap();
+    }
+    relay
+        .set_pod_worker(&child, &owner, &other, Active)
+        .unwrap();
+    for pod in [&child, &unrelated] {
+        relay.set_pod_worker(pod, &owner, &worker, Active).unwrap();
+        work(&relay, pod, "owner", |relay| {
+            relay.send(relay.work_thread(None)?, request("owner", &["worker"]))
+        })
+        .unwrap();
+    }
+    work(&relay, &child, "owner", |relay| {
+        relay.send(relay.work_thread(None)?, request("owner", &["other"]))
+    })
+    .unwrap();
+
+    let before = snapshot(dir.path());
+    let inboxes = relay.project_inboxes(&scope, &worker).unwrap();
+    assert_eq!(inboxes.len(), 1);
+    assert_eq!(inboxes[0].pod, child);
+    assert_eq!(inboxes[0].entries.len(), 1);
+    assert_eq!(
+        inboxes[0].entries[0].message.to,
+        std::slice::from_ref(&worker)
+    );
+    assert!(
+        relay
+            .list_pods_in_scope(&worker, Some(&scope))
+            .unwrap()
+            .pods
+            .iter()
+            .map(|pod| &pod.id)
+            .eq([&child])
+    );
+    assert!(
+        relay
+            .project_inboxes(&"Project/*".parse().unwrap(), &worker)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(snapshot(dir.path()), before);
+
+    let bad_inbox = dir.path().join(format!(
+        "pods/project/subpods/child/agents/worker/inbox/{}.json",
+        inboxes[0].entries[0].message.id
+    ));
+    fs::write(bad_inbox, b"invalid record").unwrap();
+    assert!(matches!(
+        relay.project_inboxes(&scope, &worker),
+        Err(Error::RecordJson { .. })
+    ));
+    relay
+        .set_pod_worker(&child, &owner, &worker, Revoked)
+        .unwrap();
+    relay
+        .set_pod_worker(&parent, &owner, &worker, Active)
+        .unwrap();
+    let inboxes = relay.project_inboxes(&scope, &worker).unwrap();
+    assert_eq!(inboxes.len(), 1);
+    assert_eq!(inboxes[0].pod, parent);
+    assert!(inboxes[0].entries.is_empty());
+}
+
 // Ticket 14 AC 3, integration
 #[test]
 fn pod_discovery_handles_unpublished_and_invalid_records() {

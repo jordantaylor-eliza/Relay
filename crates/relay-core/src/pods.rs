@@ -7,7 +7,7 @@ pub use join::{
 
 use std::{fmt, str::FromStr, sync::Arc};
 
-use relay_schema::{Identifier, ValidationError};
+use relay_schema::{Identifier, InboxEntry, ValidationError};
 use relay_storage::{
     GetResult, LocalDirStorage, LockedLocalDir, PutCondition, Storage, StorageError,
 };
@@ -81,6 +81,36 @@ impl PodId {
             name: name.clone(),
         })
     }
+}
+
+/// The parent of a read-only `PARENT/*` scope.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ProjectScope(Identifier);
+
+impl FromStr for ProjectScope {
+    type Err = ValidationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let parent = value
+            .strip_suffix("/*")
+            .ok_or(ValidationError::InvalidIdentifier)?;
+        Ok(Self(parent.parse()?))
+    }
+}
+
+impl TryFrom<String> for ProjectScope {
+    type Error = ValidationError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+#[derive(Eq, PartialEq, Serialize)]
+pub struct PodInbox {
+    pub pod: PodId,
+    pub entries: Vec<InboxEntry>,
 }
 
 /// Optional descriptive text with no effect on pod behavior.
@@ -353,13 +383,48 @@ impl Relay<LocalDirStorage> {
 
     /// List an authenticated actor's current memberships in a single storage snapshot.
     pub fn list_pods(&self, actor: &Identifier) -> Result<PodDiscovery, Error> {
+        self.list_pods_in_scope(actor, None)
+    }
+
+    /// List current memberships, optionally limited to one project.
+    pub fn list_pods_in_scope(
+        &self,
+        actor: &Identifier,
+        scope: Option<&ProjectScope>,
+    ) -> Result<PodDiscovery, Error> {
         let locked = self.storage.lock_exclusive()?;
-        let mut pods = read_all_pods(&locked, |pod| pod.into_summary(actor))?;
+        let mut pods = match scope {
+            Some(scope) => read_project_pods(&locked, &scope.0)?
+                .into_iter()
+                .filter_map(|pod| pod.into_summary(actor))
+                .collect(),
+            None => read_all_pods(&locked, |pod| pod.into_summary(actor))?,
+        };
         pods.sort_by_cached_key(|pod| pod.id.to_string());
         Ok(PodDiscovery {
             actor: actor.clone(),
             pods,
         })
+    }
+
+    /// Read only the authenticated actor's inboxes and recheck membership on every call.
+    pub fn project_inboxes(
+        &self,
+        scope: &ProjectScope,
+        actor: &Identifier,
+    ) -> Result<Vec<PodInbox>, Error> {
+        let locked = self.storage.lock_exclusive()?;
+        let mut inboxes = Vec::new();
+        for record in read_project_pods(&locked, &scope.0)? {
+            if record.is_member(actor) {
+                let pod = record.id.clone();
+                let entries =
+                    self.with_locked_pod(&locked, &pod, record, actor, |relay| relay.inbox(actor))?;
+                inboxes.push(PodInbox { pod, entries });
+            }
+        }
+        inboxes.sort_by_cached_key(|inbox| inbox.pod.to_string());
+        Ok(inboxes)
     }
 
     /// Grant or revoke a worker under the same lock used for pod work.
@@ -424,8 +489,19 @@ impl Relay<LocalDirStorage> {
         if !record.is_member(actor) {
             return Err(Error::PodAccessDenied.into());
         }
+        self.with_locked_pod(&locked, id, record, actor, operation)
+    }
+
+    fn with_locked_pod<T, E>(
+        &self,
+        locked: &LockedLocalDir<'_>,
+        id: &PodId,
+        record: StoredPod,
+        actor: &Identifier,
+        operation: impl FnOnce(&Relay<&dyn Storage>) -> Result<T, E>,
+    ) -> Result<T, E> {
         let storage = PodData {
-            locked: &locked,
+            locked,
             prefix: id.prefix(),
             thread: &id.name,
         };
@@ -446,22 +522,37 @@ fn read_all_pods<T>(
 ) -> Result<Vec<T>, Error> {
     let mut pods = Vec::new();
     for id in list_pod_ids(storage, "pods", None)? {
-        let parent = read_pod(storage, &id)?;
-        let directory = format!("{}/subpods", id.prefix());
-        for child in list_pod_ids(storage, &directory, Some(&id.name))? {
-            let Some((record, _)) = read_pod(storage, &child)? else {
-                continue;
-            };
-            let (parent_record, _) = parent
-                .as_ref()
-                .ok_or_else(|| Error::InconsistentRecord(child.record_key()))?;
-            check_parent_owner(&record, parent_record)?;
-            pods.extend(project(record));
-        }
-        if let Some((record, _)) = parent {
-            pods.extend(project(record));
-        }
+        pods.extend(
+            read_project_pods(storage, &id.name)?
+                .into_iter()
+                .filter_map(&mut project),
+        );
     }
+    Ok(pods)
+}
+
+fn read_project_pods(
+    storage: &LockedLocalDir<'_>,
+    parent: &Identifier,
+) -> Result<Vec<StoredPod>, Error> {
+    let id = PodId {
+        parent: None,
+        name: parent.clone(),
+    };
+    let parent_record = read_pod(storage, &id)?;
+    let directory = format!("{}/subpods", id.prefix());
+    let mut pods = Vec::new();
+    for child in list_pod_ids(storage, &directory, Some(parent))? {
+        let Some((record, _)) = read_pod(storage, &child)? else {
+            continue;
+        };
+        let (parent_record, _) = parent_record
+            .as_ref()
+            .ok_or_else(|| Error::InconsistentRecord(child.record_key()))?;
+        check_parent_owner(&record, parent_record)?;
+        pods.push(record);
+    }
+    pods.extend(parent_record.map(|(record, _)| record));
     Ok(pods)
 }
 
@@ -559,6 +650,35 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn project_scope_accepts_only_parent_star() {
+        for parent in ["Project_1", "a-b", &"x".repeat(128)] {
+            assert_eq!(
+                format!("{parent}/*").parse::<ProjectScope>().unwrap().0,
+                parent.parse().unwrap()
+            );
+        }
+        for invalid in [
+            "project",
+            "project/child",
+            "*",
+            "/*",
+            "**/*",
+            "project*",
+            "project/**",
+            "project/*/child",
+            "project/child/*",
+            "project//*",
+            "../*",
+            "project /*",
+            "project/*\n",
+            &format!("{}/*", "x".repeat(129)),
+        ] {
+            assert!(invalid.parse::<ProjectScope>().is_err(), "{invalid:?}");
+        }
+        assert!("project/*".parse::<PodId>().is_err());
+    }
 
     #[test]
     fn pod_record_validates_roster_and_identifiers() {

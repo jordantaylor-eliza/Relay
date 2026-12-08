@@ -87,7 +87,7 @@ channels, an owner approval overview, and saved customer endpoints.
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | ready |
 | 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
-| 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | ready |
+| 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | in progress |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | ready |
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | ready |
 | 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |

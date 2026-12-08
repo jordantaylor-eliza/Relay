@@ -5,9 +5,9 @@ mod pods;
 
 pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
 pub use pods::{
-    InvalidPodJoinDenialReason, PodDiscovery, PodId, PodJoinCursor, PodJoinDecision,
+    InvalidPodJoinDenialReason, PodDiscovery, PodId, PodInbox, PodJoinCursor, PodJoinDecision,
     PodJoinDenialReason, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodPurpose,
-    PodRecord, PodRole, PodSummary, PodView, PodWorker, WorkerState,
+    PodRecord, PodRole, PodSummary, PodView, PodWorker, ProjectScope, WorkerState,
 };
 
 use std::{collections::HashSet, sync::Arc};

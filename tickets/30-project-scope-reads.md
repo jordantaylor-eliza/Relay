@@ -4,7 +4,7 @@
 
 **Blocked by:** [26 (Pod join CLI and MCP)](26-pod-join-cli-mcp.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [Projects and parent scopes](../docs/SPEC.md#projects-and-parent-scopes)
 
