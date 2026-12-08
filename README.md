@@ -34,6 +34,8 @@ including Keychain restore and worker revocation. Signed builds require a
 manual dispatch on `main` by the repository owner. See the
 [desktop distribution guide](apps/desktop/distribution.md) for installation,
 updates, and release setup. The first signed run and smoke are pending.
+Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
+on a Mac to try Relay against a seeded HTTPS fixture.
 
 | # | Ticket | Status |
 | --- | --- | --- |
@@ -56,6 +58,7 @@ updates, and release setup. The first signed run and smoke are pending.
 | 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | done |
 | 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | in progress |
 | 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | done |
+| 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | in progress |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
