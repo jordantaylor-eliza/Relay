@@ -381,40 +381,66 @@ openssl s_client -brief -connect relay.example.com:443 -servername relay.example
 ### Grok Bot command connector
 
 Grok's deployment docs identify the hosted OS as Linux and leave its CPU
-architecture unspecified. Run `uname -sm` on the hosted computer before
-choosing a build. [Grok Bot deployment](https://docs.grok.com/grok-bot/deployment)
+architecture unspecified. [Grok Bot deployment](https://docs.grok.com/grok-bot/deployment)
 
-1. Sign in to GitHub on your own machine and download the artifact for a
-   trusted commit from its [CI workflow run](https://github.com/jordantaylor-eliza/Relay/actions/workflows/ci.yml).
-   Pick `relay-cli-x86_64-unknown-linux-musl` for `x86_64` or
-   `relay-cli-aarch64-unknown-linux-musl` for `aarch64`. Extract the archive
-   and transfer the `relay` file through a private file service your Bot can
-   access, such as Google Drive. The Bot can copy it onto its cloud computer
-   without access to the private GitHub repo. [Grok Bot files](https://docs.grok.com/grok-bot/files-and-results)
-2. On the cloud computer, run the following from the directory containing the
-   transferred binary. The output gives the absolute paths for the connector.
+1. Ask Grok Bot to run these commands on its hosted computer. Save the home
+   path for the connector form and use the architecture to choose a build.
 
    ```sh
-   mkdir -p "$HOME/.local/bin"
-   install -d -m 700 "$HOME/.local/share/relay-grok"
-   install -m 700 relay "$HOME/.local/bin/relay"
-   "$HOME/.local/bin/relay" --version
-   printf '%s\n' "$HOME/.local/bin/relay" "$HOME/.local/share/relay-grok"
+   echo "$HOME"
+   uname -m
    ```
 
-3. In the Grok Bot desktop app, open **Connect apps** → **Add a custom
-   connector**. Enter **Name** `Relay (cloud)`, **Type** `Command`, and
-   **Command** `/usr/bin/env`. Enter these four **Arguments** in order,
-   substituting your hosted home directory for `/home/you`.
+2. From your own machine, sign in to GitHub with repository read access.
+   Replace `RUN_ID` with the ID of a trusted
+   [CI run](https://github.com/jordantaylor-eliza/Relay/actions/workflows/ci.yml)
+   and `ARCH` with the Bot's `x86_64` or `aarch64` result.
+
+   ```sh
+   gh run download RUN_ID --repo jordantaylor-eliza/Relay \
+     --name relay-cli-ARCH-unknown-linux-musl --dir relay-download
+   ```
+
+   Give Grok Bot the extracted `relay-download/relay` file through a private
+   file service it can read, such as Google Drive. Keep GitHub credentials on
+   your own machine. [Grok Bot files](https://docs.grok.com/grok-bot/files-and-results)
+
+3. Ask the Bot to run these commands on its hosted computer from the
+   directory containing the transferred `relay` file.
+
+   ```sh
+   umask 077
+   mkdir -p "$HOME/.local/bin" "$HOME/.local/share/relay-grok"
+   cp ./relay "$HOME/.local/bin/relay"
+   chmod +x "$HOME/.local/bin/relay"
+   "$HOME/.local/bin/relay" --version
+   ```
+
+   Check that Relay answers an MCP `initialize` request over stdio. The JSON
+   response should show `result.serverInfo.name` as `relay`.
+
+   ```sh
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"relay-smoke","version":"1"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' |
+     RELAY_ROOT="$HOME/.local/share/relay-grok" RELAY_AGENT=grok \
+       "$HOME/.local/bin/relay" mcp
+   ```
+
+4. In Grok Bot, open **Connect apps** → **Add a custom connector**. Use the
+   absolute home path from step 1 in place of `<Grok home>` below. Enter
+   `RELAY_ROOT` and `RELAY_AGENT` as two separate entries in **Env**.
    [Grok Bot connector setup](https://docs.grok.com/grok-bot/computer-and-apps),
    [Grok Bot MCP support](https://docs.grok.com/grok-bot/mcp)
 
-   ```text
-   RELAY_ROOT=/home/you/.local/share/relay-grok
-   RELAY_AGENT=grok
-   /home/you/.local/bin/relay
-   mcp
-   ```
+   | Field | Value |
+   | --- | --- |
+   | Name | `Relay (cloud)` |
+   | Type | `Command` |
+   | Command | `<Grok home>/.local/bin/relay` |
+   | Arguments | `mcp` |
+   | Env · `RELAY_ROOT` | `<Grok home>/.local/share/relay-grok` |
+   | Env · `RELAY_AGENT` | `grok` |
 
 The launcher pins the agent through `RELAY_AGENT`. The cloud root has its
 own pods, threads, and inboxes, separate from the Mac's. All Bots on the
