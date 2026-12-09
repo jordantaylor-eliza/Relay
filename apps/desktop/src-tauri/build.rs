@@ -14,6 +14,8 @@ fn main() {
             "steer",
             "grant_worker",
             "revoke_worker",
+            "list_join_requests",
+            "write_join_request",
         ]),
     ))
     .expect("build Relay desktop");

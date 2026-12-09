@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { activeWorkers, errorMessage, type PodList, type Roster, type ThreadMessage } from "./ipc";
+import { activeWorkers, errorMessage, type JoinRequest, type PodList, type Roster, type ThreadMessage } from "./ipc";
 
 const pollInterval = 5_000;
 const maxInterval = 60_000;
@@ -15,12 +15,14 @@ function advanced(head: string | undefined, seen: string | undefined) {
 
 export function usePodViews(
   initial: PodList,
+  sessionId: string,
   inFlight: RefObject<Promise<void> | null>,
   onConnectionLost: (failure: "authentication" | "disconnected") => void,
 ) {
   const [listing, setListing] = useState<PodList | null>(initial);
   const [selected, setSelected] = useState<string | null>(null);
   const [details, setDetails] = useState<PodDetails | null>(null);
+  const [joinRequests, setJoinRequests] = useState(new Map<string | null, JoinRequest[]>());
   const [seen, setSeen] = useState(() => new Map(initial.pods.map(({ id, head }) => [id, head])));
   const [fresh, setFresh] = useState(false);
   const [health, setHealth] = useState<"live" | "stale" | "offline">(
@@ -29,6 +31,8 @@ export function usePodViews(
   const [issue, setIssue] = useState<string | null>(null);
   const actions = useRef<{
     select: (pod: string) => void;
+    showRequests: (show: boolean) => void;
+    refreshRequests: (deniedScope?: string) => void;
     refresh: () => void;
     denyAccess: (pod: string) => void;
     markStale: (pod: string) => void;
@@ -43,6 +47,7 @@ export function usePodViews(
     let waiting = false;
     let requested = false;
     let pod: string | null = null;
+    let reviewing = false;
     let selection = 0;
     let thread: ThreadMessage[] = [];
     let hasDetails = false;
@@ -68,6 +73,11 @@ export function usePodViews(
         return current && { ...current, pods: current.pods.filter(({ id }) => id !== deniedPod) };
       });
       memberships.delete(deniedPod);
+      setJoinRequests((previous) => {
+        const next = new Map(previous);
+        next.delete(deniedPod);
+        return next;
+      });
       setSeen((previous) => {
         const next = new Map(previous);
         next.delete(deniedPod);
@@ -88,6 +98,8 @@ export function usePodViews(
         if (!current()) return;
         const pods = latest.pods;
         const allowed = new Set(pods.map(({ id }) => id));
+        const owned = new Set(pods.filter(({ role }) => role === "owner").map(({ id }) => id));
+        setJoinRequests((previous) => new Map([...previous].filter(([scope]) => scope === null || owned.has(scope))));
         for (const id of memberships.keys()) {
           if (!allowed.has(id)) memberships.delete(id);
         }
@@ -98,8 +110,8 @@ export function usePodViews(
           return;
         }
         setListing(latest);
+        if (!foreground()) return;
         if (target) {
-          if (!foreground()) return;
           const roster = await invoke<Roster>("read_pod", { pod: target });
           if (!current() || !foreground()) return;
           const after = thread.at(-1)?.seq;
@@ -129,6 +141,20 @@ export function usePodViews(
           setDetails({ roster, thread, notices });
           setFresh(true);
         }
+        const scopes = reviewing ? [null, ...owned] : target && owned.has(target) ? [target] : [];
+        const requests = new Map<string | null, JoinRequest[]>();
+        for (const scope of scopes) {
+          try {
+            const records = await invoke<JoinRequest[]>("list_join_requests", { request: { sessionId, input: scope } });
+            if (!current() || !foreground()) return;
+            requests.set(scope, records);
+          } catch (failure: unknown) {
+            if (failure !== "accessDenied" || scope === null) throw failure;
+            if (!current() || !foreground()) return;
+            setJoinRequests((previous) => new Map([...previous].filter(([id]) => id !== scope)));
+          }
+        }
+        setJoinRequests(requests);
         interval = pollInterval;
         setIssue(null);
         setHealth(foreground() ? "live" : "stale");
@@ -139,6 +165,7 @@ export function usePodViews(
           return;
         }
         if (!current()) return;
+        setJoinRequests(new Map());
         setFresh(false);
         if (failure === "accessDenied" && target && latest) {
           dropAccess(target, "You no longer have access to this pod.", latest);
@@ -213,6 +240,22 @@ export function usePodViews(
         changeSelection(next);
         void refresh();
       },
+      showRequests(show) {
+        if (reviewing === show) return;
+        reviewing = show;
+        selection += 1;
+        setJoinRequests(new Map());
+        void refresh();
+      },
+      refreshRequests(deniedScope) {
+        selection += 1;
+        if (deniedScope) {
+          setJoinRequests((previous) => new Map([...previous].filter(([id]) => id !== deniedScope)));
+        }
+        setHealth("stale");
+        setFresh(false);
+        void refresh();
+      },
       refresh() { void refresh(); },
       denyAccess(target) {
         if (pod === target) dropAccess(target, "Pod access denied.");
@@ -241,8 +284,8 @@ export function usePodViews(
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [initial, inFlight, onConnectionLost]);
+  }, [initial, sessionId, inFlight, onConnectionLost]);
 
   const unread = new Set(listing?.pods.filter(({ id, head }) => advanced(head, seen.get(id))).map(({ id }) => id));
-  return { listing, selected, details, issue, fresh, health, actions, unread };
+  return { listing, selected, details, joinRequests, issue, fresh, health, actions, unread };
 }

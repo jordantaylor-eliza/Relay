@@ -28,6 +28,20 @@ export type ThreadMessage = {
   content: MessageContent;
 };
 
+export type JoinRole = "worker" | "subpod_owner";
+
+export type JoinRequest = {
+  pod: string;
+  id: string;
+  requester: string;
+  created_at: string;
+  state:
+    | { status: "pending" }
+    | { status: "approved"; actor: string; role: JoinRole }
+    | { status: "denied"; actor: string; reason: string | null }
+    | { status: "withdrawn"; actor: string };
+};
+
 export function errorMessage(error: unknown): string {
   switch (error) {
     case "invalidEndpoint": return "Enter a Relay HTTPS URL without credentials, a query, or a fragment.";

@@ -13,6 +13,7 @@ use http_body_util::Full;
 use hyper::{Response, body::Bytes};
 use relay_desktop::{
     actions::{Reply, SendMessage, Steer, WorkerTarget},
+    joins::{JoinAction, JoinRole, JoinWrite},
     transport::{RelayClient, tls_builder},
     views::{PodId, ThreadCursor},
 };
@@ -32,6 +33,8 @@ use uuid::Uuid;
 
 const OWNER_TOKEN: &str = "d9b7c6a510f231a574f42d8de9fe8a1d02b80409b740fa3b00cb68c2bb38f4dd";
 const EMPTY_TOKEN: &str = "65ab5b22dfcceaed444b10941562a235c3434e3c9352386132c0a8f2acf19be4";
+const DELEGATE_TOKEN: &str = "289c1a7fec0698fcf524c26bd3309a1d25b75ecad63a54802845a0d4694d386c";
+const OUTSIDER_TOKEN: &str = "b6ce35b7c976b55fb0dec8b7028733ad67113ccef1decf33e73c0b6e886a6f30";
 const UNKNOWN_TOKEN: &str = "0863117fcf151ba5c5b309148dc277c77e8813a3636722a9ff1b89d1d3c20c63";
 const CHILD: &str = "project/child";
 
@@ -101,6 +104,8 @@ async fn serve(root: &Path) -> RelayPeer {
         (TOKEN, "worker-1"),
         (OWNER_TOKEN, "owner"),
         (EMPTY_TOKEN, "without-pods"),
+        (DELEGATE_TOKEN, "delegate"),
+        (OUTSIDER_TOKEN, "outsider"),
     ] {
         writeln!(
             mappings,
@@ -474,4 +479,249 @@ async fn relay_enforces_owner_actions_after_roster_change() {
     assert_eq!(thread[0]["from"], "owner");
     assert_eq!(thread[0]["content"]["stream"], "build");
     assert_eq!(thread[0]["content"]["type"], "steer");
+}
+
+// Ticket 28 AC 2, integration with the real TLS Relay server and desktop client.
+#[tokio::test]
+async fn relay_https_projects_join_requests_by_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    let peer = serve(&root).await;
+    let owner = peer.connect_as(OWNER_TOKEN);
+    let delegate = peer.connect_as(DELEGATE_TOKEN);
+    let requester = peer.connect_as(EMPTY_TOKEN);
+    let worker = peer.connect_as(TOKEN);
+    let outsider = peer.connect_as(OUTSIDER_TOKEN);
+    let parent = PodId::try_from("project".to_owned()).unwrap();
+    let child = PodId::try_from(CHILD.to_owned()).unwrap();
+    let owner_actor = owner.list_pods().await.unwrap().actor;
+    let delegate_actor = delegate.list_pods().await.unwrap().actor;
+    let requester_actor = requester.list_pods().await.unwrap().actor;
+    let worker_actor = worker.list_pods().await.unwrap().actor;
+    let outsider_actor = outsider.list_pods().await.unwrap().actor;
+    let delegate_id = Uuid::new_v4();
+    delegate
+        .write_join_request(
+            &delegate_actor,
+            JoinWrite {
+                pod: child.clone(),
+                id: delegate_id,
+                action: JoinAction::Request {},
+            },
+        )
+        .await
+        .unwrap();
+    owner
+        .write_join_request(
+            &owner_actor,
+            JoinWrite {
+                pod: child.clone(),
+                id: delegate_id,
+                action: JoinAction::Approve {
+                    role: JoinRole::SubpodOwner,
+                },
+            },
+        )
+        .await
+        .unwrap();
+
+    let child_request = Uuid::new_v4();
+    let parent_request = Uuid::new_v4();
+    for (pod, id) in [
+        (child.clone(), child_request),
+        (parent.clone(), parent_request),
+    ] {
+        requester
+            .write_join_request(
+                &requester_actor,
+                JoinWrite {
+                    pod,
+                    id,
+                    action: JoinAction::Request {},
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let ids = |records: Vec<relay_desktop::joins::JoinRequest>| {
+        records
+            .into_iter()
+            .map(|request| request.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(requester.list_pods().await.unwrap().pods.is_empty());
+    assert_eq!(
+        ids(requester
+            .list_join_requests(&requester_actor, None)
+            .await
+            .unwrap()),
+        [parent_request, child_request]
+    );
+    assert_eq!(
+        ids(owner
+            .list_join_requests(&owner_actor, Some(&parent))
+            .await
+            .unwrap()),
+        [parent_request]
+    );
+    for (client, actor) in [(&owner, &owner_actor), (&delegate, &delegate_actor)] {
+        assert_eq!(
+            ids(client
+                .list_join_requests(actor, Some(&child))
+                .await
+                .unwrap()),
+            [delegate_id, child_request]
+        );
+    }
+    assert_eq!(
+        delegate
+            .list_join_requests(&delegate_actor, Some(&parent))
+            .await
+            .err(),
+        Some(ConnectionError::AccessDenied)
+    );
+    for (client, actor) in [(&worker, &worker_actor), (&outsider, &outsider_actor)] {
+        assert_eq!(
+            client.list_join_requests(actor, Some(&child)).await.err(),
+            Some(ConnectionError::AccessDenied)
+        );
+        assert!(
+            client
+                .list_join_requests(actor, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        requester
+            .list_join_requests(&requester_actor, Some(&child))
+            .await
+            .err(),
+        Some(ConnectionError::AccessDenied)
+    );
+    assert!(owner.read_thread(&child, None).await.unwrap().is_empty());
+}
+
+// Ticket 28 AC 4, integration with the real TLS Relay server and desktop client.
+#[tokio::test]
+async fn relay_https_rechecks_owner_for_join_decisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    let peer = serve(&root).await;
+    let owner = peer.connect_as(OWNER_TOKEN);
+    let delegate = peer.connect_as(DELEGATE_TOKEN);
+    let requester = peer.connect_as(EMPTY_TOKEN);
+    let pod = PodId::try_from(CHILD.to_owned()).unwrap();
+    let owner_actor = owner.list_pods().await.unwrap().actor;
+    let delegate_actor = delegate.list_pods().await.unwrap().actor;
+    let requester_actor = requester.list_pods().await.unwrap().actor;
+    let delegate_id = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    for (client, actor, id) in [
+        (&delegate, &delegate_actor, delegate_id),
+        (&requester, &requester_actor, id),
+    ] {
+        client
+            .write_join_request(
+                actor,
+                JoinWrite {
+                    pod: pod.clone(),
+                    id,
+                    action: JoinAction::Request {},
+                },
+            )
+            .await
+            .unwrap();
+    }
+    owner
+        .write_join_request(
+            &owner_actor,
+            JoinWrite {
+                pod: pod.clone(),
+                id: delegate_id,
+                action: JoinAction::Approve {
+                    role: JoinRole::SubpodOwner,
+                },
+            },
+        )
+        .await
+        .unwrap();
+
+    let approve = |role| JoinWrite {
+        pod: pod.clone(),
+        id,
+        action: JoinAction::Approve { role },
+    };
+    let deny = || JoinWrite {
+        pod: pod.clone(),
+        id,
+        action: JoinAction::Deny {
+            reason: Some("Private <reason>".into()),
+        },
+    };
+    assert_eq!(
+        delegate
+            .write_join_request(&delegate_actor, approve(JoinRole::SubpodOwner))
+            .await,
+        Err(ConnectionError::AccessDenied)
+    );
+    delegate
+        .write_join_request(&delegate_actor, deny())
+        .await
+        .unwrap();
+    delegate
+        .write_join_request(&delegate_actor, deny())
+        .await
+        .unwrap();
+    assert_eq!(
+        owner
+            .write_join_request(&owner_actor, approve(JoinRole::Worker))
+            .await,
+        Err(ConnectionError::JoinConflict)
+    );
+    let own = serde_json::to_value(
+        requester
+            .list_join_requests(&requester_actor, None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(own[0]["state"]["status"], "denied");
+    assert_eq!(own[0]["state"]["actor"], "delegate");
+    assert_eq!(own[0]["state"]["reason"], "Private <reason>");
+
+    run(
+        &root,
+        "owner",
+        &["--pod", CHILD, "pod", "revoke-owner", "delegate"],
+    )
+    .await;
+    assert_eq!(
+        delegate.write_join_request(&delegate_actor, deny()).await,
+        Err(ConnectionError::AccessDenied)
+    );
+    assert_eq!(
+        delegate
+            .write_join_request(&delegate_actor, approve(JoinRole::Worker))
+            .await,
+        Err(ConnectionError::AccessDenied)
+    );
+    assert_eq!(
+        delegate
+            .list_join_requests(&delegate_actor, Some(&pod))
+            .await
+            .err(),
+        Some(ConnectionError::AccessDenied)
+    );
+    assert_eq!(
+        delegate
+            .list_join_requests(&delegate_actor, None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }

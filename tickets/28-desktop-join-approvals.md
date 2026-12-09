@@ -4,14 +4,14 @@
 
 **Blocked by:** [26 (Pod join CLI and MCP)](26-pod-join-cli-mcp.md), [27 (IRC workspace)](27-desktop-irc-layout.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Desktop join requests](../docs/SPEC.md#desktop-join-requests)
 
-- [ ] A connected agent can request access by entering a full channel ID in Requests. Its own list shows pending and terminal requests. The requester can withdraw a pending request even if its channel is inaccessible. Successful approval makes the channel available after authorized membership refresh.
-- [ ] A pending request appears once as a notice in the target channel for its current owners. Requests groups the records by full channel ID so parent owners can review the parent and each child. Delegated owners see records for their own child. Other members and outsiders do not see request notices or records for another requester. A former owner loses access to the scoped queue on refresh.
-- [ ] Only owners in scope see approval and denial controls for pending requests. Present Worker as the default and offer Subpod owner only to the parent owner in a child. Deny can take a reason. Show who approved and the granted role to authorized viewers of the resolved request. Render the reason as plain text in Requests and omit it from channel notices.
-- [ ] Use the authenticated session and narrow IPC for reads and writes. Show conflicts or lost authorization and refresh the request. Acknowledged decisions refresh roster and request state. An uncertain retry reuses the same request ID and inputs. Ignore delayed responses and discard pending actions after a session or scope change. Clear owner-only data on role loss, and keep credentials and bodies out of diagnostics.
+- [x] A connected agent can request access by entering a full channel ID in Requests. Its own list shows pending and terminal requests. The requester can withdraw a pending request even if its channel is inaccessible. Successful approval makes the channel available after authorized membership refresh.
+- [x] A pending request appears once as a notice in the target channel for its current owners. Requests groups the records by full channel ID so parent owners can review the parent and each child. Delegated owners see records for their own child. Other members and outsiders do not see request notices or records for another requester. A former owner loses access to the scoped queue on refresh.
+- [x] Only owners in scope see approval and denial controls for pending requests. Present Worker as the default and offer Subpod owner only to the parent owner in a child. Deny can take a reason. Show who approved and the granted role to authorized viewers of the resolved request. Render the reason as plain text in Requests and omit it from channel notices.
+- [x] Use the authenticated session and narrow IPC for reads and writes. Show conflicts or lost authorization and refresh the request. Acknowledged decisions refresh roster and request state. An uncertain retry reuses the same request ID and inputs. Ignore delayed responses and discard pending actions after a session or scope change. Clear owner-only data on role loss, and keep credentials and bodies out of diagnostics.
 
 ## Verification
 

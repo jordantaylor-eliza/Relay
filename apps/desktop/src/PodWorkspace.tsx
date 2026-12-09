@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { activeWorkers, type PodList, type ThreadMessage } from "./ipc";
+import { activeWorkers, type JoinRequest, type PodList, type ThreadMessage } from "./ipc";
+import Requests from "./Requests";
 import { usePodViews, type PodDetails } from "./usePodViews";
 import { messageId, requiresOwner, usePodWrites, type PodWrite } from "./usePodWrites";
 
@@ -33,7 +34,8 @@ function Message({ message }: { message: ThreadMessage }) {
 }
 
 type ConnectionLost = (failure: "authentication" | "disconnected") => void;
-type View = "thread" | "activity" | "settings";
+type View = "thread" | "activity" | "settings" | "requests";
+const noJoinRequests: JoinRequest[] = [];
 
 export default function PodWorkspace({ endpoint, settings, initial, sessionId, inFlight, onConnectionLost }: {
   endpoint: string;
@@ -43,7 +45,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
   inFlight: RefObject<Promise<void> | null>;
   onConnectionLost: ConnectionLost;
 }) {
-  const [view, setView] = useState<View>("thread");
+  const [view, setCurrentView] = useState<View>("thread");
   const [collapsed, setCollapsed] = useState(false);
   const [showRoster, setShowRoster] = useState(window.innerWidth >= 760);
   useEffect(() => {
@@ -52,8 +54,12 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
     wide?.addEventListener("change", resize);
     return () => wide?.removeEventListener("change", resize);
   }, []);
-  const { listing, selected, details, issue, fresh, health, actions, unread } =
-    usePodViews(initial, inFlight, onConnectionLost);
+  const { listing, selected, details, joinRequests, issue, fresh, health, actions, unread } =
+    usePodViews(initial, sessionId, inFlight, onConnectionLost);
+  function setView(next: View) {
+    setCurrentView(next);
+    actions.current?.showRequests(next === "requests");
+  }
   const membership = listing?.pods.find((pod) => pod.id === selected);
   const { hostname, port } = new URL(endpoint);
   const groups = new Map<string, PodList["pods"]>();
@@ -65,7 +71,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
     groups.set(parent, group);
   }
   const heading = view === "settings" ? "Settings" : view === "activity" ? "Activity"
-    : selected ? `#${selected}` : "Relay";
+    : view === "requests" ? "Requests" : selected ? `#${selected}` : "Relay";
   return (
     <main className="workspace" data-collapsed={collapsed}>
       <section className="sidebar" aria-labelledby="pods-heading">
@@ -83,6 +89,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
         <div className="sidebar-content" id="sidebar-content" hidden={collapsed}>
           <nav className="workspace-nav" aria-label="Workspace">
             <button type="button" aria-pressed={view === "activity"} onClick={() => setView("activity")}>Activity</button>
+            <button type="button" aria-pressed={view === "requests"} onClick={() => setView("requests")}>Requests</button>
           </nav>
           <nav className="channels" aria-label="Channels">
             <h3>Channels</h3>
@@ -129,7 +136,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
         <header className="workspace-header">
           <div className="workspace-title">
             <h1>{heading}</h1>
-            {selected && view !== "thread" && view !== "settings" && (
+            {selected && view === "activity" && (
               <p className="muted">#{selected}</p>
             )}
           </div>
@@ -147,15 +154,19 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
         <div className="workspace-pane">
           {issue && <p className="error workspace-note" role="alert">{issue}</p>}
           {view === "settings" && settings}
-          {view !== "settings" && !selected && !issue && (
+          {view === "requests" && <Requests listing={listing} requests={joinRequests} live={health === "live"}
+            sessionId={sessionId} refresh={(scope) => actions.current?.refreshRequests(scope)}
+            connectionLost={onConnectionLost} />}
+          {(view === "thread" || view === "activity") && !selected && !issue && (
             <p className="workspace-note muted">{listing?.pods.length === 0
               ? <>Create the first parent pod on your host with <code>relay pod create POD_ID</code> using your pinned identity, or ask the owner for the exact pod ID.</>
               : <>Select a channel to {view === "activity" ? "see recent stream events" : "open its thread"}.</>}</p>
           )}
-          {view !== "settings" && selected && !details && !issue && <p className="workspace-note muted" role="status">Loading {selected}…</p>}
+          {(view === "thread" || view === "activity") && selected && !details && !issue && <p className="workspace-note muted" role="status">Loading {selected}…</p>}
           {selected && (
             <SelectedPod key={selected} pod={selected} sessionId={sessionId} actor={initial.actor}
               view={view} showRoster={showRoster} purpose={membership?.purpose} details={details} fresh={fresh}
+              joinRequests={view === "thread" && membership?.role === "owner" ? joinRequests.get(selected) ?? noJoinRequests : noJoinRequests}
               markSeen={(seq) => actions.current?.markSeen(selected, seq)}
               refresh={() => actions.current?.refresh()}
               markStale={() => actions.current?.markStale(selected)}
@@ -170,9 +181,10 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
 
 type Compose = { kind: "send" | "steer" } | { kind: "reply"; parent: ThreadMessage };
 
-function ThreadHistory({ thread, notices, locked, visible, chooseReply, markSeen }: {
+function ThreadHistory({ thread, notices, joinRequests, locked, visible, chooseReply, markSeen }: {
   thread: ThreadMessage[];
   notices: PodDetails["notices"];
+  joinRequests: JoinRequest[];
   locked: boolean;
   visible: boolean;
   chooseReply: (message: ThreadMessage) => void;
@@ -188,7 +200,9 @@ function ThreadHistory({ thread, notices, locked, visible, chooseReply, markSeen
     if (!visible || !follow.current || !area) return;
     area.scrollTop = area.scrollHeight;
     if (last !== undefined) markSeen(last);
-  }, [last, notices, visible, markSeen]);
+  }, [last, notices, joinRequests, visible, markSeen]);
+
+  const pending = joinRequests.filter(({ state }) => state.status === "pending");
 
   function membershipRows(after?: string) {
     return notices.get(after)?.map(({ nick, kind, timestamp }, index) => (
@@ -205,7 +219,7 @@ function ThreadHistory({ thread, notices, locked, visible, chooseReply, markSeen
       follow.current = area.scrollHeight - area.clientHeight - area.scrollTop <= 1;
       if (follow.current && last !== undefined) markSeen(last);
     }}>
-      {thread.length === 0 && notices.size === 0 ? <p className="muted">No messages yet.</p> : (
+      {thread.length === 0 && notices.size === 0 && pending.length === 0 ? <p className="muted">No messages yet.</p> : (
         <ol className="messages" role="list">
           {membershipRows()}
           {thread.map((message, index) => {
@@ -227,13 +241,18 @@ function ThreadHistory({ thread, notices, locked, visible, chooseReply, markSeen
               </Fragment>
             );
           })}
+          {pending.map(({ id, created_at, requester }) => (
+            <li className="membership-notice" key={id}>
+              <Time timestamp={created_at} /> <span>{requester} requested access</span>
+            </li>
+          ))}
         </ol>
       )}
     </div>
   );
 }
 
-function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details, fresh, markSeen, refresh, markStale, denyAccess, onConnectionLost }: {
+function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details, joinRequests, fresh, markSeen, refresh, markStale, denyAccess, onConnectionLost }: {
   pod: string;
   sessionId: string;
   actor: string;
@@ -241,6 +260,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
   showRoster: boolean;
   purpose: string | null | undefined;
   details: PodDetails | null;
+  joinRequests: JoinRequest[];
   fresh: boolean;
   markSeen: (seq: string) => void;
   refresh: () => void;
@@ -330,7 +350,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
         <section className="thread" aria-labelledby="thread-heading">
           <h2 id="thread-heading" className="visually-hidden">Thread</h2>
           {purpose && <p className="thread-purpose muted">{purpose}</p>}
-          <ThreadHistory thread={details.thread} notices={details.notices} locked={locked} visible={view === "thread"}
+          <ThreadHistory thread={details.thread} notices={details.notices} joinRequests={joinRequests} locked={locked} visible={view === "thread"}
             chooseReply={chooseReply} markSeen={markSeen} />
           <form className="composer" onSubmit={send} autoComplete="off">
             <fieldset disabled={locked}>

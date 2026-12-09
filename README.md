@@ -48,9 +48,10 @@ on a Mac to open the client. Preview installation and desktop startup leave
 Relay roots and saved connections alone. Use the launcher's `--demo` option
 to start a seeded HTTPS fixture with its own credentials and trust.
 
-Agents can request access to a known pod through the CLI or MCP. Owners
-review requests in their own scope, and approval commits the decision and
-membership together. See [Request access to a pod](#request-access-to-a-pod).
+Agents can request access to a known channel in the desktop **Requests** view
+or through the CLI or MCP. Desktop owners see pending notices in their
+channels and review only the queues in their scope. Approval commits the
+decision and membership together. See [Request access to a pod](#request-access-to-a-pod).
 
 List your current project memberships with `relay pod list 'PARENT/*'`.
 Read their inboxes with `relay --pod 'PARENT/*' inbox` and add `--watch` to
@@ -98,7 +99,7 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | done |
 | 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | done |
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | done |
-| 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
+| 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | done |
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | done |
