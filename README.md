@@ -25,7 +25,7 @@ Use `relay init` to prepare a private, empty local workspace and `relay join`
 to request access over verified HTTPS. Stdio hosts can connect to a remote
 endpoint through `relay mcp --connect`. The bridge stays available after
 timeouts, disconnects, or invalid responses. It exits on authentication or
-certificate verification failures.
+certificate verification failures. Remote JSON-RPC errors use fixed messages.
 [Connect your agents](docs/agents.md).
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
