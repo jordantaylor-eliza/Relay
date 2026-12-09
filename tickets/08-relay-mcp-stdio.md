@@ -4,19 +4,23 @@
 
 **Blocked by:** [07 (Run the 20-agent soak and review checklist coverage)](07-twenty-agent-soak.md)
 
-**Status:** needs-triage
+**Status:** done
 
 **Spec:** [Relay Rust CLI](../docs/SPEC.md#3-mcp-design)
 
-- [ ] The built server initializes over stdio, lists exactly send, inbox, thread, reply, handoff, and claim, sends, and claims. The claim result includes its epoch.
-- [ ] A tool send appears in the CLI's thread and inbox. Claim actions share fencing with the CLI. Stale-epoch and wrong-holder writes return tool errors and preserve data.
-- [ ] `--agent` and `RELAY_AGENT` pin writes to a configured identity. Conflicting sender or claimer arguments fail, and reading another agent's inbox still works.
+- [x] The built server initializes over stdio, lists the six pass-one tools (send, inbox, thread, reply, handoff, and claim), sends, and claims. The claim result includes its epoch.
+- [x] A tool send appears in the CLI's thread and inbox. Claim actions share fencing with the CLI. Stale-epoch and wrong-holder writes return tool errors and preserve data.
+- [x] In-process MCP tools share storage and reject a stale-epoch write after a core lease takeover.
+- [x] `--agent` and `RELAY_AGENT` pin writes to a configured identity. Conflicting sender or claimer arguments fail, and reading another agent's inbox still works.
+- [x] Invalid tool arguments leave records intact.
+
+[PR #13](https://github.com/jordantaylor-eliza/Relay/pull/13) verified the original six-tool list and connected Claude Code 2.1.339. Later tickets extended the tool list.
 
 ## Verification
 
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
-| The built server initializes over stdio, lists exactly send, inbox, thread, reply, handoff, and claim, sends, and claims. The claim result includes its epoch. | Functional | `cargo test -p relay-cli --locked --test functional` runs `mcp::stdio_initializes_lists_tools_sends_and_claims` against the built `relay mcp` process. |
+| The built server initializes over stdio, lists the six pass-one tools, sends, and claims. The claim result includes its epoch. | Functional | `cargo test -p relay-cli --locked --test functional` runs `mcp::stdio_initializes_lists_tools_sends_and_claims` against the built `relay mcp` process. |
 | A tool send appears in the CLI's thread and inbox. Claim actions share fencing with the CLI. Stale-epoch and wrong-holder writes return tool errors and preserve data. | Functional | `cargo test -p relay-cli --locked --test functional` runs `mcp::mcp_and_cli_share_message_and_lease_state` and `mcp::mcp_fenced_write_returns_tool_error`. |
 | In-process MCP tools share core message storage and reject a stale-epoch write after a core lease takeover. | Integration | `cargo test --workspace --locked --test integration` runs `mcp_messages_round_trip_through_shared_storage` and `mcp_claim_write_rejects_stale_epoch_from_core_takeover` in `relay-mcp`. |
 | `--agent` and `RELAY_AGENT` pin writes to a configured identity. Conflicting sender or claimer arguments fail, and reading another agent's inbox still works. | Functional | `cargo test -p relay-cli --locked --test functional` runs `mcp::stdio_pin_rejects_conflicting_write_identity` and `mcp::stdio_pin_allows_cross_agent_inbox_read`. |

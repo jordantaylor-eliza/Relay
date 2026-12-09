@@ -4,13 +4,13 @@
 
 **Blocked by:** [03 (Implement local conditional storage)](03-relay-storage.md)
 
-**Status:** needs-triage
+**Status:** done
 
 **Spec:** [Relay Rust CLI](../docs/SPEC.md#5-native-rust-behaviour-checklist)
 
-- [ ] Send creates a thread log at seq 0, writes a separate inbox entry per recipient, and updates thread meta. Reads order log entries by sequence and inbox entries by time then sequence.
-- [ ] Racing appends produce contiguous unique sequences. Retrying the same send appends no duplicate and repairs any missing inbox or meta writes.
-- [ ] Reply resolves its parent and uses the same append path. Handoff requires a recipient and a stream and records the stream association.
+- [x] Send creates a thread log at seq 0, writes a separate inbox entry per recipient, and updates thread meta. Reads order log entries by sequence and inbox entries by time then sequence.
+- [x] Racing appends produce contiguous unique sequences. Retrying the same send appends no duplicate and repairs any missing inbox or meta writes.
+- [x] Reply resolves its parent and uses the same append path. Handoff requires a recipient and a stream and records the stream association.
 
 ## Verification
 
