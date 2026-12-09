@@ -502,7 +502,7 @@ fn http_pod_list_uses_bearer_actor() {
     );
 }
 
-// Also covers ticket 27 AC 2 through the scoped MCP listing.
+// Tickets 30 and 39, functional. Also covers ticket 27 AC 2 through scoped discovery.
 #[test]
 fn mcp_project_inbox_snapshots_reauthorize_and_redact() {
     let dir = tempdir().unwrap();
@@ -514,15 +514,30 @@ fn mcp_project_inbox_snapshots_reauthorize_and_redact() {
             &["pod", "grant", "bob"],
         );
     }
-    let send_entry = || {
+    let send_entry = |pod| {
         output(
-            at(root).args(["--agent", "alice", "--pod", "work/child"]),
+            at(root).args(["--agent", "alice", "--pod", pod]),
             &["send", "--to", "bob", "--body", "sensitive-text"],
         )
     };
-    let oldest = send_entry();
-    for _ in 0..100 {
-        send_entry();
+    let parent = json!({"pod":"work","entries":[{"message":send_entry("work")}]});
+    let mut oldest = None;
+    for seq in 0..=100 {
+        let message = send_entry("work/child");
+        let path = root.join(format!(
+            "pods/work/subpods/child/agents/bob/inbox/{}.json",
+            message["id"].as_str().unwrap()
+        ));
+        let mut entry: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        entry["message"]["timestamp"] = json!(match seq {
+            99 => "2024-01-01T00:00:00Z",
+            0 => "2026-01-01T00:00:00Z",
+            _ => "2025-01-01T00:00:00Z",
+        });
+        fs::write(&path, serde_json::to_vec(&entry).unwrap()).unwrap();
+        if seq == 99 {
+            oldest = Some(path);
+        }
     }
     let server = Server::start(root, &mapping(root), &[]);
     let client = client();
@@ -541,18 +556,17 @@ fn mcp_project_inbox_snapshots_reauthorize_and_redact() {
         json!([{"pod":"work","entries":[]},{"pod":"work/child","entries":[]}])
     );
     let bob = tool_output(snapshot(BOB));
-    assert_eq!(bob[0], json!({"pod":"work","entries":[]}));
+    assert_eq!(bob[0], parent);
     assert_eq!(bob[1]["pod"], "work/child");
     let entries = bob[1]["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 100);
-    assert_eq!(entries[0]["message"]["seq"], 1);
-    assert_eq!(entries[99]["message"]["seq"], 100);
-
-    let key = format!(
-        "pods/work/subpods/child/agents/bob/inbox/{}.json",
-        oldest["id"].as_str().unwrap()
+    assert!(
+        entries
+            .iter()
+            .map(|entry| entry["message"]["seq"].as_u64().unwrap())
+            .eq((1..99).chain([100, 0]))
     );
-    fs::write(root.join(key), br#"{"message":"sensitive-text"}"#).unwrap();
+
+    fs::write(oldest.unwrap(), br#"{"message":"sensitive-text"}"#).unwrap();
     let rejected = snapshot(BOB);
     assert_eq!(rejected["isError"], true);
     assert_eq!(
@@ -566,10 +580,7 @@ fn mcp_project_inbox_snapshots_reauthorize_and_redact() {
         at(root).args(["--agent", "alice", "--pod", "work/child"]),
         &["pod", "revoke", "bob"],
     );
-    assert_eq!(
-        tool_output(snapshot(BOB)),
-        json!([{"pod":"work","entries":[]}])
-    );
+    assert_eq!(tool_output(snapshot(BOB)), json!([parent]));
     assert!(server.stderr.try_recv().is_err());
 }
 

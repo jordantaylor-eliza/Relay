@@ -113,6 +113,18 @@ impl LocalDirStorage {
         Ok(LockedLocalDir {
             storage: self,
             _lock: lock,
+            writable: true,
+        })
+    }
+
+    /// Hold the root's shared lock across multiple reads. The view rejects writes.
+    pub fn lock_shared(&self) -> Result<LockedLocalDir<'_>, StorageError> {
+        let lock = self.lock_file()?;
+        lock.lock_shared()?;
+        Ok(LockedLocalDir {
+            storage: self,
+            _lock: lock,
+            writable: false,
         })
     }
 
@@ -282,13 +294,22 @@ impl Storage for LocalDirStorage {
     }
 }
 
-/// A local storage view that reuses a held exclusive root lock.
+/// A local storage view that reuses a held root lock.
 pub struct LockedLocalDir<'a> {
     storage: &'a LocalDirStorage,
     _lock: File,
+    writable: bool,
 }
 
 impl LockedLocalDir<'_> {
+    /// Check whether a regular object exists without reading its body.
+    pub fn exists(&self, key: &str) -> Result<bool, StorageError> {
+        let Some(path) = self.storage.object_path(&encode_key(key)?, false)? else {
+            return Ok(false);
+        };
+        regular_file_exists(&path)
+    }
+
     /// List the logical names of immediate subdirectories.
     pub fn list_directories(&self, directory: &str) -> Result<Vec<String>, StorageError> {
         self.storage
@@ -312,6 +333,9 @@ impl Storage for LockedLocalDir<'_> {
         body: &[u8],
         condition: PutCondition<'_>,
     ) -> Result<String, StorageError> {
+        if !self.writable {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "shared root lock").into());
+        }
         self.storage
             .write_object(key, &encode_key(key)?, body, condition)
     }

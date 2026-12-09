@@ -252,13 +252,8 @@ impl RelayMcp {
     )]
     async fn pod_inboxes(&self, args: JsonObject) -> CallToolResult {
         self.run(args, |relay, input: PodInboxesInput, pin| {
-            let mut inboxes =
-                relay.project_inboxes(&input.scope, pin.ok_or(CoreError::PodPinRequired)?)?;
-            for inbox in &mut inboxes {
-                let keep_from = inbox.entries.len().saturating_sub(100);
-                inbox.entries.drain(..keep_from);
-            }
-            Ok(inboxes)
+            let actor = pin.ok_or(CoreError::PodPinRequired)?;
+            Ok(relay.latest_project_inboxes(&input.scope, actor)?)
         })
         .await
     }

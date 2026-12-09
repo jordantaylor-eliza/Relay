@@ -11,7 +11,10 @@ pub use pods::{
     ProjectJoinResult, ProjectScope, WorkerState,
 };
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use relay_schema::{Identifier, InboxEntry, Message, MessageContent, ThreadMeta, ValidationError};
 use relay_storage::{GetResult, PutCondition, Storage, StorageError};
@@ -346,20 +349,40 @@ impl<S: Storage> Relay<S> {
 
     /// Read all visible entries for one recipient in timestamp, sequence, and UUID order.
     pub fn inbox(&self, agent: &Identifier) -> Result<Vec<InboxEntry>, Error> {
+        self.read_inbox(agent, None)
+    }
+
+    fn read_inbox(
+        &self,
+        agent: &Identifier,
+        limit: Option<usize>,
+    ) -> Result<Vec<InboxEntry>, Error> {
         self.check_pod_actor(agent)?;
         let directory = inbox_directory(agent);
+        let order = |entry: &InboxEntry| {
+            let message = &entry.message;
+            (message.timestamp, message.seq, message.id)
+        };
         let mut entries = Vec::new();
+        let mut tail = BTreeMap::new();
         for name in self.storage.list(&directory)? {
             let key = format!("{directory}/{name}");
             let entry: InboxEntry = self.require(&key)?;
             validate_inbox_entry(&entry, agent, &key)?;
             self.check_pod_inbox(&entry, &key)?;
-            entries.push(entry);
+            if let Some(limit) = limit {
+                tail.insert(order(&entry), entry);
+                if tail.len() > limit {
+                    tail.pop_first();
+                }
+            } else {
+                entries.push(entry);
+            }
         }
-        entries.sort_unstable_by_key(|entry| {
-            let message = &entry.message;
-            (message.timestamp, message.seq, message.id)
-        });
+        if limit.is_some() {
+            return Ok(tail.into_values().collect());
+        }
+        entries.sort_unstable_by_key(order);
         Ok(entries)
     }
 

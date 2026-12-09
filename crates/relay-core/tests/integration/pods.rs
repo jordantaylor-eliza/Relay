@@ -7,7 +7,7 @@ use std::{
 };
 
 use relay_core::WorkerState::{Active, Revoked};
-use relay_storage::Storage;
+use relay_storage::{PutCondition, Storage, StorageError};
 use serde_json::json;
 
 use super::{
@@ -114,6 +114,51 @@ fn pod_discovery_lists_current_memberships() {
     assert_eq!(list(&worker), empty);
 }
 
+// Ticket 39 AC 1, integration
+#[test]
+fn project_reads_share_root_lock_with_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, pod) = setup(dir.path(), &["worker"]);
+    let worker = id("worker");
+    let scope = "project/*".parse().unwrap();
+    let message = work(&relay, &pod, "owner", |relay| {
+        relay.send(relay.work_thread(None)?, request("owner", &["worker"]))
+    })
+    .unwrap();
+
+    let storage = LocalDirStorage::new(dir.path()).unwrap();
+    let reader = storage.lock_shared().unwrap();
+    assert!(matches!(
+        reader.put("probe.json", b"{}", PutCondition::IfNoneMatchStar),
+        Err(StorageError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied
+    ));
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .open(dir.path().join(".relay-lock"))
+        .unwrap();
+    thread::scope(|threads| {
+        let (done, completed) = mpsc::channel();
+        let (relay, scope, worker) = (&relay, &scope, &worker);
+        threads.spawn(move || {
+            let inboxes = relay.project_inboxes(scope, worker).unwrap();
+            let discovery = relay.list_pods_in_scope(worker, Some(scope)).unwrap();
+            let _ = done.send((inboxes, discovery));
+        });
+        let snapshot = completed.recv_timeout(Duration::from_secs(5));
+        let write_during_read = writer.try_lock();
+        drop(reader);
+        let (inboxes, discovery) = snapshot.expect("project reads blocked behind a shared reader");
+        assert!(matches!(
+            write_during_read,
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        assert_eq!(inboxes[0].entries[0].message, message);
+        assert_eq!(discovery.pods[0].head, Some(message.seq));
+    });
+    writer.try_lock().unwrap();
+}
+
+// Tickets 30 and 39, integration
 #[test]
 fn project_inboxes_read_only_current_memberships() {
     let dir = tempfile::tempdir().unwrap();
@@ -190,7 +235,7 @@ fn project_inboxes_read_only_current_memberships() {
     assert!(inboxes[0].entries.is_empty());
 }
 
-// Ticket 27 AC 2, integration
+// Tickets 27 and 39, integration
 #[test]
 fn pod_discovery_exposes_only_authorized_committed_heads() {
     let dir = tempfile::tempdir().unwrap();
@@ -205,15 +250,30 @@ fn pod_discovery_exposes_only_authorized_committed_heads() {
         json!({"actor":"worker", "pods":[{"id":"project", "role":"worker"}]})
     );
 
-    for seq in 0..2 {
+    let meta_path = dir.path().join("pods/project/threads/project/meta.json");
+    let send = || {
         work(&relay, &parent, "owner", |relay| {
             relay.send(relay.work_thread(None)?, request("owner", &["worker"]))
         })
-        .unwrap();
-        assert_eq!(list()["pods"][0]["head"], seq);
+        .unwrap()
+    };
+    send();
+    assert_eq!(list()["pods"][0]["head"], 0);
+    let stale_meta = fs::read(&meta_path).unwrap();
+    send();
+    assert_eq!(list()["pods"][0]["head"], 1);
+
+    let mut wrong_meta: serde_json::Value = serde_json::from_slice(&stale_meta).unwrap();
+    wrong_meta["lastSeq"] = json!(7);
+    for unusable_meta in [
+        stale_meta,
+        wrong_meta.to_string().into_bytes(),
+        b"{".to_vec(),
+    ] {
+        fs::write(&meta_path, unusable_meta).unwrap();
+        assert_eq!(list()["pods"][0]["head"], 1);
     }
-    // Discovery reads published slots even if fan-out or metadata publication was interrupted.
-    fs::remove_file(dir.path().join("pods/project/threads/project/meta.json")).unwrap();
+    fs::remove_file(&meta_path).unwrap();
     assert_eq!(list()["pods"][0]["head"], 1);
 
     // An inaccessible log must not even be listed.
