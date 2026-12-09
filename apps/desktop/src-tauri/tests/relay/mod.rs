@@ -1089,6 +1089,12 @@ pub use onboarding::{
 };
 
 #[tokio::test]
+#[ignore = "requires an unlocked macOS login Keychain and an ad-hoc test binary"]
+async fn relay_https_login_keychain_create_reconnect_rotate_and_remove() {
+    onboarding::relay_https_login_keychain_create_reconnect_rotate_and_remove().await;
+}
+
+#[tokio::test]
 async fn relay_https_bootstrap_creates_one_parent_and_resumes() {
     onboarding::relay_https_bootstrap_creates_one_parent_and_resumes().await;
 }

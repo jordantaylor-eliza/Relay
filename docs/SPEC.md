@@ -718,7 +718,11 @@ Requests. After approval, the operator provides the regular bearer separately.
   that differs from the endpoint's origin. The user owns the root and
   config directories (`0700`) and their private files (`0600`). Generate
   the owner bearer from at least 256 bits of OS CSPRNG output. Store it in
-  an app- and endpoint-scoped, this-device-only Keychain item.
+  an app- and endpoint-scoped, non-synchronizing Data Protection Keychain item
+  with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. If the protected
+  write returns `errSecMissingEntitlement (-34018)` on an unsigned or ad-hoc
+  build, use a local, non-synchronizing generic password with the login
+  Keychain's native app access controls.
 - Use TLS 1.3 and verify the endpoint name. For an app-managed endpoint,
   pin the self-signed leaf's SHA-512 SPKI digest in the app's rustls verifier
   and in each client's verifier. Check certificate validity dates and

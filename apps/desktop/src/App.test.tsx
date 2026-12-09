@@ -197,15 +197,31 @@ test("First-run choices preserve saved connections", async () => {
   expect(await screen.findByRole("button", { name: "#project" })).toBeTruthy();
 });
 
+// Ticket 35 AC 8, UI
+test("Unsigned build can create with its owner credential in the login Keychain", async () => {
+  ipc.mockResolvedValueOnce({ networks: [], ownerStore: "login" });
+  ipc.mockResolvedValueOnce(session);
+  render(<App />);
+  const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create a new workspace" });
+  expect(create.disabled).toBe(false);
+  fireEvent.click(create);
+  expect(screen.getByText("This unsigned build keeps the owner credential in the login Keychain on this Mac.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Parent pod name"), { target: { value: "project" } });
+  fireEvent.change(screen.getByLabelText("Purpose"), { target: { value: "First channel" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+  expect(ipc).toHaveBeenCalledWith("create_workspace", { name: "project", purpose: "First channel" });
+  expect(await screen.findByRole("button", { name: "#root/child" })).toBeTruthy();
+});
+
 // Ticket 35 AC 1 and 5, UI
-test.each(["first run", "abandoned setup", "failed owner save"])("Unsigned build can join after %s", async (scenario) => {
-  const fresh = { networks: [], createError: "workspaceSignature" };
+test.each(["first run", "abandoned setup", "failed owner save"])("Create stays disabled and Join works after %s when the owner Keychain is unavailable", async (scenario) => {
+  const fresh = { networks: [], createError: "ownerKeychain" };
   if (scenario === "abandoned setup") {
     ipc.mockResolvedValueOnce({ networks: [{ kind: "disconnected", name: "Local workspace", endpoint: "https://127.0.0.1:50443/mcp", workspaceReady: false }] });
     ipc.mockResolvedValueOnce(undefined).mockResolvedValueOnce(fresh);
   } else if (scenario === "failed owner save") {
     ipc.mockResolvedValueOnce({ networks: [] });
-    ipc.mockRejectedValueOnce("workspaceSignature").mockResolvedValueOnce(fresh);
+    ipc.mockRejectedValueOnce("ownerKeychain").mockResolvedValueOnce(fresh);
   } else {
     ipc.mockResolvedValueOnce(fresh);
     ipc.mockRejectedValueOnce("authentication");
@@ -224,7 +240,7 @@ test.each(["first run", "abandoned setup", "failed owner save"])("Unsigned build
   }
   const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create a new workspace" });
   expect(create.disabled).toBe(true);
-  expect(screen.getByText(/requires a signed Relay app/)).toBeTruthy();
+  expect(screen.getByText(/Could not access the owner credential in macOS Keychain/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Join an existing workspace" }));
   fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));

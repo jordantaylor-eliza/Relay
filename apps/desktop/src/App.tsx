@@ -27,6 +27,7 @@ export default function App() {
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [setupUnavailable, setSetupUnavailable] = useState(false);
   const [createError, setCreateError] = useState<string>();
+  const [ownerStore, setOwnerStore] = useState<ConnectionOverview["ownerStore"]>();
   const [agentStatus, setAgentStatus] = useState(false);
   const pin = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
@@ -79,6 +80,7 @@ export default function App() {
         if (!active) return;
         setNetworks(current.networks);
         setCreateError(current.createError);
+        setOwnerStore(current.ownerStore);
         selectNetwork((current.networks.find(({ kind }) => kind === "connected") ?? current.networks[0])?.endpoint ?? null);
       })
       .catch((failure: unknown) => {
@@ -103,6 +105,7 @@ export default function App() {
   async function reloadOverview() {
     const current = await invoke<ConnectionOverview>("connection_status");
     setCreateError(current.createError);
+    setOwnerStore(current.ownerStore);
     setNetworks((previous) => current.networks.map((network) => network.kind === "connected"
       ? previous.find((old) => old.kind === "connected" && old.sessionId === network.sessionId) ?? network
       : network));
@@ -240,6 +243,7 @@ export default function App() {
       {fresh && path === "create" && !createIssue && (
         <section className="panel" aria-labelledby="create-heading">
           <h2 id="create-heading">Create a new workspace</h2>
+          {ownerStore === "login" && <p className="field-note">This unsigned build keeps the owner credential in the login Keychain on this Mac.</p>}
           <form onSubmit={(event) => {
             event.preventDefault();
             const fields = new FormData(event.currentTarget);

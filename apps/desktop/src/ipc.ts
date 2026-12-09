@@ -6,7 +6,7 @@ export type ConnectionStatus = Profile & (
   | { kind: "connected"; listing: PodList; sessionId: string; setup?: AgentInstructions }
 );
 
-export type ConnectionOverview = { networks: ConnectionStatus[]; createError?: string };
+export type ConnectionOverview = { networks: ConnectionStatus[]; createError?: string; ownerStore?: "protected" | "login" };
 
 export type ConnectedNetwork = Extract<ConnectionStatus, { kind: "connected" }>;
 
@@ -71,9 +71,9 @@ export function errorMessage(error: unknown): string {
     case "invalidInvite": return "This pod invite is invalid or unavailable.";
     case "inviteRateLimited": return "Too many invite attempts. Try again in a minute.";
     case "invalidPin": return "Enter the 128-digit SHA-512 SPKI pin from the workspace owner.";
-    case "ownerKeychain": return "Could not access the device-only credential in macOS Keychain. Local workspace creation requires an app signed for Keychain access.";
+    case "ownerKeychain": return "Could not access the owner credential in macOS Keychain.";
     case "workspace": return "Could not open the local workspace or start its Relay server.";
-    case "workspaceSignature": return "Creating a workspace requires a signed Relay app with Data Protection Keychain access.";
+    case "workspaceSignature": return "Could not verify the Relay app bundle.";
     case "invalidWorkspace": return "Check the parent pod name, purpose, or agent ID.";
     case "workspaceExists": return "A workspace or saved connection already exists.";
     case "agentCredentialConflict": return "Use an unused agent ID and bearer.";

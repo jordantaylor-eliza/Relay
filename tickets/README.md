@@ -101,6 +101,8 @@ same endpoint and credential boundary as 33, so project and network
 work can proceed independently. Add invites in 37 after both clients
 support token-based onboarding. Ticket 37 also covers IPv6 /64 invite limits
 and retry guidance for redeemers.
+Ticket 35 includes the login Keychain fallback for unsigned and ad-hoc builds
+and tracks the provisioned-build smoke.
 
 ### Review follow-ups
 
