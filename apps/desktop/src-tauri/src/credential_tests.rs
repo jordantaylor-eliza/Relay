@@ -5,6 +5,7 @@ use zeroize::Zeroizing;
 use crate::{
     connections::{ConnectionStatus, Connections, Keychain, Profile, Token},
     credentials::resolve,
+    pin::Pin,
     transport::{ConnectionError, Endpoint},
 };
 
@@ -105,12 +106,18 @@ fn connection_profiles_isolate_and_migrate_keychain_items() {
     assert!(
         matches!(&profiles[..], [ConnectionStatus::Disconnected { profile, .. }] if profile.endpoint == different_path)
     );
+
+    let restored = Connections::new(FakeKeychain(HashMap::from([(
+        same.clone(),
+        (Some("Bad\ncomment".into()), Zeroizing::new(TOKEN.to_vec())),
+    )])));
+    restored.forget(&same).unwrap();
+    assert!(restored.status().unwrap().is_empty());
 }
 
 // Tickets 33 AC 1 and 35 AC 3, unit.
 #[test]
 fn connection_profiles_restore_only_their_own_pin() {
-    use crate::pin::Pin;
     let a = Endpoint::parse("https://relay.test/mcp").unwrap();
     let b = Endpoint::parse("https://other.test/mcp").unwrap();
     let pin = Pin::parse(&"ab".repeat(64)).unwrap();
@@ -125,4 +132,28 @@ fn connection_profiles_restore_only_their_own_pin() {
         pin.hex()
     );
     assert!(resolve(&keychain, &b, None, None).unwrap().1.is_none());
+}
+
+// Ticket 33, unit.
+#[tokio::test]
+async fn reconnect_requires_bearer_when_pin_changes() {
+    let endpoint = Endpoint::parse("https://relay.test/mcp").unwrap();
+    let new_pin = Pin::parse(&"cd".repeat(64)).unwrap();
+    for saved_pin in [None, Some(Pin::parse(&"ab".repeat(64)).unwrap())] {
+        let mut stored = Zeroizing::new(TOKEN.to_vec());
+        if let Some(pin) = saved_pin {
+            stored.extend_from_slice(pin.hex().as_bytes());
+        }
+        let connections = Connections::new(FakeKeychain(HashMap::from([(
+            endpoint.clone(),
+            (None, stored),
+        )])));
+
+        let result = connections
+            .connect(endpoint.clone(), None, None, Some(new_pin), |_, _, _| {
+                Err(ConnectionError::Protocol)
+            })
+            .await;
+        assert_eq!(result.err(), Some(ConnectionError::TokenRequired));
+    }
 }
