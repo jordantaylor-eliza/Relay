@@ -1,6 +1,13 @@
 # Publish automatic macOS previews
 
-**Status:** in-progress
+**Status:** open
+
+[PR #31](https://github.com/jordantaylor-eliza/Relay/pull/31) merged the publisher
+and verified the installer with fixtures and an authenticated download. Restore
+macOS Actions billing and rerun main CI to publish the first complete preview.
+The [only published preview](https://github.com/jordantaylor-eliza/Relay/releases/tag/v0.1.0-preview.1)
+uses the earlier asset names. Run and record the live install and upgrade smoke
+below once previews with the current names are available.
 
 ## What to build
 
@@ -18,8 +25,8 @@ checksum-verified installation of the universal CLI for repository readers.
 ## Acceptance
 
 - [ ] Successful main CI publishes a complete commit-specific unsigned DMG, universal CLI and installer; PRs never publish.
-- [ ] The installer uses private repository read access, pins a complete preview, verifies its binary, and protects existing files.
-- [ ] The README explains installation and matches the board.
+- [x] The installer uses private repository read access, pins a complete preview, verifies its binary, and protects existing files.
+- [x] The README explains installation and matches the board.
 - [ ] When a complete preview ships with `relay-macos-universal`, `relay-macos-universal.dmg`, and `install-preview.sh`, rerun the [ticket 34](34-bare-workspaces.md) live installer smoke and record the release tags and result.
 
 ## Verification

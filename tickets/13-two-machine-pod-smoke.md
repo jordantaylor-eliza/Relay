@@ -4,7 +4,11 @@
 
 **Blocked by:** [11 (Pod roles and work routing)](11-pod-roles.md)
 
-**Status:** ready-for-agent
+**Status:** open
+
+Run and record the **Two-machine pod smoke** below. The automated TLS and
+authorization tests in tickets [10](10-mcp-streamable-http.md) and
+[11](11-pod-roles.md) exercise those paths on one machine.
 
 **Spec:** [One Mac, then two machines](../docs/SPEC.md#one-mac-then-two-machines)
 

@@ -1,6 +1,6 @@
 # Add explicit update controls
 
-**Status:** in-progress
+**Status:** done
 
 ## What to build
 
@@ -17,9 +17,9 @@ an explicit update of the managed macOS preview CLI.
 
 ## Acceptance
 
-- [ ] Desktop Settings opens the fixed Releases page while connected or disconnected and reports failures.
-- [ ] `relay update` works without Relay storage, refuses unmanaged installations, and uses the embedded verified preview installer.
-- [ ] Current user guidance and the ticket board describe the update paths.
+- [x] Desktop Settings opens the fixed Releases page while connected or disconnected and reports failures.
+- [x] `relay update` works without Relay storage, refuses unmanaged installations, and uses the embedded verified preview installer.
+- [x] Current user guidance and the ticket board describe the update paths.
 
 ## Verification
 

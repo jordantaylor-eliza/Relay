@@ -4,11 +4,11 @@
 
 **Blocked by:** [17 (Desktop messaging and owner actions)](17-desktop-messaging-and-owner-actions.md)
 
-**Status:** in-progress
+**Status:** open
 
 **Spec:** [Build, distribution, and verification](../docs/SPEC.md#build-distribution-and-verification)
 
-- [ ] The macOS release job runs only on manual dispatch of `main` and fails before reading release secrets unless the original actor and triggering actor are both `jordantaylor-eliza`. Missing secrets fail the job before checkout.
+- [x] The macOS release job runs only on manual dispatch of `main` and fails before reading release secrets unless the original actor and triggering actor are both `jordantaylor-eliza`. Missing secrets fail the job before checkout.
 - [ ] The macOS desktop job builds the universal DMG without release credentials. The owner-only release workflow signs with the hardened runtime, notarizes, staples, and verifies the artifact before distribution. Confirm Apple Silicon and Intel slices, Gatekeeper acceptance and a valid staple.
 - [ ] The documented setup connects the installed release to a real HTTPS Relay server with distinct owner and worker tokens. The app shows the connected actor and their pods. Reopening the app uses the saved Keychain token. Forget removes that token and requires fresh setup.
 - [ ] A worker reads the thread, confirms Tasks is absent, sends a message, and replies. The owner sees the activity, steers a stream, grants and revokes worker membership, and the revoked worker loses access on refresh. Record a redacted result from the packaged WebView.
@@ -41,6 +41,13 @@ also built and verified both slices of its unsigned artifact.
 | Owner reads and writes | Pass. The owner saw both worker entries, posted a steer, granted a test observer, and confirmed the worker's lane revocation. The roster showed the observer as active and the worker as revoked. |
 | Worker loses access | Pass. The original worker token still opened the parent. After **Refresh**, the lane and its thread, inbox, and write controls were absent. |
 
-Ticket 18 remains in progress until the owner's first release run produces a
-verified Developer ID signed, notarized, and stapled DMG and the signed app
-passes the packaged smoke.
+The current release workflow must sign the bundled `Contents/MacOS/relay`
+with Developer ID Application, hardened runtime, and a timestamp before signing
+`Relay.app`. The [bundle hook](../scripts/bundle-desktop-relay.sh) signs the helper
+ad hoc, and the [release job](../.github/workflows/macos-release.yml) signs the
+app and DMG. Apple requires a Developer ID signature on each distributed
+executable. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+After the workflow change, the owner configures the six release secrets and
+dispatches from `main`. Verify both slices, Gatekeeper acceptance, and the
+notarization staple, then run **Packaged macOS smoke** on the signed DMG.

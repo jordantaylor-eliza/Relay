@@ -1,6 +1,6 @@
 # Remove the desktop Tasks view
 
-**Status:** in-progress
+**Status:** done
 
 ## What to build
 
@@ -17,9 +17,9 @@ roster, messaging, and agent CLI/MCP claim workflows.
 
 ## Acceptance
 
-- [ ] Desktop omits Tasks and no longer reads the inbox; other views and messaging remain usable.
-- [ ] CLI and MCP inbox and claims remain available to agents.
-- [ ] Current desktop guidance and README match the behavior and ticket board.
+- [x] Desktop omits Tasks and no longer reads the inbox; other views and messaging remain usable.
+- [x] CLI and MCP inbox and claims remain available to agents.
+- [x] Current desktop guidance and README match the behavior and ticket board.
 
 ## Verification
 

@@ -4,15 +4,19 @@
 
 **Blocked by:** [32 (Desktop IRC projects)](32-desktop-irc-projects.md)
 
-**Status:** in-progress
+**Status:** done-pending-smoke
+
+[PRs #56](https://github.com/jordantaylor-eliza/Relay/pull/56) and
+[#59](https://github.com/jordantaylor-eliza/Relay/pull/59) merged the profile and
+credential changes. Run the packaged [**Two Relay endpoints and Keychain smoke**](../apps/desktop/distribution.md#two-relay-endpoints-and-keychain-smoke).
 
 **Spec:** [Saved Relay networks](../docs/SPEC.md#saved-relay-networks)
 
 - [ ] Save one named profile per normalized verified HTTPS MCP endpoint and keep its token in its own endpoint-scoped Keychain item. Load an existing one-endpoint setup as the first profile using its saved credential. New or changed endpoints require their own token. Disconnect or forget one profile without changing another profile or credential.
-- [ ] Show networks as top-level groups, with projects beneath each authenticated connection. Display the server-supplied actor per connection and make the active network and channel clear. Use one active composer and scope channel history, unread state, drafts, and writes to the endpoint and its authenticated session. Duplicate actor and pod IDs on different networks remain independent.
-- [ ] The owner overview can show pending requests from authenticated networks, grouped by network, project, and channel. Label the exact network on every approval action. Each action uses that network's session and bulk approvals cover one project on one endpoint. Disconnected networks show their connection status without private queue data.
-- [ ] Keep separate authorization and polling per connected endpoint in the foreground. A late response, invalid credential, access loss, or reconnect cannot make another network reveal cached data or accept a write. Keep tokens in Rust after setup and out of all IPC responses and diagnostics. Retain verified TLS 1.3 with hybrid preference and the bundled WebView boundary.
-- [ ] Require a bearer when reconnecting with a new certificate pin. Skip malformed Keychain entries when listing profiles and allow forgetting an item by its normalized account even if its comment is invalid.
+- [x] Show networks as top-level groups, with projects beneath each authenticated connection. Display the server-supplied actor per connection and make the active network and channel clear. Use one active composer and scope channel history, unread state, drafts, and writes to the endpoint and its authenticated session. Duplicate actor and pod IDs on different networks remain independent.
+- [x] The owner overview can show pending requests from authenticated networks, grouped by network, project, and channel. Label the exact network on every approval action. Each action uses that network's session and bulk approvals cover one project on one endpoint. Disconnected networks show their connection status without private queue data.
+- [x] Keep separate authorization and polling per connected endpoint in the foreground. A late response, invalid credential, access loss, or reconnect cannot make another network reveal cached data or accept a write. Keep tokens in Rust after setup and out of all IPC responses and diagnostics. Retain verified TLS 1.3 with hybrid preference and the bundled WebView boundary.
+- [x] Require a bearer when reconnecting with a new certificate pin. Skip malformed Keychain entries when listing profiles and allow forgetting an item by its normalized account even if its comment is invalid.
 
 ## Verification
 

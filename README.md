@@ -48,14 +48,17 @@ macOS appearance by default and saves manual Dark or Light choices from Settings
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
 while the app is in the foreground and after an acknowledged write. The header
-shows whether polling is live, stale, or offline. Successful main-branch CI publishes an unsigned universal DMG and CLI preview
-for Apple Silicon and Intel. Settings opens the releases page for manual app
-updates, and `relay update` refreshes a managed preview CLI. The unsigned
-package passed the [single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
+shows whether polling is live, stale, or offline. Main-branch CI is configured
+to publish an unsigned universal DMG and CLI for Apple Silicon and Intel.
+The first preview with the current asset names is pending. Settings opens the
+releases page for manual app updates, and `relay update` refreshes a managed
+preview CLI. The unsigned package passed the
+[single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
 including Keychain restore and worker revocation. Signed builds require a
 manual dispatch on `main` by the repository owner. See the
 [desktop distribution guide](apps/desktop/distribution.md) for installation,
-updates, and release setup. The first signed run and smoke are pending.
+updates, and release setup. The release workflow still needs to sign the
+bundled Relay executable before the first signed run and smoke.
 On first run, join an existing workspace or create a private local workspace
 with the app-bundled Relay server. Relay prefers the Data Protection Keychain
 for the owner credential. Unsigned and ad-hoc previews use the local login
@@ -89,8 +92,10 @@ scrollback.
 The desktop groups channels by project and shows unread channel counts and
 authorized pending approvals. Press **Cmd+K** to switch channels. A parent
 owner can review and approve up to 100 requests at a time in **Requests**.
-Members of a parent channel can preview and request access to its immediate
-subpods with `/join PARENT/*`.
+In the desktop, members of a parent channel can preview and request access to
+its immediate subpods with `/join PARENT/*`. This is a desktop convenience.
+The server accepts a join request for any known pod, and the owner's approval
+decides access.
 
 List your current project memberships with `relay pod list 'PARENT/*'`.
 Read their inboxes with `relay --pod 'PARENT/*' inbox` and add `--watch` to
@@ -116,18 +121,18 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 10 | [Add Streamable HTTP to relay mcp](tickets/10-mcp-streamable-http.md) | done |
 | 11 | [Enforce pod roles and route work](tickets/11-pod-roles.md) | done |
 | 12 | [Add pod storage and local bootstrap](tickets/12-pod-storage.md) | done |
-| 13 | [Verify a pod across two machines](tickets/13-two-machine-pod-smoke.md) | ready |
+| 13 | [Verify a pod across two machines](tickets/13-two-machine-pod-smoke.md) | open |
 | 14 | [Expose authenticated pod discovery](tickets/14-authenticated-pod-discovery.md) | done |
 | 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | done |
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | done |
 | 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | done |
-| 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | in progress |
+| 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | open |
 | 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | done |
-| 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | in progress |
-| 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | in progress |
-| 22 | [Remove the desktop Tasks view](tickets/22-remove-desktop-tasks.md) | in progress |
-| 23 | [Add explicit update controls](tickets/23-explicit-update-controls.md) | in progress |
-| 24 | [Connect local and cloud agents to Relay on a Mac](tickets/24-connect-agents-on-macos.md) | in progress |
+| 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | superseded |
+| 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | open |
+| 22 | [Remove the desktop Tasks view](tickets/22-remove-desktop-tasks.md) | done |
+| 23 | [Add explicit update controls](tickets/23-explicit-update-controls.md) | done |
+| 24 | [Connect local and cloud agents to Relay on a Mac](tickets/24-connect-agents-on-macos.md) | done |
 
 [Ticket board and dependencies](tickets/README.md#board)
 
@@ -143,19 +148,14 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | done |
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | done |
-| 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | in progress |
+| 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | done-pending-smoke |
 
-### Planned workspace onboarding
-
-First-run setup will start empty, and the development launcher will require
-`--demo` to seed its fixture. On macOS, users will be able to create a local
-workspace or connect to an existing one and request a known pod. CLI setup
-uses the same pod approvals. Single-use invites follow token-based onboarding.
+### Workspace onboarding
 
 | # | Ticket | Status |
 | --- | --- | --- |
 | 34 | [Start Relay with an empty workspace](tickets/34-bare-workspaces.md) | done |
-| 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | in progress |
+| 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | done-pending-smoke |
 | 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | done |
 | 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | done |
 

@@ -4,13 +4,18 @@
 
 **Blocked by:** [17 (Desktop messaging and owner actions)](17-desktop-messaging-and-owner-actions.md)
 
-**Status:** in-progress
+**Status:** superseded
+
+[PR #30](https://github.com/jordantaylor-eliza/Relay/pull/30) recorded the original
+launcher smokes below. [Ticket 34](34-bare-workspaces.md) replaced that behavior
+with an opt-in Tauri dev demo and app-local trust. [Ticket 40](40-retired-dev-ca.md)
+covers warnings for the retired login Keychain CA.
 
 **Spec:** [Desktop client (Tauri)](../docs/SPEC.md#12-desktop-client-tauri)
 
-- [ ] One command from a clean macOS checkout starts a seeded HTTPS server and launches Tauri dev. `--packaged` builds and opens the unsigned app.
-- [ ] The owner can approve local certificate trust, copy the owner token without exposing either token in output, and connect as the owner or worker. The token mapping has mode `0600`.
-- [ ] A repeat launch reuses the demo state. `stop` stops the fixture listener. `clean` also removes the fixture and its CA trust with macOS authorization.
+- [x] One command from a clean macOS checkout starts a seeded HTTPS server and launches Tauri dev. `--packaged` builds and opens the unsigned app.
+- [x] The owner can approve local certificate trust, copy the owner token without exposing either token in output, and connect as the owner or worker. The token mapping has mode `0600`.
+- [x] A repeat launch reuses the demo state. `stop` stops the fixture listener. `clean` also removes the fixture and its CA trust with macOS authorization.
 
 ## Verification
 

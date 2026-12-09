@@ -4,13 +4,13 @@
 
 **Blocked by:** [01 (Create the Cargo workspace and Rust CI job)](01-cargo-workspace-and-rust-ci.md)
 
-**Status:** needs-triage
+**Status:** done
 
 **Spec:** [Relay Rust CLI](../docs/SPEC.md#4-schema-and-on-disk-format)
 
-- [ ] Valid examples for each in-scope message kind and record parse and round-trip, with a single lease object for inbox claim state.
-- [ ] A handoff missing its stream or recipients fails. Steer, status, and done fail without a stream.
-- [ ] Unknown fields fail validation.
+- [x] Valid examples for each in-scope message kind and record parse and round-trip, with a single lease object for inbox claim state.
+- [x] A handoff missing its stream or recipients fails. Steer, status, and done fail without a stream.
+- [x] Unknown fields fail validation.
 
 ## Verification
 

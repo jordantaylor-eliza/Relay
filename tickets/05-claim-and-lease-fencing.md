@@ -4,13 +4,13 @@
 
 **Blocked by:** [04 (Implement thread append and inbox fanout)](04-relay-core-append.md)
 
-**Status:** needs-triage
+**Status:** done
 
 **Spec:** [Relay Rust CLI](../docs/SPEC.md#5-native-rust-behaviour-checklist)
 
-- [ ] The first claim returns epoch 1. A foreign live holder is rejected, a repeated claim by the live holder is idempotent, and a claim race has one winner.
-- [ ] Renew extends expiry and keeps the epoch. Complete releases the lease. Takeover after expiry or release advances the epoch.
-- [ ] A write with the current epoch and holder succeeds. A stale epoch or wrong holder fails and preserves the protected object.
+- [x] The first claim returns epoch 1. A foreign live holder is rejected, a repeated claim by the live holder is idempotent, and a claim race has one winner.
+- [x] Renew extends expiry and keeps the epoch. Complete releases the lease. Takeover after expiry or release advances the epoch.
+- [x] A write with the current epoch and holder succeeds. A stale epoch or wrong holder fails and preserves the protected object.
 
 ## Verification
 

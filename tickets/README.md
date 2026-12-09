@@ -14,7 +14,7 @@ Tickets 34–37 cover [workspace onboarding](../docs/SPEC.md#workspace-onboardin
 
 - Start the stack on `main` after Jordan approves implementation. Base each PR on the preceding ticket's branch until that work merges.
 - Pick up tickets whose blockers are all `done`. Work in the stated stack order.
-- Use the status values `needs-triage`, `ready-for-agent`, `in-progress`, and `done`. Use `needs scoping` for future tickets with open scope.
+- Use `done` when all criteria pass, `done-pending-smoke` when only a packaged or signed-build smoke remains, `superseded` when a later ticket replaces the work, and `open` when work remains. Use `needs-triage`, `ready-for-agent`, or `in-progress` for intake and active work, and `needs scoping` for future tickets with open scope.
 - Use the next free number for a new ticket. Follow the What to build, Blocked by, Status, Spec, acceptance checkboxes, and Verification format.
 
 ## Definition of done
@@ -56,21 +56,18 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | done |
 | 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | done |
 | 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | done |
-| 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | ready-for-agent |
+| 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | open |
 | 14 | [Expose authenticated pod discovery](14-authenticated-pod-discovery.md) | Desktop | 11 | done |
 | 15 | [Connect the macOS app and list pods](15-desktop-secure-connection.md) | Desktop | 14 | done |
 | 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | done |
 | 17 | [Send messages and manage workers from the macOS app](17-desktop-messaging-and-owner-actions.md) | Desktop | 16 | done |
-| 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | in-progress |
+| 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | open |
 | 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | done |
-| 20 | [Run the desktop app against a local HTTPS demo](20-local-desktop-demo.md) | Desktop | 17 | in-progress |
-| 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) | Follow-up | 18 | in-progress |
-| 22 | [Remove the desktop Tasks view](22-remove-desktop-tasks.md) | Desktop | 17 | in-progress |
-| 23 | [Add explicit update controls](23-explicit-update-controls.md) | Follow-up | 21 | in-progress |
-| 24 | [Connect local and cloud agents to Relay on a Mac](24-connect-agents-on-macos.md) | Follow-up | 08, 10, 11 | in-progress |
-
-Ticket 18 stays in progress until the repository owner's first signed release
-run and packaged smoke pass.
+| 20 | [Run the desktop app against a local HTTPS demo](20-local-desktop-demo.md) | Desktop | 17 | superseded |
+| 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) | Follow-up | 18 | open |
+| 22 | [Remove the desktop Tasks view](22-remove-desktop-tasks.md) | Desktop | 17 | done |
+| 23 | [Add explicit update controls](23-explicit-update-controls.md) | Follow-up | 21 | done |
+| 24 | [Connect local and cloud agents to Relay on a Mac](24-connect-agents-on-macos.md) | Follow-up | 08, 10, 11 | done |
 
 ### Planned IRC and project work
 
@@ -84,14 +81,14 @@ run and packaged smoke pass.
 | 30 | [List and watch Relay projects with a parent scope](30-project-scope-reads.md) | Pods | 26 | done |
 | 31 | [List owner queues and approve a project's requests in bulk](31-project-approval-queue.md) | Pods | 26, 30 | done |
 | 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | done |
-| 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | in-progress |
+| 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | done-pending-smoke |
 
 ### Planned workspace onboarding
 
 | # | Ticket | Phase | Blocked by | Status |
 | --- | --- | --- | --- | --- |
 | 34 | [Start Relay with an empty workspace](34-bare-workspaces.md) | Onboarding | 15 | done |
-| 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) | Onboarding | 28, 34, 36 | in-progress |
+| 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) | Onboarding | 28, 34, 36 | done-pending-smoke |
 | 36 | [Initialize and join a workspace from the CLI](36-cli-workspace-onboarding.md) | Onboarding | 26, 34 | done |
 | 37 | [Redeem a single-use pod invite](37-workspace-invites.md) | Onboarding (later) | 35, 36 | done |
 
@@ -101,9 +98,6 @@ same endpoint and credential boundary as 33, so project and network
 work can proceed independently. Add invites in 37 after both clients
 support token-based onboarding. Ticket 37 also covers IPv6 /64 invite limits
 and retry guidance for redeemers.
-Ticket 35 includes the login Keychain fallback for unsigned and ad-hoc builds
-and migration to the Data Protection Keychain on signed builds. The
-provisioned-build smoke is pending.
 
 ### Review follow-ups
 
@@ -114,8 +108,7 @@ provisioned-build smoke is pending.
 | 40 | [Warn about retired desktop development CA trust](40-retired-dev-ca.md) | Follow-up | 34 | done |
 | 41 | [Release the desktop workspace lock after removal or drop](41-desktop-workspace-lock.md) | Follow-up | None | done |
 
-Ticket 21 tracks the live preview installer smoke for ticket 34.
-Ticket 33 remains in progress pending the packaged two-endpoint Keychain smoke.
+Ticket 21 tracks publication and the live preview installer smoke for ticket 34.
 
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)

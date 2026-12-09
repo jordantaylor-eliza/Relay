@@ -1,6 +1,10 @@
 # Connect local and cloud agents to Relay on a Mac
 
-**Status:** in-progress
+**Status:** done
+
+[PR #35](https://github.com/jordantaylor-eliza/Relay/pull/35) recorded the two-agent
+stdio smoke, client and cloud configuration reviews, and passing local macOS IPC
+and build checks.
 
 ## What to build
 
@@ -19,11 +23,11 @@ and remove cloud command distribution and Linux artifact jobs.
 
 ## Acceptance
 
-- [ ] Local agents can use the same root with distinct pinned identities.
+- [x] Local agents can use the same root with distinct pinned identities.
 - [x] The Mac setup documents the current Claude Code, Codex, Orca and T3 Code configuration formats.
 - [x] The cloud setup documents loopback HTTP, the Host header, a separate token per agent and the Grok Bot HTTPS form.
 - [x] Rust and desktop checks run on macOS only. The Linux artifact jobs are removed and the Ubuntu job publishes previews.
-- [ ] The desktop build and IPC allowlist match the removal of the Tasks view.
+- [x] The desktop build and IPC allowlist match the removal of the Tasks view.
 
 ## Verification
 
