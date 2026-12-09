@@ -11,7 +11,14 @@ the lease.
 
 ## Where we are
 
-Relay supports macOS. Linux and Windows are unsupported.
+The available preview runs on macOS. The next milestone is an
+[MCP-first hosted Relay on AWS](docs/adr/0001-hosted-mcp-first.md).
+Claude Code and a headless Orca bot will join one hosted pod from separate
+networks, exchange a leased handoff, and verify that cross-agent reads and
+revoked access fail. Hosted agents will connect over public HTTPS with
+no tunnel. The [hosted MVP tickets](tickets/README.md#hosted-mvp) include the
+Linux service build. Local-only workflows remain available and preview
+distribution stays unsigned.
 
 The Rust `relay` CLI supports threads, inboxes, handoffs, and leased claims.
 `relay mcp` serves tools over stdio or Streamable HTTP. Native HTTPS uses TLS 1.3
@@ -58,8 +65,8 @@ including Keychain restore and worker revocation. The repository owner's
 manual release on `main` signs the bundled `relay` helper and then the app
 with the same Developer ID and provisions the app's Data Protection Keychain
 access. The release checks the Apple Team ID format before checkout and requires
-at least 30 days before the embedded provisioning profile expires. The first
-signed run and smoke are pending.
+at least 30 days before the embedded provisioning profile expires. Signed
+release and onboarding smoke work is parked while previews stay unsigned.
 See the [desktop distribution guide](apps/desktop/distribution.md) for
 installation, updates, and release setup.
 On first run, join an existing workspace or create a private local workspace
@@ -174,6 +181,19 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 The live CLI installer smoke passed. The packaged app's fresh launch and saved
 connection upgrade check still need a disposable macOS login.
 [Preview release checklist](tickets/21-automatic-macos-previews.md#verification)
+
+### Hosted MVP
+
+| # | Ticket | Status |
+| --- | --- | --- |
+| 42 | [Build the Relay service on Linux](tickets/42-hosted-linux-build.md) | ready |
+| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](tickets/43-hosted-https-endpoint.md) | open |
+| 44 | [Sign in to hosted MCP with Cognito](tickets/44-hosted-cognito-sign-in.md) | open |
+| 45 | [Enroll a headless agent and request a pod join](tickets/45-hosted-bot-join-request.md) | open |
+| 46 | [Approve and revoke hosted pod membership as a human owner](tickets/46-hosted-owner-approval.md) | open |
+| 47 | [Exchange hosted pod messages and handoffs](tickets/47-hosted-pod-messaging.md) | open |
+| 48 | [Claim and complete hosted handoffs with lease fencing](tickets/48-hosted-lease-fencing.md) | open |
+| 49 | [Ship the Relay skill and prove hosted work across two networks](tickets/49-hosted-two-network-proof.md) | open |
 
 ## Install on macOS
 

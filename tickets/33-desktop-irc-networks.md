@@ -6,6 +6,8 @@
 
 **Status:** done-pending-smoke
 
+**Issue:** [#78](https://github.com/jordantaylor-eliza/Relay/issues/78)
+
 [PRs #56](https://github.com/jordantaylor-eliza/Relay/pull/56) and
 [#59](https://github.com/jordantaylor-eliza/Relay/pull/59) merged the profile and
 credential changes. Run the packaged [**Two Relay endpoints and Keychain smoke**](../apps/desktop/distribution.md#two-relay-endpoints-and-keychain-smoke).

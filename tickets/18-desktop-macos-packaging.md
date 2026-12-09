@@ -6,6 +6,8 @@
 
 **Status:** done-pending-smoke
 
+**Issue:** [#76](https://github.com/jordantaylor-eliza/Relay/issues/76)
+
 **Spec:** [Build, distribution, and verification](../docs/SPEC.md#build-distribution-and-verification)
 
 - [x] The macOS release job runs only on manual dispatch of `main` and fails before reading release secrets unless the original actor and triggering actor are both `jordantaylor-eliza`. Missing secrets or an `APPLE_TEAM_ID` that fails `^[A-Z0-9]{10}$` stop the job before checkout. Errors identify secrets by name only.
