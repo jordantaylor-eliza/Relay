@@ -252,7 +252,10 @@ impl Https {
         match response.status() {
             StatusCode::OK => {}
             StatusCode::FORBIDDEN => {
-                return Err(Failure::operation("pod invite is invalid or unavailable"));
+                return Err(Failure::operation(
+                    "pod invite is invalid or unavailable. A temporary limit may apply. \
+                     Retry after a minute before asking for a new invite.",
+                ));
             }
             StatusCode::TOO_MANY_REQUESTS => {
                 return Err(Failure::operation("pod invite redemption is rate limited"));

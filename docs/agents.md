@@ -196,9 +196,11 @@ relay join --invite project/child --endpoint "$endpoint" --spki-sha512 "$pin" \
   --id "$request_id" <"$invite_file"
 ```
 
-If you lose the response, retry with the same secret and request UUID before
-expiry. The owner reviews the resulting request as usual. After approval,
-the operator provides a regular bearer for connecting to the workspace.
+An "invalid or unavailable" result may mean you hit a temporary rate limit.
+Wait a minute and retry before asking for a new invite. If you retry, use the
+same secret and request UUID before expiry. The owner reviews the resulting
+request as usual. After approval, the operator provides a regular bearer for
+connecting to the workspace.
 When running behind a TLS reverse proxy, forward `POST /mcp/invite` to
 Relay over HTTPS. Set `--invite-trusted-proxy IP` only for a proxy whose
 socket IP is restricted to that proxy. Configure it to overwrite

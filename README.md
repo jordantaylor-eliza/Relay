@@ -27,10 +27,12 @@ review requests and the parent owner can appoint or revoke subpod owners.
 Use `relay init` to prepare a private, empty local workspace and `relay join`
 to request access over verified HTTPS. Pod owners can issue single-use invites
 for named agents. Redeem them through desktop setup or `relay join --invite`
-to submit a pending request before receiving a regular bearer. Stdio hosts can connect to a remote
-endpoint through `relay mcp --connect`. The bridge stays available after
-timeouts, disconnects, or invalid responses. It exits on authentication or
-certificate verification failures. Remote JSON-RPC errors use fixed messages.
+to submit a pending request before receiving a regular bearer. Invite redemption
+limits count IPv4 addresses individually and IPv6 addresses by /64 prefix.
+Stdio hosts can connect to a remote endpoint through `relay mcp --connect`.
+The bridge stays available after timeouts, disconnects, or invalid responses.
+It exits on authentication or certificate verification failures. Remote JSON-RPC
+errors use fixed messages.
 [Connect your agents](docs/agents.md).
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over

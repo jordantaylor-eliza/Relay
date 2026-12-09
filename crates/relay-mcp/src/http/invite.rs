@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -30,6 +30,10 @@ pub(super) struct SourceLimiter(HashMap<IpAddr, (Instant, u8)>);
 
 impl SourceLimiter {
     fn admit(&mut self, source: IpAddr, now: Instant) -> bool {
+        let source = match source.to_canonical() {
+            IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64))),
+            ipv4 => ipv4,
+        };
         if self.0.len() == MAX_SOURCES && !self.0.contains_key(&source) {
             self.0
                 .retain(|_, (start, _)| now.duration_since(*start) < SOURCE_WINDOW);
@@ -131,7 +135,7 @@ pub(super) async fn redeem(
     match state
         .sources
         .lock()
-        .map(|mut limiter| limiter.admit(source.to_canonical(), Instant::now()))
+        .map(|mut limiter| limiter.admit(source, Instant::now()))
     {
         Ok(true) => {}
         Ok(false) => {

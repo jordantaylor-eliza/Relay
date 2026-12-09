@@ -99,7 +99,8 @@ Start with 34. After 26, use 36 for CLI onboarding and shared local
 bootstrap. After 28 and 36, add desktop setup in 35. Ticket 35 uses the
 same endpoint and credential boundary as 33, so project and network
 work can proceed independently. Add invites in 37 after both clients
-support token-based onboarding.
+support token-based onboarding. Ticket 37 also covers IPv6 /64 invite limits
+and retry guidance for redeemers.
 
 ### Review follow-ups
 
