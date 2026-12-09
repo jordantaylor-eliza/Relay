@@ -233,7 +233,7 @@ impl RelayMcp {
     }
 
     #[tool(
-        description = "List the authenticated agent's current pods and subpods with their roles and purposes.",
+        description = "List the authenticated agent's current pods and subpods with roles, purposes, and committed message heads when present.",
         input_schema = schema_for_input::<PodListInput>().expect("pod_list has an object schema")
     )]
     async fn pod_list(&self, args: JsonObject) -> CallToolResult {

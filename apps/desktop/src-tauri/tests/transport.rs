@@ -210,6 +210,29 @@ fn fixture(request: Value) -> Response<Full<Bytes>> {
     }
 }
 
+// Ticket 27 AC 2, integration
+#[tokio::test]
+async fn discovery_head_crosses_ipc_as_a_lossless_decimal() {
+    let server = peer(&rustls::version::TLS13, false, |request| {
+        assert_eq!(
+            request["params"],
+            json!({"name":"pod_list", "arguments":{}})
+        );
+        let listing = json!({
+            "actor": "worker",
+            "pods": [{"id": "parent/child", "role": "worker", "head": u64::MAX}]
+        });
+        response(
+            &request,
+            json!({"content":[{"type":"text", "text": listing.to_string()}], "isError":false}),
+        )
+    })
+    .await;
+    let app = client(server.endpoint.clone(), Some(server.root.clone()));
+    let listing = serde_json::to_value(app.list_pods().await.unwrap()).unwrap();
+    assert_eq!(listing["pods"][0]["head"], "18446744073709551615");
+}
+
 // Ticket 15 AC 1, integration
 #[tokio::test]
 async fn relay_https_prefers_hybrid_and_allows_classical_fallback() {

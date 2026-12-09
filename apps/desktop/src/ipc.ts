@@ -1,13 +1,18 @@
 export type PodList = {
   actor: string;
-  pods: { id: string; role: "owner" | "worker"; purpose: string | null }[];
+  pods: { id: string; role: "owner" | "worker"; purpose: string | null; head?: string }[];
 };
 
 export type Roster = {
   id: string;
   owner: string;
   workers: { agent: string; state: "active" | "revoked" }[];
+  delegated_owners: string[];
 };
+
+export function activeWorkers(roster: Roster) {
+  return roster.workers.filter(({ state }) => state === "active").map(({ agent }) => agent);
+}
 
 type MessageContent = { body: string } & (
   | { type: "send" }

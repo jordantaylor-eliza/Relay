@@ -45,11 +45,19 @@ impl Serialize for ThreadCursor {
     }
 }
 
+pub(crate) fn message_head<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ThreadCursor>, D::Error> {
+    Option::<u64>::deserialize(deserializer).map(|head| head.map(ThreadCursor))
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Roster {
     pub id: PodId,
     pub owner: Identifier,
     pub workers: Vec<Worker>,
+    #[serde(default)]
+    pub delegated_owners: Vec<Identifier>,
 }
 
 #[derive(Deserialize, Serialize)]

@@ -190,6 +190,58 @@ fn project_inboxes_read_only_current_memberships() {
     assert!(inboxes[0].entries.is_empty());
 }
 
+// Ticket 27 AC 2, integration
+#[test]
+fn pod_discovery_exposes_only_authorized_committed_heads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, parent) = setup(dir.path(), &["worker"]);
+    let owner = id("owner");
+    let worker = id("worker");
+    let child = "project/frontend".parse().unwrap();
+    relay.create_pod(&child, &owner, None).unwrap();
+    let list = || serde_json::to_value(relay.list_pods(&worker).unwrap()).unwrap();
+    assert_eq!(
+        list(),
+        json!({"actor":"worker", "pods":[{"id":"project", "role":"worker"}]})
+    );
+
+    for seq in 0..2 {
+        work(&relay, &parent, "owner", |relay| {
+            relay.send(relay.work_thread(None)?, request("owner", &["worker"]))
+        })
+        .unwrap();
+        assert_eq!(list()["pods"][0]["head"], seq);
+    }
+    // Discovery reads published slots even if fan-out or metadata publication was interrupted.
+    fs::remove_file(dir.path().join("pods/project/threads/project/meta.json")).unwrap();
+    assert_eq!(list()["pods"][0]["head"], 1);
+
+    // An inaccessible log must not even be listed.
+    let private_thread = dir
+        .path()
+        .join("pods/project/subpods/frontend/threads/frontend");
+    fs::create_dir_all(&private_thread).unwrap();
+    fs::write(private_thread.join("log"), b"not a directory").unwrap();
+    assert_eq!(list()["pods"].as_array().unwrap().len(), 1);
+    fs::remove_file(private_thread.join("log")).unwrap();
+
+    relay
+        .set_pod_worker(&child, &owner, &worker, Active)
+        .unwrap();
+    // The head comes from the slot name. No other message data is loaded.
+    let log = private_thread.join("log");
+    fs::create_dir_all(&log).unwrap();
+    fs::write(log.join("18446744073709551615.json"), b"unread body").unwrap();
+    assert_eq!(
+        list()["pods"][1],
+        json!({"id":"project/frontend", "role":"worker", "head": u64::MAX})
+    );
+    relay
+        .set_pod_worker(&child, &owner, &worker, Revoked)
+        .unwrap();
+    assert_eq!(list()["pods"].as_array().unwrap().len(), 1);
+}
+
 // Ticket 14 AC 3, integration
 #[test]
 fn pod_discovery_handles_unpublished_and_invalid_records() {

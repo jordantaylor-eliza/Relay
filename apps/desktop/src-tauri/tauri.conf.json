@@ -15,7 +15,7 @@
         "label": "main",
         "title": "Relay",
         "create": false,
-        "width": 780,
+        "width": 960,
         "height": 640,
         "minWidth": 400,
         "minHeight": 440

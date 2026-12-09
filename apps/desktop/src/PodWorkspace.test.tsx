@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
 const endpoint = "https://relay.test/mcp";
 const child = "root/child";
-const childButton = "#child in root";
+const childButton = "#root/child";
 const other = "other";
 const purpose = "<iframe src='https://remote.test'>";
 const listing: PodList = {
@@ -54,6 +54,7 @@ function stub(overrides: CommandMocks = {}) {
     read_pod: (args?: InvokeArgs) => ({
       id: args && "pod" in args ? args.pod : null,
       owner: "owner-1",
+      delegated_owners: [],
       workers: [{ agent: "worker-1", state: "active" }, { agent: "former-worker", state: "revoked" }],
     }),
     read_thread: (args?: InvokeArgs) => args && "after" in args && args.after ? [] : [message],
@@ -104,10 +105,9 @@ describe("Pod thread and roster", () => {
     const container = await showApp();
     await click(childButton);
     expect(screen.getByRole("button", { name: childButton, pressed: true })).toBeTruthy();
-    await click("Roster");
     expect(region("Roster").getByText("owner-1")).toBeTruthy();
-    expect(region("Roster").getByText("worker-1 · active")).toBeTruthy();
-    expect(region("Roster").getByText("former-worker · revoked")).toBeTruthy();
+    expect(region("Roster").getByText("worker-1")).toBeTruthy();
+    expect(region("Roster").queryByText("former-worker")).toBeNull();
     await click(childButton);
     expect(region("Thread").getByText(message.content.body)).toBeTruthy();
     expect(region("Thread").getByText(purpose)).toBeTruthy();
@@ -118,8 +118,8 @@ describe("Pod thread and roster", () => {
       ["read_thread", { pod: child, after: message.seq }],
     ]);
     expect(region("Thread").getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      expect.stringContaining(`#${message.seq} · send`),
-      expect.stringContaining(`#${event.seq} · handoff · build-lane`),
+      expect.stringContaining(message.content.body),
+      expect.stringContaining("Handoff · build-lane"),
     ]);
     expect(container.querySelector("iframe, img")).toBeNull();
     await advance(5_000);
@@ -136,6 +136,7 @@ describe("Refresh and access changes", () => {
     await showApp();
     await click(childButton);
     fireEvent(window, new Event("blur"));
+    expect(screen.getByLabelText("Message").matches(":disabled")).toBe(true);
     await advance(30_000);
     expect(calls("list_pods")).toHaveLength(1);
     visibility.mockReturnValue("hidden");
@@ -145,6 +146,7 @@ describe("Refresh and access changes", () => {
     visibility.mockReturnValue("visible");
     await act(async () => { fireEvent(document, new Event("visibilitychange")); });
     expect(calls("read_thread")).toHaveLength(2);
+    expect(screen.getByLabelText("Message").matches(":disabled")).toBe(false);
     fireEvent(window, new Event("blur"));
     await act(async () => { fireEvent(window, new Event("focus")); });
     expect(calls("read_thread")).toHaveLength(3);
@@ -175,12 +177,18 @@ describe("Refresh and access changes", () => {
     expect(calls("list_pods")).toHaveLength(5);
   });
 
-  test("waits for the old poll, drops its response, and refreshes the latest selection", async () => {
+  // Ticket 27 AC 5, UI
+  test("IRC session and access changes", async () => {
     const delayed = deferredThread();
-    stub({ read_thread: (args) => args && "pod" in args && args.pod === child ? delayed.promise : [event] });
+    let revoked = false;
+    stub({
+      list_pods: () => revoked ? { ...listing, pods: listing.pods.slice(1) } : listing,
+      read_thread: (args) => args && "pod" in args && args.pod === child ? delayed.promise : [event],
+      send: () => { throw "unreachable"; },
+    });
     await showApp();
     await click(childButton);
-    await click(other);
+    await click("#other");
     await click("Refresh");
     await advance(30_000);
     expect(calls("list_pods")).toHaveLength(1);
@@ -189,6 +197,17 @@ describe("Refresh and access changes", () => {
     expect(screen.queryByText(message.content.body)).toBeNull();
     expect(calls("list_pods")).toHaveLength(2);
     expect(calls("read_thread").at(-1)).toEqual(["read_thread", { pod: other, after: undefined }]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "owner-1" }));
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Private draft" } });
+    await click("Send");
+    expect(screen.getByRole("button", { name: "Retry write" })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Retry write" }).disabled).toBe(true);
+    revoked = true;
+    await click("Refresh");
+    expect(screen.queryByRole("region", { name: "Roster" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Thread" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "#other" })).toBeNull();
   });
 
   test.each(["list", "selected read"])("clears a revoked selection reported by the %s", async (source) => {
@@ -197,7 +216,7 @@ describe("Refresh and access changes", () => {
       list_pods: () => revoked && source === "list" ? { ...listing, pods: listing.pods.slice(0, 1) } : listing,
       read_pod: () => {
         if (revoked && source === "selected read") throw "accessDenied";
-        return { id: child, owner: "owner-1", workers: [] };
+        return { id: child, owner: "owner-1", workers: [], delegated_owners: [] };
       },
     });
     await showApp();
@@ -210,7 +229,7 @@ describe("Refresh and access changes", () => {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
     expect(screen.queryByRole("button", { name: childButton })).toBeNull();
-    expect(screen.getByRole("button", { name: other })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "#other" })).toBeTruthy();
   });
 
   test("clears all views and stops refreshing when Relay rejects authentication", async () => {
@@ -330,7 +349,6 @@ describe("Steer and worker management", () => {
       sessionId: session.sessionId,
       input: { pod: child, id: expect.any(String), stream: "build", body: "Wait for tests" },
     } }]]);
-    await click("Roster");
     fireEvent.change(screen.getByLabelText("Worker agent ID"), { target: { value: "new-worker" } });
     await click("Grant access");
     expect(calls("grant_worker")).toEqual([["grant_worker", { request: {
@@ -374,7 +392,7 @@ describe("Draft recovery and scope changes", () => {
     await sendDraft();
 
     expect(screen.getByRole("alert", { name: "" }).textContent).not.toContain("Private draft");
-    const draft = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    const draft = screen.getByLabelText<HTMLInputElement>("Message");
     expect(draft.value).toBe("Private draft");
     expect(draft.matches(":disabled")).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Retry write" }).disabled).toBe(true);
@@ -383,7 +401,7 @@ describe("Draft recovery and scope changes", () => {
     await click("Retry write");
     expect(calls("send")).toHaveLength(2);
     expect(calls("send")[1]).toEqual(calls("send")[0]);
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("");
   });
 
   test("discards a pending draft when switching pods and when replacing credentials", async () => {
@@ -396,10 +414,10 @@ describe("Draft recovery and scope changes", () => {
     await sendDraft();
     expect(screen.getByRole("alert").textContent).not.toMatch(/Private draft|bearer token/);
     expect(screen.getByRole("button", { name: "Retry write" })).toBeTruthy();
-    await click(other);
+    await click("#other");
     await click(childButton);
     expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("");
 
     await sendDraft();
     await click("Settings");
@@ -407,7 +425,7 @@ describe("Draft recovery and scope changes", () => {
     await click(childButton);
     expect(region("Pods").getByText("worker-2")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("");
     expect(calls("send")).toHaveLength(2);
   });
   test("clears a revoked member's view immediately when Relay refuses a write", async () => {
@@ -436,12 +454,11 @@ describe("Desktop workspace navigation", () => {
       list_pods: () => pods,
     });
     await showApp();
-    expect(screen.getByRole("heading", { name: "relay.test" })).toBeTruthy();
     expect(screen.getByText("relay.test:443")).toBeTruthy();
 
     const group = within(screen.getByRole("list", { name: "root" }));
-    expect(group.getByRole("button", { name: childButton }).textContent).toContain("#child");
-    await click("root");
+    expect(group.getByRole("button", { name: childButton }).textContent).toContain(childButton);
+    await click("#root");
     expect(screen.getByRole("heading", { name: "#root" })).toBeTruthy();
     expect(screen.getByText("owner", { selector: ".identity-role" })).toBeTruthy();
     await click(childButton);
@@ -466,13 +483,13 @@ describe("Desktop workspace navigation", () => {
     expect(region("Activity").queryByText(message.content.body)).toBeNull();
     expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
     expect(calls("read_inbox")).toHaveLength(0);
-    await click("Roster");
+    await click(childButton);
     expect(region("Roster").getByText("owner-1")).toBeTruthy();
     await click("Settings");
     expect(screen.getByLabelText("Appearance")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Forget connection" })).toBeTruthy();
     await click(childButton);
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("draft");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("draft");
   });
 
   test("reports live polling, stale cached views, and an offline pod until refresh succeeds", async () => {
@@ -492,24 +509,162 @@ describe("Desktop workspace navigation", () => {
     await click("Refresh");
     expect(health()).toContain("stale");
     expect(region("Thread").getByText(message.content.body)).toBeTruthy();
-    await click(other);
+    await click("#other");
     expect(health()).toContain("offline");
     unreachable = false;
     await click("Refresh");
     expect(health()).toContain("live");
   });
 
-  test("uses Enter to submit and leaves Shift+Enter and IME composition to the textarea", async () => {
-    stub({ send: () => undefined });
+  // Ticket 27 AC 1, UI
+  test("Relay AI IRC shell and appearance", async () => {
+    stub({ send: () => undefined, open_update_page: () => undefined });
     await showApp();
     await click(childButton);
+    expect(screen.getByRole("heading", { name: "Relay" })).toBeTruthy();
+    expect(screen.getByText("AI IRC")).toBeTruthy();
+    await click("Toggle nick list");
+    expect(screen.queryByRole("region", { name: "Roster" })).toBeNull();
+    await click("Toggle nick list");
+    expect(region("Roster")).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: "owner-1" }));
     const draft = screen.getByLabelText("Message");
+    expect(draft.tagName).toBe("INPUT");
     fireEvent.change(draft, { target: { value: "Ready" } });
-    expect(fireEvent.keyDown(draft, { key: "Enter", shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(draft, { key: "Enter", shiftKey: true })).toBe(false);
     expect(fireEvent.keyDown(draft, { key: "Enter", isComposing: true })).toBe(true);
     expect(calls("send")).toHaveLength(0);
     await act(async () => { fireEvent.keyDown(draft, { key: "Enter" }); });
     expect(calls("send")).toHaveLength(1);
+    await click("Settings");
+    expect(screen.getByRole("option", { name: "System" })).toBeTruthy();
+    for (const value of ["light", "dark"]) {
+      fireEvent.change(screen.getByLabelText("Appearance"), { target: { value } });
+      expect(document.documentElement.dataset.theme).toBe(value);
+    }
+    await click("Download update");
+    expect(calls("open_update_page")).toHaveLength(1);
   });
+});
+
+// Ticket 27 AC 2, UI
+test("Channel groups and unread cursors", async () => {
+  const high = { ...event, id: "m3", seq: "18446744073709551613" };
+  const newer = { ...event, id: "m4", seq: "18446744073709551614" };
+  const parent = { id: "root", role: "owner", purpose: null } satisfies PodList["pods"][number];
+  let head = message.seq;
+  let showParent = false;
+  let allowed = true;
+  const discover = (): PodList => ({
+    ...listing,
+    pods: [listing.pods[0], ...(allowed ? [{ ...listing.pods[1], head }] : []), ...(showParent ? [parent] : [])],
+  });
+  stub({
+    connection_status: () => ({ ...session, listing: discover() }),
+    list_pods: discover,
+    read_thread: (args) => args && "after" in args && args.after ? [newer] : [message, high],
+  });
+  await showApp();
+  const channel = () => screen.getByRole("button", { name: childButton });
+  const marker = () => channel().getAttribute("aria-describedby");
+  expect(within(screen.getByRole("list", { name: "root" })).getByText("#root")).toBeTruthy();
+  expect(marker()).toBeNull();
+  head = high.seq;
+  showParent = true;
+  await advance(5_000);
+  expect(screen.getByRole("button", { name: "#root" })).toBeTruthy();
+  expect(marker()).toBe("unread-description");
+  expect(calls("read_pod")).toHaveLength(0);
+  expect(calls("read_thread")).toHaveLength(0);
+  await click(childButton);
+  expect(marker()).toBeNull();
+  const area = region("Thread").getByRole("region", { name: "Scrollback" });
+  Object.defineProperties(area, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
+  area.scrollTop = 10;
+  fireEvent.scroll(area);
+  head = newer.seq;
+  await advance(5_000);
+  expect(marker()).toBe("unread-description");
+  expect(area.scrollTop).toBe(10);
+  area.scrollTop = 200;
+  fireEvent.scroll(area);
+  expect(marker()).toBeNull();
+  await click("#other");
+  head = "18446744073709551615";
+  await click("Refresh");
+  expect(marker()).toBe("unread-description");
+  allowed = false;
+  await click("Refresh");
+  expect(screen.queryByRole("button", { name: childButton })).toBeNull();
+  allowed = true;
+  await click("Refresh");
+  expect(marker()).toBeNull();
+});
+
+// Ticket 27 AC 3, UI
+test("IRC scrollback and membership notices", async () => {
+  let workers = [{ agent: "worker-1", state: "active" }, { agent: "departing", state: "active" }];
+  let failed = false;
+  stub({
+    read_pod: () => {
+      if (failed) throw "unreachable";
+      return { id: child, owner: "owner-1", delegated_owners: [], workers };
+    },
+    read_thread: () => [message, event],
+  });
+  await showApp();
+  await click(childButton);
+  const history = screen.getByRole("region", { name: "Scrollback" });
+  const scrollback = within(history);
+  expect(scrollback.getByText(message.content.body)).toBeTruthy();
+  expect(scrollback.getAllByText("owner-1")).toHaveLength(2);
+  const time = history.querySelector("time");
+  expect(time?.getAttribute("datetime")).toBe(message.timestamp);
+  const local = new Date(message.timestamp);
+  expect(time?.textContent).toBe([local.getHours(), local.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":"));
+  expect(scrollback.queryByText("departing joined")).toBeNull();
+  Object.defineProperties(history, { scrollHeight: { value: 300 }, clientHeight: { value: 100 } });
+  history.scrollTop = 30;
+  fireEvent.scroll(history);
+  workers = [workers[0], { agent: "arriving", state: "active" }];
+  failed = true;
+  await click("Refresh");
+  expect(scrollback.queryByText("departing parted")).toBeNull();
+  failed = false;
+  await click("Refresh");
+  await click("Refresh");
+  expect(history.scrollTop).toBe(30);
+  expect(scrollback.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    expect.stringContaining(message.content.body),
+    expect.stringContaining("Handoff · build-lane"),
+    expect.stringContaining("arriving joined"),
+    expect.stringContaining("departing parted"),
+  ]);
+});
+
+// Ticket 27 AC 4, UI
+test("IRC nick modes and pod actions", async () => {
+  const send = vi.fn();
+  stub({
+    send,
+    read_pod: () => ({
+      id: child, owner: "owner-1", delegated_owners: ["delegate"],
+      workers: [{ agent: "worker-1", state: "active" }, { agent: "revoked", state: "revoked" }],
+    }),
+  });
+  await showApp();
+  await click(childButton);
+  expect(region("Roster").getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "~owner-1Parent owner", "@delegateDelegated owner", "+worker-1Worker",
+  ]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "delegate" }));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Ready" } });
+  await click("Send");
+  expect(send).toHaveBeenCalledWith({ request: {
+    sessionId: session.sessionId, input: { pod: child, id: expect.any(String), to: ["delegate"], body: "Ready" },
+  } });
+  expect(screen.getByRole("button", { name: `Reply to #${message.seq}` })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Steer a stream" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
+  expect(calls("read_inbox")).toHaveLength(0);
 });

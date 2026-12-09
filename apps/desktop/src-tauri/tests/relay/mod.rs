@@ -168,13 +168,35 @@ async fn relay_mcp_handshake_checks_tools_and_reads_actor() {
     );
 }
 
-// Ticket 16 ACs 1–3, integration through the real CLI and Relay HTTPS server.
+// Tickets 16 ACs 1–3 and 27 AC 4, integration through the CLI and Relay HTTPS server.
 #[tokio::test]
 async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     const ID: &str = "08e7e094-1c1a-4b96-a7c5-211927c9d68d";
+    let join = Uuid::new_v4().to_string();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
     create_pods(&root).await;
+    run(
+        &root,
+        "delegate",
+        &["--pod", CHILD, "pod", "join", "request", "--id", &join],
+    )
+    .await;
+    run(
+        &root,
+        "owner",
+        &[
+            "--pod",
+            CHILD,
+            "pod",
+            "join",
+            "approve",
+            &join,
+            "--role",
+            "subpod_owner",
+        ],
+    )
+    .await;
     for args in [
         &["--pod", "project", "pod", "grant", "worker-1"][..],
         &["--pod", CHILD, "pod", "grant", "worker-2"],
@@ -217,11 +239,14 @@ async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     app.initialize().await.unwrap();
     let child = PodId::try_from(CHILD.to_owned()).unwrap();
 
+    let listing = serde_json::to_value(app.list_pods().await.unwrap()).unwrap();
+    assert_eq!(listing["pods"][0]["head"], "0");
+    assert_eq!(listing["pods"][1]["head"], "1");
     let roster = serde_json::to_value(app.read_pod(&child).await.unwrap()).unwrap();
     assert_eq!(
         roster,
         json!({
-            "id": CHILD, "owner": "owner",
+            "id": CHILD, "owner": "owner", "delegated_owners": ["delegate"],
             "workers": [{"agent": "worker-1", "state": "active"}, {"agent": "worker-2", "state": "active"}]
         })
     );
@@ -233,6 +258,14 @@ async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     let after: ThreadCursor = serde_json::from_value(thread[0]["seq"].clone()).unwrap();
     let delta = serde_json::to_value(app.read_thread(&child, Some(after)).await.unwrap()).unwrap();
     assert_eq!(delta, json!([thread[1]]));
+    app.send(SendMessage {
+        pod: child.clone(),
+        id: Uuid::new_v4(),
+        to: vec!["delegate".parse().unwrap()],
+        body: "Review the frontend rollout".into(),
+    })
+    .await
+    .unwrap();
 
     run(
         &root,
@@ -251,7 +284,7 @@ async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     let remaining = serde_json::to_value(app.list_pods().await.unwrap()).unwrap();
     assert_eq!(
         remaining["pods"],
-        json!([{"id": "project", "role": "worker", "purpose": null}])
+        json!([{"id": "project", "role": "worker", "purpose": null, "head": "0"}])
     );
 }
 

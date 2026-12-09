@@ -26,8 +26,10 @@ CLI, local MCP stdio, or public HTTPS for cloud agents.
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS, saves its token in macOS Keychain, and lists the connected
-agent's accessible pods and subpods as channels. Select a channel to read its
-thread and roster or follow recent stream events in Activity. The app follows
+agent's accessible pods and subpods as IRC channels. Discovery marks new
+messages unread without loading inactive scrollback. The selected channel shows
+timestamped messages, membership notices, and a collapsible nick list. Activity
+shows recent stream events. The app follows
 macOS appearance by default and saves manual Dark or Light choices from Settings.
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
@@ -90,7 +92,7 @@ recent entries per accessible pod. [Projects and parent scopes](docs/SPEC.md#pro
 | --- | --- | --- |
 | 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | done |
 | 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | done |
-| 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | ready |
+| 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | done |
 | 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |

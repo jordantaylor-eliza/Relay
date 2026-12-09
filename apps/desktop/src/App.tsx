@@ -176,7 +176,7 @@ export default function App() {
   return (
     <main className="setup">
       <header className="app-header">
-        <h1>Relay</h1>
+        <div className="brand"><h1>Relay</h1><p className="tagline">AI IRC</p></div>
         <p className="connection-state" role="status">{pending ?? "Disconnected"}</p>
       </header>
       {settings}

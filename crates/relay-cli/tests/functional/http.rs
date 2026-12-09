@@ -501,6 +501,7 @@ fn http_pod_list_uses_bearer_actor() {
     );
 }
 
+// Also covers ticket 27 AC 2 through the scoped MCP listing.
 #[test]
 fn mcp_project_inbox_snapshots_reauthorize_and_redact() {
     let dir = tempdir().unwrap();
@@ -525,6 +526,13 @@ fn mcp_project_inbox_snapshots_reauthorize_and_redact() {
     let server = Server::start(root, &mapping(root), &[]);
     let client = client();
     let args = json!({"scope":"work/*"});
+    for listing_args in [json!({}), args.clone()] {
+        let listing = tool_output(call(&client, &server.url, BOB, "pod_list", listing_args));
+        assert_eq!(
+            listing["pods"][1],
+            json!({"id":"work/child","role":"worker","head":100})
+        );
+    }
     let snapshot = |token| call(&client, &server.url, token, "pod_inboxes", args.clone());
     let alice = tool_output(snapshot(ALICE));
     assert_eq!(
