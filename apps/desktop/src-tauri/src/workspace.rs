@@ -78,13 +78,22 @@ pub struct AgentSetup {
     pub expires: i64,
 }
 
+struct WorkspaceLock(File);
+
+impl Drop for WorkspaceLock {
+    fn drop(&mut self) {
+        // A child between fork and exec can still hold a copy of this descriptor.
+        let _ = self.0.unlock();
+    }
+}
+
 /// One app-owned workspace. Holding the private lock prevents two app instances from
 /// starting or changing the same workspace concurrently.
 pub struct Workspace {
     data: PathBuf,
     binary: PathBuf,
-    lock: Option<File>,
     child: Option<Child>,
+    lock: Option<WorkspaceLock>,
 }
 
 impl Workspace {
@@ -92,8 +101,8 @@ impl Workspace {
         Self {
             data,
             binary,
-            lock: None,
             child: None,
+            lock: None,
         }
     }
 
@@ -153,7 +162,7 @@ impl Workspace {
                 .map_err(|_| FAILED)?;
             check_private(&file, false).map_err(|_| FAILED)?;
             file.try_lock().map_err(|_| FAILED)?;
-            self.lock = Some(file);
+            self.lock = Some(WorkspaceLock(file));
         }
         Ok(())
     }

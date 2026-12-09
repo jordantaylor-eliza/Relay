@@ -1,4 +1,7 @@
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::{
+    fd::AsRawFd,
+    unix::fs::{MetadataExt, PermissionsExt},
+};
 
 use rcgen::KeyPair;
 use relay_desktop::{
@@ -149,6 +152,44 @@ pub async fn relay_https_failed_owner_save_allows_connect_and_remove() {
     let remote = client.connect_as(TOKEN);
     remote.initialize().await.unwrap();
     assert_eq!(remote.list_pods().await.unwrap().actor.as_str(), "worker-1");
+}
+
+#[tokio::test]
+async fn workspace_releases_lock_before_forked_child_exits() {
+    for remove in [false, true] {
+        let (dir, mut original) = workspace();
+        create(&mut original).await;
+        let (reader, writer) = std::io::pipe().unwrap();
+        let (read_fd, write_fd) = (reader.as_raw_fd(), writer.as_raw_fd());
+        // SAFETY: The child only makes async-signal-safe calls and exits without running Rust destructors.
+        let pid = unsafe {
+            let pid = libc::fork();
+            if pid == 0 {
+                libc::close(write_fd);
+                let mut byte = 0_u8;
+                libc::read(read_fd, (&mut byte as *mut u8).cast(), 1);
+                libc::_exit(0);
+            }
+            pid
+        };
+        assert!(pid > 0, "fork failed: {}", std::io::Error::last_os_error());
+
+        let mut replacement = Workspace::new(dir.path().join("app"), relay_binary());
+        let blocked = replacement.remove().await;
+        let released = if remove {
+            original.remove().await
+        } else {
+            drop(original);
+            Ok(())
+        };
+        let reacquired = replacement.remove().await;
+        drop(writer);
+        // SAFETY: pid is the positive PID of the child we just released via the pipe.
+        assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) }, pid);
+        assert!(matches!(blocked, Err(ConnectionError::Workspace)));
+        released.unwrap();
+        assert!(reacquired.is_ok(), "remove={remove}: {reacquired:?}");
+    }
 }
 
 // Ticket 35 AC 2, integration
