@@ -9,6 +9,7 @@ Tickets 30–33 cover [project scopes](../docs/SPEC.md#projects-and-parent-scope
 [owner queues](../docs/SPEC.md#project-approval-queues), and
 [saved networks](../docs/SPEC.md#saved-relay-networks).
 Tickets 34–37 cover [workspace onboarding](../docs/SPEC.md#workspace-onboarding).
+Tickets 42–49 cover the [hosted MCP milestone](../docs/adr/0001-hosted-mcp-first.md#first-milestone).
 
 ## How to use
 
@@ -26,8 +27,11 @@ behavior.
 
 ## Verification
 
-The full `rust` CI suite and the desktop job run on macOS. Linux and Windows
-are unsupported. The Ubuntu preview publisher uploads the macOS artifacts.
+The full `rust` CI suite and the desktop job run on macOS. The Ubuntu
+preview publisher uploads the macOS artifacts. Ticket 42 adds a Linux build
+and Streamable HTTP smoke for the hosted service.
+Hosted integration tests exercise a DynamoDB-compatible test instance.
+The pilot's named live checks cover real DynamoDB transaction behavior.
 
 For every acceptance checkbox, add a matching row in the ticket's Verification section. Tag the row with its test layer or layers and name the CI command and exact test or named suite that proves the criterion. Use `—` for criteria verified only by a build or review and name the job, step, or manual check. The test names are planned until the corresponding PR adds them. Update a ticket if the test names change. Check a box after its verification passes, including CI for automated checks, and mark the ticket done once every box is checked.
 
@@ -70,7 +74,8 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 24 | [Connect local and cloud agents to Relay on a Mac](24-connect-agents-on-macos.md) | Follow-up | 08, 10, 11 | done |
 
 Ticket 18's release preflight and profile expiration checks passed locally.
-The first signed release and packaged smoke are pending.
+The first signed release and signed packaged smoke are parked while
+previews stay unsigned.
 
 ### Planned IRC and project work
 
@@ -113,6 +118,22 @@ and retry guidance for redeemers.
 
 Ticket 21 tracks publication and the live preview installer smoke for ticket 34.
 
+### Hosted MVP
+
+| # | Ticket | Phase | Blocked by | Status | Size |
+| --- | --- | --- | --- | --- | --- |
+| 42 | [Build the Relay service on Linux](42-hosted-linux-build.md) | Hosted MVP | None | ready-for-agent | S |
+| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](43-hosted-https-endpoint.md) | Hosted MVP | 42 | open | M |
+| 44 | [Sign in to hosted MCP with Cognito](44-hosted-cognito-sign-in.md) | Hosted MVP | 43 | open | L |
+| 45 | [Enroll a headless agent and request a pod join](45-hosted-bot-join-request.md) | Hosted MVP | 44 | open | M |
+| 46 | [Approve and revoke hosted pod membership as a human owner](46-hosted-owner-approval.md) | Hosted MVP | 45 | open | M |
+| 47 | [Exchange hosted pod messages and handoffs](47-hosted-pod-messaging.md) | Hosted MVP | 46 | open | M |
+| 48 | [Claim and complete hosted handoffs with lease fencing](48-hosted-lease-fencing.md) | Hosted MVP | 47 | open | M |
+| 49 | [Ship the Relay skill and prove hosted work across two networks](49-hosted-two-network-proof.md) | Hosted MVP | 48 | open | M |
+
+Ticket 49 closes the milestone with the live two-network proof. Ticket 13
+tracks the earlier native HTTPS setup as a separate local-mode smoke.
+
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
 11 → 14 → 15 → 16 → 17 → 18
@@ -130,6 +151,7 @@ Ticket 21 tracks publication and the live preview installer smoke for ticket 34.
 36 → 38
 30 → 39
 34 → 40
+42 → 43 → 44 → 45 → 46 → 47 → 48 → 49
 ```
 
 Ticket 01 is the first implementation PR. The [archived P2P pods board](../docs/archive/p2p-pods/tickets/README.md) retains the previous tickets.
