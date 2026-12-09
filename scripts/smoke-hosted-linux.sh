@@ -38,7 +38,7 @@ fi
 
 endpoint="https://$(sudo podman port "$container" 8443/tcp)/mcp"
 post() {
-  printf 'Authorization: Bearer %s\n' "$token" | curl --fail --silent --show-error \
+  printf 'Authorization: Bearer %s\n' "$token" | curl --disable --fail --silent --show-error \
     --noproxy '*' --cacert "$fixture/cert.pem" --max-time 5 --header @- \
     -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
     -H 'MCP-Protocol-Version: 2025-11-25' --data-binary "$1" "$endpoint" "${@:2}"

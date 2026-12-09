@@ -11,14 +11,15 @@ the lease.
 
 ## Where we are
 
-The available preview runs on macOS. The next milestone is an
+The unsigned preview and desktop app run on macOS. The next milestone is an
 [MCP-first hosted Relay on AWS](docs/adr/0001-hosted-mcp-first.md).
 Claude Code and a headless Orca bot will join one hosted pod from separate
 networks, exchange a leased handoff, and verify that cross-agent reads and
 revoked access fail. Hosted agents will connect over public HTTPS with
-no tunnel. The [hosted MVP tickets](tickets/README.md#hosted-mvp) include the
-Linux service build. Local-only workflows remain available and preview
-distribution stays unsigned.
+no tunnel. Ubuntu CI builds the Linux amd64 MCP service as an unsigned OCI
+image and checks that it serves tools over HTTPS with a read-only root
+filesystem and no Linux capabilities. Local workflows are available.
+[Hosted MVP tickets](tickets/README.md#hosted-mvp)
 
 The Rust `relay` CLI supports threads, inboxes, handoffs, and leased claims.
 `relay mcp` serves tools over stdio or Streamable HTTP. Native HTTPS uses TLS 1.3
@@ -186,7 +187,7 @@ connection upgrade check still need a disposable macOS login.
 
 | # | Ticket | Status |
 | --- | --- | --- |
-| 42 | [Build the Relay service on Linux](tickets/42-hosted-linux-build.md) | ready |
+| 42 | [Build the Relay service on Linux](tickets/42-hosted-linux-build.md) | done |
 | 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](tickets/43-hosted-https-endpoint.md) | open |
 | 44 | [Sign in to hosted MCP with Cognito](tickets/44-hosted-cognito-sign-in.md) | open |
 | 45 | [Enroll a headless agent and request a pod join](tickets/45-hosted-bot-join-request.md) | open |

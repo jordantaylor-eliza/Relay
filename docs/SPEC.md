@@ -87,7 +87,8 @@ The Rust schema owns the JSON contract. The scaffold's [Zod schemas](https://git
 ## 5. Native Rust behaviour checklist
 
 The cached `rust` job runs Format, Check, Clippy, and all three test layers
-on `macos-latest`. Relay supports macOS. Linux and Windows are unsupported.
+on `macos-latest`. The desktop app supports only macOS. The hosted MCP service
+also builds and runs on Linux amd64. [Linux service build](../tickets/42-hosted-linux-build.md)
 
 | Layer | Placement and scope | CI command |
 | --- | --- | --- |
