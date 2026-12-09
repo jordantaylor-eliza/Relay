@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -30,6 +30,10 @@ pub(super) struct SourceLimiter(HashMap<IpAddr, (Instant, u8)>);
 
 impl SourceLimiter {
     fn admit(&mut self, source: IpAddr, now: Instant) -> bool {
+        let source = match source.to_canonical() {
+            IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64))),
+            ipv4 => ipv4,
+        };
         if self.0.len() == MAX_SOURCES && !self.0.contains_key(&source) {
             self.0
                 .retain(|_, (start, _)| now.duration_since(*start) < SOURCE_WINDOW);
@@ -131,7 +135,7 @@ pub(super) async fn redeem(
     match state
         .sources
         .lock()
-        .map(|mut limiter| limiter.admit(source.to_canonical(), Instant::now()))
+        .map(|mut limiter| limiter.admit(source, Instant::now()))
     {
         Ok(true) => {}
         Ok(false) => {
@@ -182,6 +186,22 @@ fn host_matches(host: &Authority, allowed: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invite_source_limiter_shares_ipv6_prefix_budget() {
+        let mut limiter = SourceLimiter::default();
+        let now = Instant::now();
+        let first = "2001:db8:0:1::a".parse().unwrap();
+        let second = "2001:db8:0:1:ffff::b".parse().unwrap();
+        let other = "2001:db8:0:2::a".parse().unwrap();
+        for _ in 1..SOURCE_ATTEMPTS {
+            assert!(limiter.admit(first, now));
+        }
+        assert!(limiter.admit(second, now));
+        assert!(!limiter.admit(second, now));
+        assert!(limiter.admit(other, now));
+        assert!(limiter.admit(second, now + SOURCE_WINDOW));
+    }
 
     #[test]
     fn invite_source_limiter_keeps_its_state_bounded() {

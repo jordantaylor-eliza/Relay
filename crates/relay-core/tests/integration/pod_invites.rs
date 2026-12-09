@@ -28,6 +28,31 @@ fn pod(relay: &Relay<LocalDirStorage>, name: &str) -> PodId {
 }
 
 #[test]
+fn pod_invite_ipv6_prefix_budget_counts_persisted_attempts() {
+    let root = tempfile::tempdir().unwrap();
+    let now = UtcDateTime::now();
+    let relay = Relay::with_clock(LocalDirStorage::new(root.path()).unwrap(), move || now);
+    let pod = pod(&relay, "project");
+    let invite = relay
+        .issue_pod_invite(&pod, &id("owner"), &id("worker"))
+        .unwrap();
+    let request = Uuid::new_v4();
+    let first = "2001:db8:0:1::a";
+    let second = "2001:db8:0:1:ffff::b".parse().unwrap();
+    let other = "2001:db8:0:2::a".parse().unwrap();
+    fs::write(
+        root.path().join("pods/project/invite-attempts.json"),
+        serde_json::to_vec(&[(now.unix_timestamp_nanos(), first); 9]).unwrap(),
+    )
+    .unwrap();
+
+    let redeem = |source| relay.redeem_pod_invite(&pod, source, &invite.secret, request);
+    let join = redeem(first.parse().unwrap()).unwrap();
+    assert!(matches!(redeem(second), Err(Error::PodInviteInvalid)));
+    assert_eq!(redeem(other).unwrap(), join);
+}
+
+#[test]
 fn pod_invites_require_current_owner_and_store_only_digest() {
     let root = tempfile::tempdir().unwrap();
     let relay = open(root.path());

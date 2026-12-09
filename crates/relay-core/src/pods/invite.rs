@@ -1,4 +1,7 @@
-use std::{collections::HashSet, net::IpAddr};
+use std::{
+    collections::HashSet,
+    net::{IpAddr, Ipv6Addr},
+};
 
 use data_encoding::HEXLOWER;
 use relay_schema::Identifier;
@@ -214,10 +217,14 @@ struct InviteLimiter(Vec<(i128, IpAddr)>);
 
 impl InviteLimiter {
     fn admit(&mut self, source: IpAddr, now: i128) -> bool {
+        let source_key = |source: IpAddr| match source.to_canonical() {
+            IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64))),
+            ipv4 => ipv4,
+        };
+        let source = source_key(source);
         self.0.retain(|(at, _)| *at > now - WINDOW_NS);
-        if self.0.len() >= MAX_POD_ATTEMPTS
-            || self.0.iter().filter(|(_, ip)| *ip == source).count() >= MAX_SOURCE_ATTEMPTS
-        {
+        let from_source = self.0.iter().filter(|(_, ip)| source_key(*ip) == source);
+        if self.0.len() >= MAX_POD_ATTEMPTS || from_source.count() >= MAX_SOURCE_ATTEMPTS {
             return false;
         }
         self.0.push((now, source));
@@ -246,7 +253,7 @@ fn admit_attempt(
         }
         _ => return Err(invalid()),
     };
-    if !limiter.admit(source.to_canonical(), now) {
+    if !limiter.admit(source, now) {
         return Err(Error::PodInviteInvalid);
     }
     let bytes = serde_json::to_vec(&limiter).map_err(|_| invalid())?;
