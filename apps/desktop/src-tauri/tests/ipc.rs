@@ -254,6 +254,7 @@ fn production_ipc_is_main_webview_only() {
         "approve_project",
         "project_join_targets",
         "request_project_join",
+        "redeem_invite",
     ] {
         for (webview, url) in [(&other, bundled), (&main, remote)] {
             let error = invoke(webview, url, command).expect_err("IPC denied");

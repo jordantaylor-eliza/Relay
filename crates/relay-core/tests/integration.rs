@@ -24,6 +24,9 @@ mod pods;
 #[path = "integration/pod_joins.rs"]
 mod pod_joins;
 
+#[path = "integration/pod_invites.rs"]
+mod pod_invites;
+
 // Ticket 12 AC 3 and AC 6, integration
 #[test]
 fn pod_storage_isolates_scopes() {

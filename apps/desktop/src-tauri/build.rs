@@ -27,6 +27,7 @@ fn main() {
             "revoke_worker",
             "list_join_requests",
             "write_join_request",
+            "redeem_invite",
         ]),
     ))
     .expect("build Relay desktop");

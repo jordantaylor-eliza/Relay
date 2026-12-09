@@ -11,6 +11,7 @@ use std::{
 };
 
 use data_encoding::HEXLOWER;
+use rcgen::PublicKeyData;
 use rustls::{
     ClientConfig, ClientConnection, NamedGroup, ProtocolVersion, RootCertStore, StreamOwned,
 };
@@ -428,6 +429,8 @@ fn http_initializes_lists_tools_sends_and_claims() {
             "inbox",
             "pod_grant",
             "pod_inboxes",
+            "pod_invite_issue",
+            "pod_invite_revoke",
             "pod_join_approve",
             "pod_join_approve_project",
             "pod_join_deny",
@@ -1034,5 +1037,385 @@ fn project_owner_queue_cli_and_mcp_use_authenticated_owner() {
             json!({"view": "owner_pending", "scope": "other/*"})
         )),
         json!({"requests": [], "project_counts": {}, "next": null})
+    );
+}
+
+fn invite_pods(root: &Path) {
+    for pod in ["work", "work/child", "other"] {
+        output(&mut at(root), &["--agent", "alice", "pod", "create", pod]);
+    }
+}
+
+fn issue_invite(root: &Path, pod: &str, agent: &str) -> Value {
+    output(
+        &mut at(root),
+        &[
+            "--agent", "alice", "--pod", pod, "pod", "invite", "issue", agent,
+        ],
+    )
+}
+
+fn tls_post(
+    server: &Server,
+    roots: &RootCertStore,
+    path: &str,
+    headers: &str,
+    body: &Value,
+) -> BufReader<StreamOwned<ClientConnection, TcpStream>> {
+    let mut tls = connect_tls(server, roots.clone(), &[&rustls::version::TLS13]);
+    let body = body.to_string();
+    write!(tls, "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}", body.len()).unwrap();
+    BufReader::new(tls)
+}
+
+fn tls_response(mut socket: impl BufRead) -> (u16, String) {
+    let mut line = String::new();
+    socket.read_line(&mut line).unwrap();
+    let status = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let mut length = 0;
+    loop {
+        line.clear();
+        assert_ne!(socket.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    let mut bytes = vec![0; length];
+    socket.read_exact(&mut bytes).unwrap();
+    (status, String::from_utf8(bytes).unwrap())
+}
+
+fn redemption(pod: &str, id: &str, secret: &Value) -> Value {
+    json!({"pod": pod, "id": id, "secret": secret})
+}
+
+#[test]
+fn invite_redemption_rejects_actor_overrides_and_secret_leaks() {
+    let root = tempdir().unwrap();
+    let root = root.path();
+    invite_pods(root);
+    let issued = issue_invite(root, "work/child", "bob");
+    let secret = issued["secret"].as_str().unwrap();
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let pin = digest_bytes(&cert.signing_key.subject_public_key_info());
+    let server = start_with_certificate(root, &cert, "127.0.0.1");
+    let url = format!("https://localhost:{}/mcp", server.addr.port());
+    let mut roots = RootCertStore::empty();
+    roots.add(cert.cert.der().clone()).unwrap();
+    let attempt = redemption("work/child", ID, &issued["secret"]);
+    for field in ["actor", "agent", "requester", "token", "method"] {
+        let mut overridden = attempt.clone();
+        overridden[field] = json!("alice");
+        let (status, body) =
+            tls_response(tls_post(&server, &roots, "/mcp/invite", "", &overridden));
+        assert_eq!(status, 403);
+        assert!(!body.contains(secret));
+    }
+    let too_large =
+        json!({"pod":"work/child","id":ID,"secret":format!("{secret}{}", "x".repeat(1024))});
+    assert_eq!(
+        tls_response(tls_post(&server, &roots, "/mcp/invite", "", &too_large)).0,
+        403
+    );
+    let via_url = format!("/mcp/invite?secret={secret}");
+    assert_eq!(
+        tls_response(tls_post(&server, &roots, &via_url, "", &attempt)).0,
+        403
+    );
+    let plain = Server::start(root, &root.join("tokens"), &[]);
+    let response = client()
+        .run(
+            Request::post(format!("{}/invite", plain.url))
+                .body(attempt.to_string())
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let args = [
+        "join",
+        "--invite",
+        "--endpoint",
+        &url,
+        "--id",
+        ID,
+        "--spki-sha512",
+        &pin,
+        "work/child",
+    ];
+    let mut wrong_host = args;
+    let wrong_url = format!("https://127.0.0.1:{}/mcp", server.addr.port());
+    wrong_host[3] = &wrong_url;
+    let override_actor = [&["--agent", "alice"][..], &args[..]].concat();
+    for attempt in [&wrong_host[..], &override_actor[..]] {
+        let result = super::relay()
+            .args(attempt)
+            .write_stdin(secret.to_owned())
+            .assert()
+            .failure()
+            .stdout("");
+        assert!(!String::from_utf8_lossy(&result.get_output().stderr).contains(secret));
+    }
+    let result = super::relay()
+        .args(args)
+        .arg(secret)
+        .assert()
+        .failure()
+        .stdout("");
+    assert!(!String::from_utf8_lossy(&result.get_output().stderr).contains(secret));
+    let result = super::relay()
+        .args(args)
+        .arg("--json")
+        .write_stdin(format!("{secret}\n"))
+        .assert()
+        .success()
+        .stderr("");
+    let stdout = &result.get_output().stdout;
+    assert!(!String::from_utf8_lossy(stdout).contains(secret));
+    let join: Value = serde_json::from_slice(stdout).unwrap();
+    assert_eq!(join["requester"], "bob");
+    assert_eq!(join["pod"], "work/child");
+    assert_eq!(join["state"]["status"], "pending");
+    assert!(matches!(
+        server.stderr.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+}
+
+fn digest_bytes(bytes: &[u8]) -> String {
+    HEXLOWER.encode(&Sha512::digest(bytes))
+}
+
+#[test]
+fn invite_redemption_rate_limits_by_source_and_pod() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    invite_pods(root);
+    let work_invite = issue_invite(root, "work", "bob");
+    let other_invite = issue_invite(root, "other", "bob");
+    let unknown = json!(format!("relay-invite-{}", "0".repeat(64)));
+    let (server, roots) = native_tls(root);
+    let status = |server: &Server, forwarded: &str, body: &Value| {
+        tls_response(tls_post(server, &roots, "/mcp/invite", forwarded, body)).0
+    };
+    let invalid = redemption("work", ID, &unknown);
+    let valid = redemption("work", ID, &work_invite["secret"]);
+    for tick in 1..=10 {
+        let forwarded = format!("X-Forwarded-For: 192.0.2.{tick}\r\n");
+        assert_eq!(status(&server, &forwarded, &invalid), 403);
+    }
+    assert_eq!(
+        status(&server, "X-Forwarded-For: 192.0.2.11\r\n", &valid),
+        403
+    );
+    drop(server);
+
+    let server = Server::start(
+        root,
+        &root.join("tokens"),
+        &[
+            "--tls-cert",
+            root.join("cert.pem").to_str().unwrap(),
+            "--tls-key",
+            root.join("key.pem").to_str().unwrap(),
+            "--invite-trusted-proxy",
+            "127.0.0.1",
+        ],
+    );
+    // The earlier direct attempts still occupy ten slots after restart.
+    for last in 1..=5 {
+        let forwarded = format!("X-Forwarded-For: 192.0.2.{last}\r\n");
+        for _ in 0..10 {
+            assert_eq!(status(&server, &forwarded, &invalid), 403);
+        }
+        assert_eq!(status(&server, &forwarded, &valid), 403);
+    }
+    let forwarded = "X-Forwarded-For: 192.0.2.6\r\n";
+    assert_eq!(status(&server, forwarded, &valid), 403);
+    assert_eq!(
+        status(
+            &server,
+            forwarded,
+            &redemption("other", ID, &other_invite["secret"])
+        ),
+        200
+    );
+}
+
+#[test]
+fn invite_redemption_rate_limit_does_not_disclose_pod_existence() {
+    let dir = tempdir().unwrap();
+    invite_pods(dir.path());
+    let (server, roots) = native_tls(dir.path());
+    let unknown = json!(format!("relay-invite-{}", "0".repeat(64)));
+    for pair in 0..31 {
+        let expected = if pair < 30 { 403 } else { 429 };
+        for pod in ["work/child", "work/missing"] {
+            let (status, _) = tls_response(tls_post(
+                &server,
+                &roots,
+                "/mcp/invite",
+                "",
+                &redemption(pod, ID, &unknown),
+            ));
+            assert_eq!(status, expected);
+        }
+    }
+}
+
+#[test]
+fn invite_redemption_errors_are_uniform() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    invite_pods(root);
+    let live = issue_invite(root, "work/child", "bob");
+    let revoked = issue_invite(root, "work/child", "carol");
+    let expired = issue_invite(root, "work/child", "dave");
+    output(
+        &mut at(root),
+        &[
+            "--agent",
+            "alice",
+            "--pod",
+            "work/child",
+            "pod",
+            "invite",
+            "revoke",
+            revoked["id"].as_str().unwrap(),
+        ],
+    );
+    let path = root.join("pods/work/subpods/child/pod.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["invites"][digest(expired["secret"].as_str().unwrap())]["expires_at"] =
+        json!("2000-01-01T00:00:00Z");
+    fs::write(path, record.to_string()).unwrap();
+    let (server, roots) = native_tls(root);
+    let redeem = |body| tls_response(tls_post(&server, &roots, "/mcp/invite", "", &body));
+    let forged =
+        json!({"pod":"work/child","id": ID,"secret":live["secret"],"agent":"someone-else"});
+    let unknown = json!(format!("relay-invite-{}", "0".repeat(64)));
+    for attempt in [
+        redemption("work/child", ID, &unknown),
+        redemption("work/child", ID, &expired["secret"]),
+        redemption("work/child", ID, &revoked["secret"]),
+        redemption("other", ID, &live["secret"]),
+        redemption("missing", ID, &live["secret"]),
+        forged,
+    ] {
+        assert_eq!(
+            redeem(attempt),
+            (403, "pod invite is invalid or unavailable".into())
+        );
+    }
+    assert_eq!(redeem(redemption("work/child", ID, &live["secret"])).0, 200);
+    assert_eq!(
+        redeem(redemption("work/child", super::SECOND_ID, &live["secret"])),
+        (403, "pod invite is invalid or unavailable".into())
+    );
+}
+
+#[test]
+fn invite_redemption_retries_dropped_response_with_original_id() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    invite_pods(root);
+    let invite = issue_invite(root, "work/child", "bob");
+    let (server, roots) = native_tls(root);
+    let body = redemption("work/child", ID, &invite["secret"]);
+    let mut first = tls_post(&server, &roots, "/mcp/invite", "", &body);
+    let mut status_line = String::new();
+    first.read_line(&mut status_line).unwrap();
+    assert!(status_line.starts_with("HTTP/1.1 200 "));
+    drop(first);
+    let history = output(&mut at(root), &["--agent", "bob", "pod", "join", "list"]);
+    let replay = tls_response(tls_post(&server, &roots, "/mcp/invite", "", &body));
+    assert_eq!(replay.0, 200);
+    assert_eq!(
+        json!([serde_json::from_str::<Value>(&replay.1).unwrap()]),
+        history["requests"]
+    );
+    assert_eq!(history["requests"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn invite_cannot_authenticate_or_grant_pod_access() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    invite_pods(root);
+    let (server, roots) = native_tls(root);
+    let mcp = |token, tool, args| {
+        let headers = format!(
+            "Authorization: Bearer {token}\r\nAccept: {ACCEPT}\r\nMCP-Protocol-Version: {MCP_PROTOCOL}\r\n"
+        );
+        tls_response(tls_post(
+            &server,
+            &roots,
+            "/mcp",
+            &headers,
+            &mcp_message("tools/call", json!({"name":tool,"arguments":args})),
+        ))
+    };
+    let args = json!({"pod":"work/child","agent":"bob"});
+    let unauthorized = mcp(BOB, "pod_invite_issue", args.clone());
+    assert_eq!(
+        serde_json::from_str::<Value>(&unauthorized.1).unwrap()["result"]["isError"],
+        true
+    );
+    let issued = mcp(ALICE, "pod_invite_issue", args);
+    let result = serde_json::from_str::<Value>(&issued.1).unwrap();
+    let invite = tool_output(result["result"].clone());
+    let body = redemption("work/child", ID, &invite["secret"]);
+    assert_eq!(
+        tls_response(tls_post(&server, &roots, "/mcp/invite", "", &body)).0,
+        200
+    );
+    assert_eq!(
+        mcp(invite["secret"].as_str().unwrap(), "pod_list", json!({})).0,
+        401
+    );
+    let pods = mcp(BOB, "pod_list", json!({}));
+    assert_eq!(
+        tool_output(serde_json::from_str::<Value>(&pods.1).unwrap()["result"].clone())["pods"],
+        json!([])
+    );
+    let pending = output(
+        &mut at(root),
+        &[
+            "--agent",
+            "alice",
+            "--pod",
+            "work/child",
+            "pod",
+            "join",
+            "list",
+        ],
+    );
+    assert_eq!(pending["requests"][0]["state"]["status"], "pending");
+    output(
+        &mut at(root),
+        &[
+            "--agent",
+            "alice",
+            "--pod",
+            "work/child",
+            "pod",
+            "join",
+            "approve",
+            ID,
+        ],
+    );
+    let pods = mcp(BOB, "pod_list", json!({}));
+    assert_eq!(
+        tool_output(serde_json::from_str::<Value>(&pods.1).unwrap()["result"].clone())["pods"][0]["id"],
+        "work/child"
+    );
+    assert_eq!(
+        mcp(invite["secret"].as_str().unwrap(), "pod_list", json!({})).0,
+        401
     );
 }

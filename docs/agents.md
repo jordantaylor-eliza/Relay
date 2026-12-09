@@ -169,6 +169,41 @@ The bearer file must be a user-owned regular file with mode `0600`.
 relay mcp --connect "$endpoint" --spki-sha512 "$pin" --bearer-file "$bearer_file"
 ```
 
+## Join with a single-use invite
+
+Use a native Relay HTTPS listener for invites. A current pod owner can issue
+an invite for one named agent with their trusted local pin.
+
+```sh
+relay --pod project/child pod invite issue build-agent
+relay --pod project/child pod invite revoke "$invite_id"
+```
+
+The issue command prints the secret and its public revocation UUID. Keep
+the output private. The same operations are available to authenticated owners
+through the MCP tools `pod_invite_issue` and `pod_invite_revoke`. Share
+the verified MCP HTTPS URL, the full pod ID, the secret, and the SPKI pin
+if the endpoint uses one. Relay treats pod IDs as public identifiers. The
+invite expires after 24 hours. Revocation applies only to outstanding
+invites. To refuse access after redemption, deny the pending request.
+
+On the desktop, choose **Join an existing workspace** and **Use an invite**.
+For the CLI, put the secret in a private file and redirect stdin.
+
+```sh
+request_id="$(uuidgen)"
+relay join --invite project/child --endpoint "$endpoint" --spki-sha512 "$pin" \
+  --id "$request_id" <"$invite_file"
+```
+
+If you lose the response, retry with the same secret and request UUID before
+expiry. The owner reviews the resulting request as usual. After approval,
+the operator provides a regular bearer for connecting to the workspace.
+When running behind a TLS reverse proxy, forward `POST /mcp/invite` to
+Relay over HTTPS. Set `--invite-trusted-proxy IP` only for a proxy whose
+socket IP is restricted to that proxy. Configure it to overwrite
+`X-Forwarded-For` with one client IP and omit request bodies from its logs.
+
 ## Cloud agents over HTTPS
 
 Run Relay and `cloudflared` on the Mac and keep the Mac awake and online.

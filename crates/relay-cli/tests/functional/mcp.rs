@@ -181,6 +181,8 @@ fn stdio_initializes_lists_tools_sends_and_claims() {
             "inbox",
             "pod_grant",
             "pod_inboxes",
+            "pod_invite_issue",
+            "pod_invite_revoke",
             "pod_join_approve",
             "pod_join_approve_project",
             "pod_join_deny",

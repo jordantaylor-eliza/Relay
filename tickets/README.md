@@ -93,7 +93,7 @@ run and packaged smoke pass.
 | 34 | [Start Relay with an empty workspace](34-bare-workspaces.md) | Onboarding | 15 | done |
 | 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) | Onboarding | 28, 34, 36 | in-progress |
 | 36 | [Initialize and join a workspace from the CLI](36-cli-workspace-onboarding.md) | Onboarding | 26, 34 | done |
-| 37 | [Redeem a single-use pod invite](37-workspace-invites.md) | Onboarding (later) | 35, 36 | ready-for-agent |
+| 37 | [Redeem a single-use pod invite](37-workspace-invites.md) | Onboarding (later) | 35, 36 | done |
 
 Start with 34. After 26, use 36 for CLI onboarding and shared local
 bootstrap. After 28 and 36, add desktop setup in 35. Ticket 35 uses the

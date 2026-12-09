@@ -257,7 +257,7 @@ fn join_https_rejects_untrusted_endpoints_and_redacts_secrets() {
             &args,
             2,
             if flag == "--agent" {
-                "bearer identity"
+                "identity bound to the credential"
             } else {
                 "unknown argument"
             },

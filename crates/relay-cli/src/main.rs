@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::{
     args::{
         Claim, ClaimAction, ClaimTarget, Cli, Command, McpArgs, MessageArgs, PodAction,
-        PodJoinAction, PodSelector,
+        PodInviteAction, PodJoinAction, PodSelector,
     },
     output::Output,
 };
@@ -83,12 +83,13 @@ fn run(cli: Cli) -> Result<(), Failure> {
         pod,
         id,
         endpoint,
+        invite,
         pin,
     } = &cli.command
     {
         reject_remote_local_options(&cli)?;
         return write_output(
-            Output::PodJoin(https::join(endpoint, pin, pod, *id)?),
+            Output::PodJoin(https::join(endpoint, pin, pod, *id, *invite)?),
             cli.json,
         );
     }
@@ -148,7 +149,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
 fn reject_remote_local_options(cli: &Cli) -> Result<(), Failure> {
     if cli.root.is_some() || cli.agent.is_some() {
         return Err(Failure::usage(
-            "remote mode uses only the endpoint's bearer identity",
+            "remote mode uses only the identity bound to the credential",
         ));
     }
     Ok(())
@@ -220,6 +221,18 @@ fn manage_pod(config: &Config, pod: Option<&PodId>, action: PodAction) -> Result
             actor,
             &agent,
         )?)),
+        PodAction::Invite(action) => {
+            let pod = pod.ok_or(CoreError::PodRequired)?;
+            match action {
+                PodInviteAction::Issue { agent } => Ok(Output::PodInviteIssued(
+                    relay.issue_pod_invite(pod, actor, &agent)?,
+                )),
+                PodInviteAction::Revoke { id } => {
+                    relay.revoke_pod_invite(pod, actor, id)?;
+                    Ok(Output::PodInviteRevoked(id))
+                }
+            }
+        }
         PodAction::Join(action) => {
             let selected = || pod.ok_or(CoreError::PodRequired);
             let request = match action {
@@ -362,7 +375,9 @@ fn serve_mcp(args: McpArgs, config: Config) -> Result<(), Failure> {
         args.allow_host,
     )
     .map_err(Failure::usage)?;
-    let http = if args.app_managed {
+    let http = if let Some(proxy) = args.invite_trusted_proxy {
+        http.invite_trusted_proxy(proxy)
+    } else if args.app_managed {
         http.app_managed().map_err(Failure::usage)?
     } else {
         http

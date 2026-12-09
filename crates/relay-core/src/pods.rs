@@ -1,4 +1,7 @@
+mod invite;
 mod join;
+
+pub use invite::{IssuedPodInvite, valid_pod_invite_secret};
 
 pub use join::{
     InvalidPodJoinDenialReason, PodJoinCursor, PodJoinDecision, PodJoinDenialReason,
@@ -6,7 +9,7 @@ pub use join::{
     ProjectJoinResult,
 };
 
-use std::{fmt, str::FromStr, sync::Arc};
+use std::{collections::BTreeMap, fmt, str::FromStr, sync::Arc};
 
 use relay_schema::{Identifier, InboxEntry, ThreadMeta, ValidationError};
 use relay_storage::{
@@ -187,6 +190,8 @@ pub(crate) struct StoredPod {
     delegated_owners: Vec<PodWorker>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     join_requests: Vec<PodJoinRequest>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    invites: BTreeMap<String, invite::StoredInvite>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -241,6 +246,7 @@ impl StoredPod {
             || record.parent != expected.parent
             || (record.parent.is_none() && !record.delegated_owners.is_empty())
             || !record.valid_membership()
+            || !record.valid_invites()
         {
             return Err(invalid());
         }
@@ -354,6 +360,7 @@ impl Relay<LocalDirStorage> {
             purpose,
             delegated_owners: Vec::new(),
             join_requests: Vec::new(),
+            invites: BTreeMap::new(),
         };
         match record.put(&locked, CREATE) {
             Ok(()) => Ok(record.into_roster()),

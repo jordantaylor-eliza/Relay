@@ -39,21 +39,16 @@ pub(crate) fn join(
     pin: &SpkiPin,
     pod: &PodId,
     id: Uuid,
+    invite: bool,
 ) -> Result<PodJoinRequest, Failure> {
     if id.is_nil() {
         return Err(Failure::usage("join requires a non-nil UUID"));
     }
     let mut client = Https::new(endpoint, pin)?;
-    let stdin = io::stdin();
-    if stdin.is_terminal() {
-        return Err(Failure::usage("supply the bearer through redirected stdin"));
+    let token = read_credential(if invite { 77 } else { TOKEN_LEN })?;
+    if invite {
+        return client.redeem(pod, id, &token);
     }
-    let mut token = Zeroizing::new(Vec::new());
-    stdin
-        .lock()
-        .take((TOKEN_LEN + 3) as u64)
-        .read_until(b'\n', &mut token)
-        .map_err(|_| Failure::usage("could not read bearer from stdin"))?;
     let authorization = bearer(&token)?;
     client.post(
         &authorization,
@@ -142,11 +137,31 @@ pub(crate) fn bridge(endpoint: &str, pin: &SpkiPin, file: &Path) -> Result<(), F
     }
 }
 
-fn bearer(input: &[u8]) -> Result<HeaderValue, Failure> {
-    let token = input
+fn read_credential(max_len: usize) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        return Err(Failure::usage(
+            "supply the credential through redirected stdin",
+        ));
+    }
+    let mut token = Zeroizing::new(Vec::new());
+    stdin
+        .lock()
+        .take((max_len + 3) as u64)
+        .read_until(b'\n', &mut token)
+        .map_err(|_| Failure::usage("could not read credential from stdin"))?;
+    Ok(token)
+}
+
+fn credential_line(input: &[u8]) -> &[u8] {
+    input
         .strip_suffix(b"\r\n")
         .or_else(|| input.strip_suffix(b"\n"))
-        .unwrap_or(input);
+        .unwrap_or(input)
+}
+
+fn bearer(input: &[u8]) -> Result<HeaderValue, Failure> {
+    let token = credential_line(input);
     if token.len() != TOKEN_LEN || !token.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(Failure::usage(
             "bearer must contain 64 lowercase hexadecimal digits",
@@ -212,6 +227,52 @@ impl Https {
             http,
             protocol: None,
         })
+    }
+
+    fn redeem(&self, pod: &PodId, id: Uuid, input: &[u8]) -> Result<PodJoinRequest, Failure> {
+        let secret = std::str::from_utf8(credential_line(input))
+            .ok()
+            .filter(|value| relay_core::valid_pod_invite_secret(value))
+            .ok_or_else(|| Failure::usage("invalid invite secret"))?;
+        let mut url = self.endpoint.clone();
+        let path = url.path().trim_end_matches('/');
+        if !path.ends_with("/mcp") {
+            return Err(Failure::usage("the invite endpoint must end in /mcp"));
+        }
+        url.set_path(&format!("{path}/invite"));
+        let body = serde_json::to_vec(&json!({"pod":pod,"id":id,"secret":secret}))
+            .map_err(|_| protocol_error())?;
+        let response = self
+            .http
+            .post(url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .map_err(|_| Failure::operation(ENDPOINT_ERROR))?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::FORBIDDEN => {
+                return Err(Failure::operation("pod invite is invalid or unavailable"));
+            }
+            StatusCode::TOO_MANY_REQUESTS => {
+                return Err(Failure::operation("pod invite redemption is rate limited"));
+            }
+            _ => return Err(Failure::operation("pod invite redemption unavailable")),
+        }
+        let mut bytes = Vec::new();
+        response
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .map_err(|_| protocol_error())?;
+        if bytes.len() > 4096 {
+            return Err(protocol_error());
+        }
+        let request: PodJoinRequest =
+            serde_json::from_slice(&bytes).map_err(|_| protocol_error())?;
+        if &request.pod != pod || request.id != id {
+            return Err(protocol_error());
+        }
+        Ok(request)
     }
 
     fn post(

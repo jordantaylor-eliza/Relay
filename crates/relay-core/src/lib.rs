@@ -5,10 +5,10 @@ mod pods;
 
 pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
 pub use pods::{
-    InvalidPodJoinDenialReason, PodDiscovery, PodId, PodInbox, PodJoinCursor, PodJoinDecision,
-    PodJoinDenialReason, PodJoinOutcome, PodJoinPage, PodJoinRequest, PodJoinRole,
+    InvalidPodJoinDenialReason, IssuedPodInvite, PodDiscovery, PodId, PodInbox, PodJoinCursor,
+    PodJoinDecision, PodJoinDenialReason, PodJoinOutcome, PodJoinPage, PodJoinRequest, PodJoinRole,
     PodJoinSelection, PodJoinState, PodPurpose, PodRecord, PodRole, PodSummary, PodView, PodWorker,
-    ProjectJoinResult, ProjectScope, WorkerState,
+    ProjectJoinResult, ProjectScope, WorkerState, valid_pod_invite_secret,
 };
 
 use std::{
@@ -60,6 +60,12 @@ pub enum Error {
     PodWorkerRevoked,
     #[error("unknown delegated pod owner")]
     PodDelegateNotFound,
+    #[error("pod invite is invalid or unavailable")]
+    PodInviteInvalid,
+    #[error("pod invite capacity reached")]
+    PodInviteCapacity,
+    #[error("could not generate a pod invite")]
+    PodInviteRandom,
     #[error("agent is ineligible to request access to this pod")]
     PodJoinIneligible,
     #[error("pod join request ID must be a non-nil UUID")]

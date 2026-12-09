@@ -33,7 +33,7 @@ tauri = { version = "=2.13.0", default-features = false, features = ["wry", "com
 time = "0.3.55"
 tokio = { version = "=1.54.1", features = ["io-util", "process", "sync", "time"] }
 uuid = { version = "1.29.3", default-features = false, features = ["serde", "v4"] }
-zeroize = "1.8"
+zeroize = { version = "1.8", features = ["serde"] }
 
 [dev-dependencies]
 futures-util = { version = "0.3", default-features = false }
