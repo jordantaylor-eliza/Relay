@@ -92,8 +92,10 @@ scrollback.
 The desktop groups channels by project and shows unread channel counts and
 authorized pending approvals. Press **Cmd+K** to switch channels. A parent
 owner can review and approve up to 100 requests at a time in **Requests**.
-Members of a parent channel can preview and request access to its immediate
-subpods with `/join PARENT/*`.
+In the desktop, members of a parent channel can preview and request access to
+its immediate subpods with `/join PARENT/*`. This is a desktop convenience.
+The server accepts a join request for any known pod, and the owner's approval
+decides access.
 
 List your current project memberships with `relay pod list 'PARENT/*'`.
 Read their inboxes with `relay --pod 'PARENT/*' inbox` and add `--watch` to
