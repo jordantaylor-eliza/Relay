@@ -1,4 +1,5 @@
 use std::{
+    error::Error as StdError,
     io::{self, BufRead, IsTerminal, Read, Write},
     path::Path,
     sync::Arc,
@@ -13,7 +14,7 @@ use reqwest::{
     header::{self, HeaderValue},
 };
 use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, Error, SignatureScheme,
+    CertificateError, ClientConfig, DigitallySignedStruct, Error, PeerMisbehaved, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{WebPkiSupportedAlgorithms, aws_lc_rs::default_provider, verify_tls13_signature},
     pki_types::{CertificateDer, ServerName, UnixTime},
@@ -30,6 +31,8 @@ use crate::{Failure, args::SpkiPin, workspace::read_owned_file};
 const PROTOCOL: &str = "2025-11-25";
 const MAX_BODY: usize = 1024 * 1024;
 const TOKEN_LEN: usize = 64;
+const INVALID_PROTOCOL: &str = "invalid Relay Streamable HTTP response or MCP message";
+const ENDPOINT_ERROR: &str = "could not reach or verify the Relay HTTPS endpoint";
 
 pub(crate) fn join(
     endpoint: &str,
@@ -120,7 +123,15 @@ pub(crate) fn bridge(endpoint: &str, pin: &SpkiPin, file: &Path) -> Result<(), F
             return Err(Failure::operation("MCP request exceeds 1 MiB"));
         }
         let request = serde_json::from_slice(line).map_err(|_| protocol_error())?;
-        if let Some(response) = client.post(&authorization, &request)? {
+        let response = match client.post(&authorization, &request) {
+            Ok(response) => response,
+            Err(PostFailure::Recoverable(_)) => request.get("id").map(|id| {
+                json!({"jsonrpc": "2.0", "id": id,
+                    "error": {"code": -32000, "message": "Relay HTTPS POST failed"}})
+            }),
+            Err(error @ PostFailure::Fatal(_)) => return Err(error.into()),
+        };
+        if let Some(response) = response {
             let write_error = |_| Failure::operation("could not write MCP stdout");
             serde_json::to_writer(&mut stdout, &response)
                 .map_err(|_| Failure::operation("could not write MCP stdout"))?;
@@ -153,6 +164,18 @@ struct Https {
     endpoint: Url,
     http: Client,
     protocol: Option<HeaderValue>,
+}
+
+enum PostFailure {
+    Recoverable(&'static str),
+    Fatal(&'static str),
+}
+
+impl From<PostFailure> for Failure {
+    fn from(error: PostFailure) -> Self {
+        let (PostFailure::Recoverable(message) | PostFailure::Fatal(message)) = error;
+        Self::operation(message)
+    }
 }
 
 impl Https {
@@ -195,10 +218,11 @@ impl Https {
         &mut self,
         authorization: &HeaderValue,
         message: &Value,
-    ) -> Result<Option<Value>, Failure> {
-        let body = serde_json::to_vec(message).map_err(|_| protocol_error())?;
+    ) -> Result<Option<Value>, PostFailure> {
+        let invalid = || PostFailure::Recoverable(INVALID_PROTOCOL);
+        let body = serde_json::to_vec(message).map_err(|_| PostFailure::Fatal(INVALID_PROTOCOL))?;
         if body.len() > MAX_BODY {
-            return Err(Failure::operation("MCP request exceeds 1 MiB"));
+            return Err(PostFailure::Fatal("MCP request exceeds 1 MiB"));
         }
         let id = message.get("id");
         let mut request = self
@@ -210,22 +234,26 @@ impl Https {
         if let Some(version) = &self.protocol {
             request = request.header("mcp-protocol-version", version);
         }
-        let response = request.body(body).send().map_err(|_| {
-            Failure::operation("could not reach or verify the Relay HTTPS endpoint")
+        let response = request.body(body).send().map_err(|error| {
+            if is_peer_verification_error(&error) {
+                PostFailure::Fatal(ENDPOINT_ERROR)
+            } else {
+                PostFailure::Recoverable(ENDPOINT_ERROR)
+            }
         })?;
-        if response.headers().contains_key("mcp-session-id") {
-            return Err(protocol_error());
-        }
         match response.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(Failure::operation("Relay HTTPS authentication failed"));
+                return Err(PostFailure::Fatal("Relay HTTPS authentication failed"));
             }
+            _ if response.headers().contains_key("mcp-session-id") => return Err(invalid()),
             StatusCode::ACCEPTED if id.is_none() => return Ok(None),
             StatusCode::OK if id.is_some() => {}
             status if status.is_redirection() => {
-                return Err(Failure::operation("Relay HTTPS redirects are refused"));
+                return Err(PostFailure::Recoverable(
+                    "Relay HTTPS redirects are refused",
+                ));
             }
-            _ => return Err(protocol_error()),
+            _ => return Err(invalid()),
         }
         let content_type = response
             .headers()
@@ -234,35 +262,69 @@ impl Https {
             .and_then(|value| value.split(';').next());
         if !content_type.is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"))
         {
-            return Err(protocol_error());
+            return Err(invalid());
         }
         let mut bytes = Vec::new();
         response
             .take((MAX_BODY + 1) as u64)
             .read_to_end(&mut bytes)
-            .map_err(|_| protocol_error())?;
+            .map_err(|_| invalid())?;
         if bytes.len() > MAX_BODY {
-            return Err(Failure::operation("MCP response exceeds 1 MiB"));
+            return Err(PostFailure::Recoverable("MCP response exceeds 1 MiB"));
         }
-        let response: Value = serde_json::from_slice(&bytes).map_err(|_| protocol_error())?;
+        let response: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         if response["jsonrpc"] != "2.0"
             || response.get("id") != id
-            || response.get("result").is_some() == response.get("error").is_some()
+            || response.get("method").is_some()
         {
-            return Err(protocol_error());
+            return Err(invalid());
         }
-        if message["method"] == "initialize" && response.get("result").is_some() {
-            let version = response["result"]["protocolVersion"]
-                .as_str()
-                .ok_or_else(protocol_error)?;
-            self.protocol = Some(HeaderValue::from_str(version).map_err(|_| protocol_error())?);
+        match (response.get("result"), response.get("error")) {
+            (Some(result), None) if result.is_object() => {
+                if message["method"] == "initialize" {
+                    let version = result["protocolVersion"].as_str().ok_or_else(invalid)?;
+                    self.protocol = Some(HeaderValue::from_str(version).map_err(|_| invalid())?);
+                }
+            }
+            (None, Some(error)) if error["code"].is_i64() && error["message"].is_string() => {
+                return Ok(Some(json!({"jsonrpc": "2.0", "id": id,
+                    "error": {"code": error["code"], "message": "Relay MCP request failed"}})));
+            }
+            _ => return Err(invalid()),
         }
         Ok(Some(response))
     }
 }
 
+fn is_peer_verification_error(mut error: &(dyn StdError + 'static)) -> bool {
+    loop {
+        if matches!(
+            error.downcast_ref::<Error>(),
+            Some(
+                Error::InvalidCertificate(_)
+                    | Error::NoCertificatesPresented
+                    | Error::PeerMisbehaved(
+                        PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme
+                    )
+            )
+        ) {
+            return true;
+        }
+        // io::Error::source can skip the error it wraps.
+        let Some(source) = error
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+            .map(|cause| cause as &dyn StdError)
+            .or_else(|| error.source())
+        else {
+            return false;
+        };
+        error = source;
+    }
+}
+
 fn protocol_error() -> Failure {
-    Failure::operation("invalid Relay Streamable HTTP response or MCP message")
+    Failure::operation(INVALID_PROTOCOL)
 }
 
 fn endpoint(input: &str) -> Result<Url, Failure> {
