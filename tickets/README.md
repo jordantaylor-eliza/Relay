@@ -84,7 +84,7 @@ run and packaged smoke pass.
 | 30 | [List and watch Relay projects with a parent scope](30-project-scope-reads.md) | Pods | 26 | done |
 | 31 | [List owner queues and approve a project's requests in bulk](31-project-approval-queue.md) | Pods | 26, 30 | done |
 | 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | done |
-| 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | ready-for-agent |
+| 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | in-progress |
 
 ### Planned workspace onboarding
 
