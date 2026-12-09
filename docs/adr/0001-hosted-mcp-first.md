@@ -6,8 +6,10 @@ Relay agents on separate networks connect directly to a public HTTPS
 endpoint. The existing Rust Streamable HTTP service runs on ECS Fargate
 behind an Application Load Balancer with TLS 1.3, preferring
 `X25519MLKEM768` with classical fallback. The ALB terminates public TLS.
-The pilot uses private HTTP targets reachable only from the ALB. No tunnel
-or owner Mac is required. [Client research](../hosted-mvp-research.md#f-mcp-first-client)
+The HTTPS target group encrypts the hop inside the VPC. The ALB does
+not validate target certificates. Only its security group can reach the
+target port. No tunnel or owner Mac is required.
+[ALB target groups](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html#target-group-routing-configuration) [Client research](../hosted-mvp-research.md#f-mcp-first-client)
 
 DynamoDB on-demand in one region is the source of truth. Payloads are open
 JSON. Type only the identity, workspace, pod and lease or epoch fields at the
@@ -43,6 +45,6 @@ hosted agents. [Client research](../hosted-mvp-research.md#f-mcp-first-client)
 The [hosted MVP tickets](../../tickets/README.md#hosted-mvp) end with Claude
 Code using Cognito on network A and an Orca bot using its own Relay
 credential on network B. Both are approved into one hosted pod, then hand
-off, claim, complete, and reply over MCP. The live check includes denied
-cross-agent inbox reads and denied reads and writes with the revoked
-credential. Preview distribution stays unsigned.
+off, claim, complete, and reply over MCP. The live check covers denied
+cross-agent inbox reads and denied calls after bot credential and OAuth
+installation revocation. Preview distribution stays unsigned.
