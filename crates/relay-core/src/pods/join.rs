@@ -252,6 +252,43 @@ impl StoredPod {
                 .any(|member| &member.agent == agent)
     }
 
+    pub(super) fn require_new_join(&self, actor: &Identifier) -> Result<(), Error> {
+        const MAX_REQUESTS_PER_AGENT: usize = 10;
+        if !self.join_eligible(actor) {
+            return Err(Error::PodJoinIneligible);
+        }
+        if let Some(existing) = self.pending_join(actor) {
+            return Err(Error::PodJoinPending(existing));
+        }
+        if self
+            .join_requests
+            .iter()
+            .filter(|request| &request.requester == actor)
+            .nth(MAX_REQUESTS_PER_AGENT - 1)
+            .is_some()
+        {
+            return Err(Error::PodJoinConflict);
+        }
+        Ok(())
+    }
+
+    pub(super) fn new_join(
+        &mut self,
+        actor: &Identifier,
+        id: Uuid,
+        now: UtcDateTime,
+    ) -> PodJoinRequest {
+        let request = PodJoinRequest {
+            pod: self.id.clone(),
+            id,
+            requester: actor.clone(),
+            created_at: now,
+            state: PodJoinState::Pending {},
+        };
+        self.join_requests.push(request.clone());
+        request
+    }
+
     pub(super) fn pending_join(&self, agent: &Identifier) -> Option<Uuid> {
         self.join_requests
             .iter()
@@ -333,7 +370,6 @@ impl Relay<LocalDirStorage> {
         actor: &Identifier,
         id: Uuid,
     ) -> Result<PodJoinRequest, Error> {
-        const MAX_REQUESTS_PER_AGENT: usize = 10;
         if id.is_nil() {
             return Err(Error::PodJoinInvalidId);
         }
@@ -346,29 +382,8 @@ impl Relay<LocalDirStorage> {
                 Err(Error::PodJoinConflict)
             };
         }
-        if !record.join_eligible(actor) {
-            return Err(Error::PodJoinIneligible);
-        }
-        if let Some(existing) = record.pending_join(actor) {
-            return Err(Error::PodJoinPending(existing));
-        }
-        if record
-            .join_requests
-            .iter()
-            .filter(|request| &request.requester == actor)
-            .nth(MAX_REQUESTS_PER_AGENT - 1)
-            .is_some()
-        {
-            return Err(Error::PodJoinConflict);
-        }
-        let request = PodJoinRequest {
-            pod: pod.clone(),
-            id,
-            requester: actor.clone(),
-            created_at: (self.now)(),
-            state: PodJoinState::Pending {},
-        };
-        record.join_requests.push(request.clone());
+        record.require_new_join(actor)?;
+        let request = record.new_join(actor, id, (self.now)());
         record.put(&locked, PutCondition::IfMatch(&etag))?;
         Ok(request)
     }

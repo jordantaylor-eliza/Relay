@@ -4,8 +4,8 @@ use std::{
 };
 
 use relay_core::{
-    PodDiscovery, PodInbox, PodJoinOutcome, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState,
-    PodRecord, PodRole, PodView, ProjectJoinResult, WorkerState,
+    IssuedPodInvite, PodDiscovery, PodInbox, PodJoinOutcome, PodJoinPage, PodJoinRequest,
+    PodJoinRole, PodJoinState, PodRecord, PodRole, PodView, ProjectJoinResult, WorkerState,
 };
 use relay_schema::{ClaimResult, Identifier, InboxEntry, Lease, Message, MessageContent};
 use serde::Serialize;
@@ -24,6 +24,8 @@ pub(crate) enum Output {
     Pod(PodView),
     Pods(PodDiscovery),
     PodJoin(PodJoinRequest),
+    PodInviteIssued(IssuedPodInvite),
+    PodInviteRevoked(uuid::Uuid),
     PodJoins(PodJoinPage),
     ProjectJoinResults(Vec<ProjectJoinResult>),
 }
@@ -46,6 +48,8 @@ impl Output {
                 | Self::PodOwnerRevoked(record) => write_json(out, record),
                 Self::Pod(view) => write_json(out, view),
                 Self::Pods(discovery) => write_json(out, discovery),
+                Self::PodInviteIssued(invite) => write_json(out, invite),
+                Self::PodInviteRevoked(id) => write_json(out, &json!({"id": id})),
                 Self::PodJoin(request) => write_json(out, request),
                 Self::PodJoins(page) => write_json(out, page),
                 Self::ProjectJoinResults(results) => write_json(out, results),
@@ -142,6 +146,16 @@ impl Output {
                 }
                 Ok(())
             }
+            Self::PodInviteIssued(invite) => writeln!(
+                out,
+                "Invite {} for {} in {} expires at {}. Share the secret privately.\n{}",
+                invite.id,
+                invite.agent,
+                invite.pod,
+                invite.expires_at,
+                invite.secret.as_str()
+            ),
+            Self::PodInviteRevoked(id) => writeln!(out, "Revoked invite {id}."),
             Self::PodJoin(request) => write_join_request(out, request),
             Self::PodJoins(page) => {
                 if let Some(counts) = &page.project_counts {

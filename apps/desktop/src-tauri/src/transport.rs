@@ -18,7 +18,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::views::{PodId, Roster, ThreadCursor, ThreadMessage};
+use crate::{
+    joins::JoinRequest,
+    pin::Pin,
+    views::{PodId, Roster, ThreadCursor, ThreadMessage},
+};
+use uuid::Uuid;
 
 const PROTOCOL: &str = "2025-11-25";
 const REQUIRED_TOOLS: &[&str] = &[
@@ -51,6 +56,8 @@ pub enum ConnectionError {
     TokenRequired,
     InvalidToken,
     InvalidPin,
+    InvalidInvite,
+    InviteRateLimited,
     Keychain,
     OwnerKeychain,
     Workspace,
@@ -212,16 +219,79 @@ impl ServerCertVerifier for WithoutDemo {
     }
 }
 
+fn platform_tls() -> Result<ClientConfig, ConnectionError> {
+    let builder = tls_builder()?;
+    let verifier =
+        Verifier::new(builder.crypto_provider().clone()).map_err(|_| ConnectionError::Protocol)?;
+    Ok(builder
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(WithoutDemo(Arc::new(verifier))))
+        .with_no_client_auth())
+}
+
+fn https_client(tls: ClientConfig) -> Result<Client, ConnectionError> {
+    Client::builder()
+        .tls_backend_preconfigured(tls)
+        .https_only(true)
+        .http1_only()
+        .http1_max_headers(64)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|_| ConnectionError::Protocol)
+}
+
+pub async fn redeem_invite(
+    endpoint: Endpoint,
+    pin: Option<Pin>,
+    pod: PodId,
+    id: Uuid,
+    secret: &str,
+) -> Result<JoinRequest, ConnectionError> {
+    if id.is_nil()
+        || !secret.strip_prefix("relay-invite-").is_some_and(|hex| {
+            hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    {
+        return Err(ConnectionError::InvalidInvite);
+    }
+    let mut url = Url::parse(endpoint.as_str()).map_err(|_| ConnectionError::InvalidEndpoint)?;
+    let path = url.path().trim_end_matches('/');
+    if !path.ends_with("/mcp") {
+        return Err(ConnectionError::InvalidEndpoint);
+    }
+    url.set_path(&format!("{path}/invite"));
+    let tls = match pin {
+        Some(pin) => pin.tls()?,
+        None => platform_tls()?,
+    };
+    let body = serde_json::to_vec(&json!({"pod":pod,"id":id,"secret":secret}))
+        .map_err(|_| ConnectionError::Protocol)?;
+    let response = https_client(tls)?
+        .post(url)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| ConnectionError::Unreachable)?;
+    match response.status() {
+        StatusCode::OK => {}
+        StatusCode::FORBIDDEN => return Err(ConnectionError::InvalidInvite),
+        StatusCode::TOO_MANY_REQUESTS => return Err(ConnectionError::InviteRateLimited),
+        _ => return Err(ConnectionError::Unreachable),
+    }
+    let join: JoinRequest = read_json(response, 4096).await?;
+    if join.pod != pod || join.id != id {
+        return Err(ConnectionError::Protocol);
+    }
+    Ok(join)
+}
+
 impl RelayClient {
     pub fn new(endpoint: Endpoint, token: &[u8]) -> Result<Self, ConnectionError> {
-        let builder = tls_builder()?;
-        let verifier = Verifier::new(builder.crypto_provider().clone())
-            .map_err(|_| ConnectionError::Protocol)?;
-        let tls = builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(WithoutDemo(Arc::new(verifier))))
-            .with_no_client_auth();
-        Self::with_tls(endpoint, token, tls)
+        Self::with_tls(endpoint, token, platform_tls()?)
     }
 
     pub fn with_tls(
@@ -236,17 +306,7 @@ impl RelayClient {
         let mut authorization =
             HeaderValue::from_bytes(&bearer).map_err(|_| ConnectionError::InvalidToken)?;
         authorization.set_sensitive(true);
-        let http = Client::builder()
-            .tls_backend_preconfigured(tls)
-            .https_only(true)
-            .http1_only()
-            .http1_max_headers(64)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|_| ConnectionError::Protocol)?;
+        let http = https_client(tls)?;
         Ok(Self {
             endpoint,
             authorization,
@@ -370,7 +430,7 @@ impl RelayClient {
         if body.len() > limit {
             return Err(ConnectionError::RequestTooLarge);
         }
-        let mut response = self
+        let response = self
             .http
             .post(self.endpoint.as_str())
             .header(header::AUTHORIZATION, self.authorization.clone())
@@ -395,36 +455,10 @@ impl RelayClient {
             _ => return Err(ConnectionError::Protocol),
         }
 
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next());
-        if response.headers().contains_key("mcp-session-id")
-            || !content_type
-                .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"))
-        {
+        if response.headers().contains_key("mcp-session-id") {
             return Err(ConnectionError::Protocol);
         }
-        if response
-            .content_length()
-            .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64)
-        {
-            return Err(ConnectionError::ResponseTooLarge);
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| ConnectionError::Unreachable)?
-        {
-            if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
-                return Err(ConnectionError::ResponseTooLarge);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let mut envelope: Value =
-            serde_json::from_slice(&bytes).map_err(|_| ConnectionError::Protocol)?;
+        let mut envelope: Value = read_json(response, MAX_RESPONSE_BYTES).await?;
         if envelope["jsonrpc"] != "2.0"
             || envelope["id"].as_u64() != id
             || envelope.get("error").is_some()
@@ -436,6 +470,38 @@ impl RelayClient {
             .and_then(|object| object.remove("result"))
             .ok_or(ConnectionError::Protocol)
     }
+}
+
+async fn read_json<T: DeserializeOwned>(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<T, ConnectionError> {
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next());
+    if !content_type.is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json")) {
+        return Err(ConnectionError::Protocol);
+    }
+    if response
+        .content_length()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return Err(ConnectionError::ResponseTooLarge);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| ConnectionError::Unreachable)?
+    {
+        if chunk.len() > limit - bytes.len() {
+            return Err(ConnectionError::ResponseTooLarge);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| ConnectionError::Protocol)
 }
 
 fn decode_tool_result<T: DeserializeOwned>(result: Value) -> Result<T, ConnectionError> {

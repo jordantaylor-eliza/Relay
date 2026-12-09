@@ -302,6 +302,36 @@ impl RelayMcp {
     }
 
     #[tool(
+        description = "Issue a private 24-hour invite for a named agent as a current pod owner.",
+        input_schema = schema_for_input::<PodAgentInput>().expect("pod_invite_issue has an object schema")
+    )]
+    async fn pod_invite_issue(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodAgentInput, pin| {
+            Ok(relay.issue_pod_invite(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                &input.agent,
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Revoke an outstanding invite by its public ID as a current pod owner.",
+        input_schema = schema_for_input::<PodJoinInput>().expect("pod_invite_revoke has an object schema")
+    )]
+    async fn pod_invite_revoke(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodJoinInput, pin| {
+            Ok(relay.revoke_pod_invite(
+                &input.pod,
+                pin.ok_or(CoreError::PodPinRequired)?,
+                input.id,
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Request access to a known pod as the authenticated agent. Reuse id when retrying.",
         input_schema = schema_for_input::<PodJoinInput>().expect("pod_join_request has an object schema")
     )]

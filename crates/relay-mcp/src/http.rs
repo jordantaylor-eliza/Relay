@@ -1,3 +1,4 @@
+mod invite;
 mod tokens;
 
 use std::{
@@ -13,7 +14,7 @@ use axum::{
     extract::{Request, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::any,
+    routing::{any, post},
 };
 use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use relay_core::Relay;
@@ -45,6 +46,7 @@ pub struct HttpServer {
     tls: Option<RustlsConfig>,
     allowed_hosts: Vec<String>,
     app_managed: bool,
+    invite_trusted_proxy: Option<IpAddr>,
 }
 
 impl HttpServer {
@@ -77,7 +79,14 @@ impl HttpServer {
                 .transpose()?,
             allowed_hosts,
             app_managed: false,
+            invite_trusted_proxy: None,
         })
+    }
+
+    /// Trust one TLS proxy to overwrite X-Forwarded-For with the client IP.
+    pub fn invite_trusted_proxy(mut self, address: IpAddr) -> Self {
+        self.invite_trusted_proxy = Some(address.to_canonical());
+        self
     }
 
     /// Use the desktop's exact loopback authority and stop when the parent closes stdin.
@@ -102,7 +111,7 @@ impl HttpServer {
             .map_err(|_| "could not start the MCP HTTP runtime")?;
         let mcp = RelayMcp::new(relay, None);
         let config = StreamableHttpServerConfig::default()
-            .with_allowed_hosts(self.allowed_hosts)
+            .with_allowed_hosts(self.allowed_hosts.clone())
             .with_legacy_session_mode(false)
             .with_json_response(true)
             .with_max_request_body_bytes(MAX_BODY_BYTES);
@@ -118,9 +127,22 @@ impl HttpServer {
             let origin = format!("https://{host}");
             (host, origin)
         });
-        let app = Router::new()
+        let exact_host = boundary.as_ref().map(|(host, _)| host.clone());
+        let mut app = Router::new()
             .route(ENDPOINT, any(handle_mcp))
             .with_state(Arc::new((services, boundary)));
+        if self.tls.is_some() {
+            app = app.merge(
+                Router::new()
+                    .route(invite::PATH, post(invite::redeem))
+                    .with_state(Arc::new(invite::InviteState {
+                        relay: Arc::clone(&mcp.relay),
+                        hosts: self.allowed_hosts,
+                        exact_host,
+                        trusted_proxy: self.invite_trusted_proxy,
+                    })),
+            );
+        }
 
         runtime.block_on(async move {
             let listener =
@@ -148,7 +170,7 @@ impl HttpServer {
                 .max_buf_size(MAX_HEADER_BUFFER_BYTES);
             let scheme = if self.tls.is_some() { "https" } else { "http" };
             eprintln!("Relay MCP listening at {scheme}://{addr}{ENDPOINT}");
-            let app = app.into_make_service();
+            let app = app.into_make_service_with_connect_info::<SocketAddr>();
             let result = match self.tls {
                 Some(tls) => {
                     server

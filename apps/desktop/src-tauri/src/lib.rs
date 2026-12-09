@@ -15,7 +15,7 @@ use joins::{ApprovalResult, JoinRequest, JoinWrite, ProjectApproval, ProjectCoun
 use pin::Pin;
 use relay_schema::Identifier;
 use reqwest::Url;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tauri::{Builder, Manager, Runtime, State, WebviewWindowBuilder, webview::NewWindowResponse};
 use tokio::sync::Mutex;
@@ -243,6 +243,30 @@ fn open_page(url: &str) -> Result<(), &'static str> {
     } else {
         Err("could not open page")
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct InviteInput {
+    endpoint: String,
+    spki_sha512: Option<String>,
+    pod: PodId,
+    id: Uuid,
+    secret: Zeroizing<String>,
+}
+
+#[tauri::command]
+async fn redeem_invite(input: Value) -> Result<JoinRequest, ConnectionError> {
+    let input: InviteInput =
+        serde_json::from_value(input).map_err(|_| ConnectionError::InvalidInvite)?;
+    transport::redeem_invite(
+        Endpoint::parse(&input.endpoint)?,
+        input.spki_sha512.as_deref().map(Pin::parse).transpose()?,
+        input.pod,
+        input.id,
+        &input.secret,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -669,7 +693,8 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             grant_worker,
             revoke_worker,
             list_join_requests,
-            write_join_request
+            write_join_request,
+            redeem_invite
         ])
         .setup(|app| {
             let args: Vec<_> = std::env::args_os().skip(1).collect();

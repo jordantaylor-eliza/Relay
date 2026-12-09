@@ -4,16 +4,16 @@
 
 **Blocked by:** [35 (Desktop workspace onboarding)](35-desktop-workspace-onboarding.md), [36 (CLI workspace onboarding)](36-cli-workspace-onboarding.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Workspace onboarding](../docs/SPEC.md#workspace-onboarding), [Join requests and delegated ownership](../docs/SPEC.md#join-requests-and-delegated-ownership)
 
-- [ ] A current pod owner can issue and revoke invites for one named agent in a pod they may approve. Generate secrets with at least 256 bits from the OS CSPRNG. Share the verified HTTPS endpoint, full pod ID, and secret privately. Store the SHA-512 digest with issuer, pod, agent, expiry, and redemption state. Look up invites by digest and expire them after 24 hours.
-- [ ] Redeem through the desktop join flow or CLI on a verified HTTPS entry point that needs no regular bearer. Accept the secret through masked input or stdin. Keep it out of URLs, arguments, and diagnostics. The invite binds the actor and exact pod. Recheck issuer authority on first redemption. Refuse issuance and first redemption for permanently revoked IDs or agents at the 10-request limit in that pod.
-- [ ] Before digest lookup, limit attempts in each pod to 10 per source IP and 60 total per minute. Use the socket peer IP unless a trusted proxy is explicitly configured to supply the forwarded address. Bound input size and limiter state. Saturation delays only that pod. Rate limits cap work. The 256-bit invite secret controls access.
-- [ ] Return one status and error body for unknown, expired, revoked, consumed, wrong-pod, and wrong-agent invites. A retry with the original secret, pod, and request UUID can recover its recorded request until expiry.
-- [ ] Require a non-nil request UUID. Atomically consume the invite and commit the pending request under the pod lock and conditional write. A failed write leaves both unchanged. Concurrent or repeated redemption creates at most one request. No regular bearer, membership, or other operation follows from redemption. The owner decides through existing approvals and the operator provides the regular bearer separately.
-- [ ] Cap retained invites at 10 per pod, including outstanding invites and consumed records within the retry window. Prune expired records, including consumed ones at expiry.
+- [x] A current pod owner can issue and revoke invites for one named agent in a pod they may approve. Generate secrets with at least 256 bits from the OS CSPRNG. Share the verified HTTPS endpoint, full pod ID, and secret privately. Store the SHA-512 digest with issuer, pod, agent, expiry, and redemption state. Look up invites by digest and expire them after 24 hours.
+- [x] Redeem through the desktop join flow or CLI on a verified HTTPS entry point that needs no regular bearer. Accept the secret through masked input or stdin. Keep it out of URLs, arguments, and diagnostics. The invite binds the actor and exact pod. Recheck issuer authority on first redemption. Refuse issuance and first redemption for permanently revoked IDs or agents at the 10-request limit in that pod.
+- [x] Before digest lookup, limit attempts in each pod to 10 per source IP and 60 total per minute. Use the socket peer IP unless a trusted proxy is explicitly configured to supply the forwarded address. Bound input size and limiter state. Saturation delays only that pod. Rate limits cap work. The 256-bit invite secret controls access.
+- [x] Return one status and error body for unknown, expired, revoked, consumed, wrong-pod, and wrong-agent invites. A retry with the original secret, pod, and request UUID can recover its recorded request until expiry.
+- [x] Require a non-nil request UUID. Atomically consume the invite and commit the pending request under the pod lock and conditional write. A failed write leaves both unchanged. Concurrent or repeated redemption creates at most one request. No regular bearer, membership, or other operation follows from redemption. The owner decides through existing approvals and the operator provides the regular bearer separately.
+- [x] Cap retained invites at 10 per pod, including outstanding invites and consumed records within the retry window. Prune expired records, including consumed ones at expiry.
 
 ## Verification
 

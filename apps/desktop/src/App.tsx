@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, type AgentInstructions, type PodList } from "./ipc";
+import { errorMessage, type AgentInstructions, type JoinRequest, type PodList } from "./ipc";
 import AgentSetup from "./AgentSetup";
 import PodWorkspace from "./PodWorkspace";
+import { messageId } from "./usePodWrites";
 
 type ConnectionStatus =
   | { kind: "disconnected"; endpoint: string | null; workspaceReady?: boolean; createError?: string }
@@ -31,6 +32,9 @@ export default function App() {
   const [agentStatus, setAgentStatus] = useState(false);
   const [endpoint, setEndpoint] = useState("");
   const [pending, setPending] = useState<string | null>("Loading connection…");
+  const [useInvite, setUseInvite] = useState(false);
+  const [inviteResult, setInviteResult] = useState<JoinRequest | null>(null);
+  const inviteId = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState(false);
   const pin = useRef<HTMLInputElement>(null);
@@ -120,7 +124,33 @@ export default function App() {
     void run("Connecting…", () => invoke("connect", { endpoint, token, ...(spkiSha512 && { spkiSha512 }) }));
   }
 
+  async function redeem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const pod = new FormData(event.currentTarget).get("pod");
+    const secret = password.current?.value;
+    if (typeof pod !== "string" || !secret) return;
+    if (password.current) password.current.value = "";
+    const id = inviteId.current ??= messageId();
+    const spkiSha512 = pin.current?.value.trim() || null;
+    setPending("Redeeming invite…");
+    setError(null);
+    try {
+      setInviteResult(await invoke<JoinRequest>("redeem_invite", {
+        input: { endpoint, spkiSha512, pod: pod.trim(), id, secret },
+      }));
+      inviteId.current = null;
+      setUseInvite(false);
+    } catch (failure: unknown) {
+      setError(errorMessage(failure));
+    } finally {
+      setPending(null);
+    }
+  }
+
   function editEndpoint(value: string) {
+    inviteId.current = null;
+    setInviteResult(null);
     if (password.current) password.current.value = "";
     if (pin.current) pin.current.value = "";
     setEndpoint(value);
@@ -135,6 +165,9 @@ export default function App() {
 
   function forget() {
     setPath("choices");
+    setUseInvite(false);
+    setInviteResult(null);
+    inviteId.current = null;
     void run("Forgetting connection…", async () => {
       await invoke("forget_connection");
       return invoke<ConnectionStatus>("connection_status");
@@ -216,24 +249,45 @@ export default function App() {
             }}>Delete workspace</button>
           </div>}
         </> : <>
-          {fresh && <p className="field-note">Enter the HTTPS endpoint and bearer token from your Relay host operator.</p>}
-          <form onSubmit={connect} autoComplete="off">
+          {fresh && !useInvite && !inviteResult && <p className="field-note">Enter the HTTPS endpoint and bearer token from your Relay host operator.</p>}
+          {fresh && inviteResult && <p role="status">
+            Request for {inviteResult.pod} is {inviteResult.state.status}. {inviteResult.state.status === "pending"
+              ? "The pod owner reviews it in Requests. Connect when your Relay operator provides a bearer."
+              : "Connect with the bearer from your Relay operator to see your channels and requests."}
+          </p>}
+          <form onSubmit={useInvite ? redeem : connect} autoComplete="off">
             <fieldset disabled={pending !== null}>
               <label htmlFor="endpoint">Relay HTTPS endpoint</label>
               <input id="endpoint" type="text" inputMode="url" spellCheck={false}
                 placeholder="https://relay.example.com/mcp" required
                 value={endpoint} onChange={(event) => editEndpoint(event.currentTarget.value)} />
-              <label htmlFor="token">Bearer token</label>
-              <input id="token" ref={password} type="password" autoComplete="off"
+              {useInvite && <>
+                <label htmlFor="invite-pod">Full pod ID</label>
+                <input id="invite-pod" name="pod" required maxLength={257} spellCheck={false}
+                  onChange={() => { inviteId.current = null; }} />
+              </>}
+              <label htmlFor="token">{useInvite ? "Invite secret" : "Bearer token"}</label>
+              <input key={useInvite ? "invite" : "bearer"} id="token" ref={password} type="password" autoComplete="off"
+                required={useInvite} maxLength={useInvite ? 77 : undefined}
                 spellCheck={false} aria-describedby={savedEndpoint ? "saved-token" : undefined} />
               {savedEndpoint && <p className="field-note" id="saved-token">Leave blank to use the saved token.</p>}
               <label htmlFor="spki">SHA-512 SPKI pin (if issued)</label>
-              <input id="spki" ref={pin} maxLength={128} spellCheck={false} autoComplete="off" />
+              <input id="spki" ref={pin} maxLength={128} spellCheck={false} autoComplete="off"
+                onChange={() => { if (useInvite) inviteId.current = null; }} />
               <div className="actions">
-                <button className="primary" type="submit">{savedEndpoint ? "Reconnect" : "Connect"}</button>
+                <button className="primary" type="submit">{useInvite ? "Redeem invite" : savedEndpoint ? "Reconnect" : "Connect"}</button>
+                {fresh && <button type="button" onClick={() => {
+                  setError(null);
+                  setUseInvite(!useInvite);
+                }}>{useInvite ? "Use a bearer instead" : "Use an invite"}</button>}
                 {connected && <button type="button" onClick={disconnect}>Disconnect</button>}
                 {status.endpoint && <button type="button" onClick={forget}>Forget connection</button>}
-                {fresh && <button type="button" onClick={() => setPath("choices")}>Back</button>}
+                {fresh && <button type="button" onClick={() => {
+                  setPath("choices");
+                  setUseInvite(false);
+                  setInviteResult(null);
+                  inviteId.current = null;
+                }}>Back</button>}
               </div>
             </fieldset>
           </form>
@@ -278,7 +332,7 @@ export default function App() {
 
   if (connected) {
     return <PodWorkspace key={status.sessionId} sessionId={status.sessionId} initial={status.listing}
-      endpoint={status.endpoint} initialRequests={path === "join" && status.listing.pods.length === 0}
+      endpoint={status.endpoint} initialRequests={path === "join" && (status.listing.pods.length === 0 || inviteResult !== null)}
       initialChannel={status.setup?.pod} settings={settings} inFlight={inFlight} onConnectionLost={onConnectionLost} />;
   }
 

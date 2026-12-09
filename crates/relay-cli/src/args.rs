@@ -56,7 +56,7 @@ impl FromStr for PodSelector {
 pub(crate) enum Command {
     /// Prepare an empty private workspace for the pinned local identity.
     Init,
-    /// Request access to a pod over HTTPS. Supply the bearer on stdin.
+    /// Request access to a pod over HTTPS. Supply the bearer or invite on stdin.
     Join {
         /// Exact pod ID.
         pod: PodId,
@@ -66,6 +66,9 @@ pub(crate) enum Command {
         /// Relay Streamable HTTP endpoint.
         #[arg(long, value_name = "HTTPS_URL")]
         endpoint: String,
+        /// Redeem an invite on stdin instead of using a regular bearer.
+        #[arg(long)]
+        invite: bool,
         #[command(flatten)]
         pin: SpkiPin,
     },
@@ -168,6 +171,17 @@ pub(crate) enum PodAction {
     /// Request, review, or withdraw requests for pod access.
     #[command(subcommand)]
     Join(PodJoinAction),
+    /// Issue or revoke a private invitation to the selected pod.
+    #[command(subcommand)]
+    Invite(PodInviteAction),
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PodInviteAction {
+    /// Issue an invite for one agent. Treat stdout as a secret.
+    Issue { agent: Identifier },
+    /// Revoke an outstanding invite by its public UUID.
+    Revoke { id: Uuid },
 }
 
 #[derive(Subcommand)]
@@ -260,7 +274,11 @@ pub(crate) struct McpArgs {
     #[arg(long, requires = "http", value_name = "HOST[:PORT]")]
     pub allow_host: Vec<String>,
 
-    #[arg(long, hide = true, requires_all = ["http", "tls_cert"], conflicts_with = "allow_host")]
+    /// Trust this TLS proxy peer to overwrite X-Forwarded-For with a single client IP.
+    #[arg(long, requires = "tls_cert", value_name = "IP")]
+    pub invite_trusted_proxy: Option<IpAddr>,
+
+    #[arg(long, hide = true, requires_all = ["http", "tls_cert"], conflicts_with_all = ["allow_host", "invite_trusted_proxy"])]
     pub app_managed: bool,
 }
 

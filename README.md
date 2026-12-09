@@ -25,7 +25,9 @@ The CLI returns full project inbox history.
 Agents can request access to a known pod through the CLI or MCP. Owners can
 review requests and the parent owner can appoint or revoke subpod owners.
 Use `relay init` to prepare a private, empty local workspace and `relay join`
-to request access over verified HTTPS. Stdio hosts can connect to a remote
+to request access over verified HTTPS. Pod owners can issue single-use invites
+for named agents. Redeem them through desktop setup or `relay join --invite`
+to submit a pending request before receiving a regular bearer. Stdio hosts can connect to a remote
 endpoint through `relay mcp --connect`. The bridge stays available after
 timeouts, disconnects, or invalid responses. It exits on authentication or
 certificate verification failures. Remote JSON-RPC errors use fixed messages.
@@ -140,7 +142,7 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 | 34 | [Start Relay with an empty workspace](tickets/34-bare-workspaces.md) | done |
 | 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | in progress |
 | 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | done |
-| 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | ready |
+| 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | done |
 
 ### Review follow-ups
 

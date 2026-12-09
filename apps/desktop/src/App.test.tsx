@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "./App";
 import type { PodList } from "./ipc";
 
@@ -347,4 +347,54 @@ test("Join setup opens accessible channels or requests the supplied ID", async (
   } finally {
     focus.mockRestore();
   }
+});
+
+test("Invite redemption enters the pending join flow", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => { focus.mockRestore(); });
+  const secret = `relay-invite-${"a".repeat(64)}`;
+  const pin = "b".repeat(128);
+  const pending = {
+    pod: "root/child", id: "request-id", requester: "worker-1",
+    created_at: "2026-12-07T00:00:00Z", state: { status: "pending" },
+  };
+  const redeem = vi.fn().mockRejectedValueOnce("unreachable").mockResolvedValueOnce(pending);
+  const listing = { actor: "worker-1", pods: [] };
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "connection_status": return { kind: "disconnected", endpoint: null };
+      case "redeem_invite": return redeem(args);
+      case "connect": return { kind: "connected", endpoint, listing, sessionId: "join" };
+      case "list_pods": return listing;
+      case "list_join_requests": return [pending];
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Join an existing workspace" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use an invite" }));
+  fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
+  fireEvent.change(screen.getByLabelText("SHA-512 SPKI pin (if issued)"), { target: { value: pin } });
+  fireEvent.change(screen.getByLabelText("Full pod ID"), { target: { value: pending.pod } });
+  const masked = screen.getByLabelText<HTMLInputElement>("Invite secret");
+  expect(masked.type).toBe("password");
+  fireEvent.change(masked, { target: { value: secret } });
+  fireEvent.click(screen.getByRole("button", { name: "Redeem invite" }));
+  expect(masked.value).toBe("");
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Relay.");
+  fireEvent.change(masked, { target: { value: secret } });
+  fireEvent.click(screen.getByRole("button", { name: "Redeem invite" }));
+  expect(redeem).toHaveBeenCalledTimes(2);
+  expect(redeem).toHaveBeenCalledWith({ input: {
+    endpoint, pod: pending.pod, id: expect.any(String), spkiSha512: pin, secret,
+  } });
+  expect(redeem.mock.calls[0]).toEqual(redeem.mock.calls[1]);
+  expect(await screen.findByText(/Request for root\/child is pending/)).toBeTruthy();
+  expect(screen.queryByText(secret)).toBeNull();
+  expect(ipc.mock.calls.some(([command]) => command === "connect")).toBe(false);
+  fireEvent.change(screen.getByLabelText("Bearer token"), { target: { value: "operator-bearer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(await screen.findByRole("heading", { name: "Requests" })).toBeTruthy();
+  expect(await screen.findByText("Pending")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "#root/child" })).toBeNull();
 });

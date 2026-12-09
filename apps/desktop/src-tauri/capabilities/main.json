@@ -29,6 +29,7 @@
     "allow-grant-worker",
     "allow-revoke-worker",
     "allow-list-join-requests",
-    "allow-write-join-request"
+    "allow-write-join-request",
+    "allow-redeem-invite"
   ]
 }

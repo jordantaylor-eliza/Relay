@@ -17,7 +17,8 @@ use relay_desktop::{
         ApprovalOutcome, JoinAction, JoinRole, JoinSelection, JoinState, JoinWrite,
         ProjectApproval, ProjectJoin,
     },
-    transport::{RelayClient, tls_builder},
+    pin::Pin,
+    transport::{RelayClient, redeem_invite, tls_builder},
     views::{PodId, ThreadCursor},
 };
 use serde_json::{Value, json};
@@ -80,6 +81,7 @@ async fn create_pods(root: &Path) {
 struct RelayPeer {
     endpoint: Endpoint,
     ca: CertificateDer<'static>,
+    pin: Pin,
     _process: Child,
 }
 
@@ -147,6 +149,7 @@ async fn serve(root: &Path) -> RelayPeer {
     RelayPeer {
         endpoint,
         ca: ca.der().clone(),
+        pin: Pin::for_leaf(cert.der()).unwrap(),
         _process: server,
     }
 }
@@ -1096,4 +1099,66 @@ async fn relay_https_bootstrap_bounds_listener_headers_and_files() {
 #[tokio::test]
 async fn relay_https_onboarding_join_requires_approval() {
     onboarding::relay_https_onboarding_join_requires_approval().await;
+}
+
+// Ticket 37, native desktop transport with the real Relay HTTPS listener.
+#[tokio::test]
+async fn relay_invite_transport_uses_verified_https_without_bearer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    let peer = serve(&root).await;
+    let output = Command::new(relay_binary())
+        .arg("--root")
+        .arg(&root)
+        .args([
+            "--agent",
+            "owner",
+            "--pod",
+            CHILD,
+            "--json",
+            "pod",
+            "invite",
+            "issue",
+            "without-pods",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success());
+    let issued: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let secret = issued["secret"].as_str().unwrap();
+    let pod = PodId::try_from(CHILD.to_owned()).unwrap();
+    let id = Uuid::new_v4();
+    let invalid_pin = Pin::parse(&"0".repeat(128)).unwrap();
+    assert!(matches!(
+        redeem_invite(
+            peer.endpoint.clone(),
+            Some(invalid_pin),
+            pod.clone(),
+            id,
+            secret
+        )
+        .await,
+        Err(ConnectionError::Unreachable)
+    ));
+    let pending = redeem_invite(
+        peer.endpoint.clone(),
+        Some(peer.pin),
+        pod.clone(),
+        id,
+        secret,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pending.id, id);
+    assert_eq!(pending.requester.as_str(), "without-pods");
+    assert!(matches!(pending.state, JoinState::Pending {}));
+    let replay = redeem_invite(peer.endpoint.clone(), Some(peer.pin), pod, id, secret)
+        .await
+        .unwrap();
+    assert_eq!(replay.id, pending.id);
+    let bearer = peer.connect_as(EMPTY_TOKEN);
+    bearer.initialize().await.unwrap();
+    assert!(bearer.list_pods().await.unwrap().pods.is_empty());
 }
