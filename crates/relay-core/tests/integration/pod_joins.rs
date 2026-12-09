@@ -9,7 +9,7 @@ use std::{
 use relay_core::{
     Error, PodId,
     PodJoinDecision::{Approve, Deny},
-    PodJoinRequest, PodJoinRole, PodJoinState, PodRole, Relay,
+    PodJoinRequest, PodJoinRole, PodJoinSelection, PodJoinState, PodRole, Relay,
     WorkerState::{Active, Revoked},
 };
 use relay_storage::{LocalDirStorage, StorageError};
@@ -762,6 +762,37 @@ fn owner_pending_projects_filter_counts_and_pages() {
             "requests": [], "next": null, "project_counts": {}
         })
     );
+}
+
+// Ticket 31 AC 2, integration
+#[test]
+fn project_bulk_approve_limits_batch_to_one_page() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let lead = id("lead");
+    let parent = "project".parse().unwrap();
+    relay.create_pod(&parent, &lead, None).unwrap();
+    let reviewed: Vec<_> = (0..101)
+        .map(|i| PodJoinSelection {
+            pod: parent.clone(),
+            id: request(&relay, &parent, &format!("applicant-{i}")).id,
+        })
+        .collect();
+    let pending = || relay.list_owner_pending_joins(&lead, None, None).unwrap();
+
+    assert!(matches!(
+        relay.approve_project_joins(&parent, &lead, &reviewed),
+        Err(Error::InvalidProjectApprovalSelection)
+    ));
+    assert_eq!(pending().project_counts.unwrap()[&id("project")], 101);
+
+    let approved = relay
+        .approve_project_joins(&parent, &lead, &reviewed[..100])
+        .unwrap();
+    assert_eq!(approved.len(), 100);
+    let remaining = pending().requests;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, reviewed[100].id);
 }
 
 // Ticket 31 AC 3, integration
