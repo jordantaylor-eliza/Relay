@@ -204,7 +204,8 @@ fn fixture(request: Value) -> Response<Full<Bytes>> {
                 {"name":"pod_list"}, {"name":"pod_show"}, {"name":"thread"},
                 {"name":"send"}, {"name":"reply"}, {"name":"steer"}, {"name":"pod_grant"},
                 {"name":"pod_revoke"}, {"name":"pod_join_list"}, {"name":"pod_join_request"},
-                {"name":"pod_join_withdraw"}, {"name":"pod_join_approve"}, {"name":"pod_join_deny"}
+                {"name":"pod_join_withdraw"}, {"name":"pod_join_approve"}, {"name":"pod_join_deny"},
+                {"name":"handoff"}, {"name":"claim"}
             ]}),
         ),
         _ => panic!("unexpected MCP method"),

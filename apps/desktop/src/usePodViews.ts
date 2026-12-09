@@ -1,11 +1,15 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { activeWorkers, errorMessage, type JoinRequest, type PodList, type Roster, type ThreadMessage } from "./ipc";
+import type { ClaimReceipt } from "./usePodWrites";
 
 const pollInterval = 5_000;
 const maxInterval = 60_000;
 
-export type Notice = { nick: string; kind: "joined" | "parted"; timestamp: string };
+type Notice = { timestamp: string } & (
+  | { nick: string; kind: "joined" | "parted" }
+  | { kind: "claim"; id: string; receipt: ClaimReceipt }
+);
 type Membership = { nicks: Set<string>; notices: Map<string | undefined, Notice[]> };
 export type PodDetails = { thread: ThreadMessage[]; roster: Roster; notices: Membership["notices"] };
 
@@ -37,6 +41,7 @@ export function usePodViews(
     denyAccess: (pod: string) => void;
     markStale: (pod: string) => void;
     markSeen: (pod: string, seq: string) => void;
+    acknowledgeClaim: (pod: string, id: string, receipt: ClaimReceipt) => void;
   }>(null);
 
   useLayoutEffect(() => {
@@ -141,7 +146,7 @@ export function usePodViews(
           setDetails({ roster, thread, notices });
           setFresh(true);
         }
-        const scopes = reviewing ? [null, ...owned] : target && owned.has(target) ? [target] : [];
+        const scopes = reviewing ? [null, ...owned] : target ? (owned.has(target) ? [null, target] : [null]) : [];
         const requests = new Map<string | null, JoinRequest[]>();
         for (const scope of scopes) {
           try {
@@ -270,6 +275,20 @@ export function usePodViews(
         if (pod !== target || !foreground()) return;
         setSeen((previous) => previous.has(target) && advanced(seq, previous.get(target))
           ? new Map(previous).set(target, seq) : previous);
+      },
+      acknowledgeClaim(target, id, receipt) {
+        const membership = memberships.get(target);
+        if (pod !== target || !membership) return;
+        for (const notices of membership.notices.values()) {
+          if (notices.some((notice) => notice.kind === "claim" && notice.id === id && notice.receipt.epoch === receipt.epoch)) return;
+        }
+        const anchor = thread.at(-1)?.seq;
+        const notices = new Map(membership.notices).set(anchor, [
+          ...(membership.notices.get(anchor) ?? []),
+          { kind: "claim", id, receipt, timestamp: new Date().toISOString() },
+        ]);
+        membership.notices = notices;
+        setDetails((current) => current && { ...current, notices });
       },
     };
     window.addEventListener("focus", focus);

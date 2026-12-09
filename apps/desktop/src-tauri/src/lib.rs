@@ -7,7 +7,7 @@ pub mod views;
 #[cfg(test)]
 mod credential_tests;
 
-use actions::{WriteRequest, write_request};
+use actions::{Claim, ClaimReceipt, WriteRequest, write_request};
 use credentials::{Credentials, MacKeychain, Token};
 use joins::{JoinRequest, JoinWrite};
 use reqwest::Url;
@@ -273,6 +273,33 @@ async fn steer(state: State<'_, Mutex<Connection>>, request: Value) -> Result<()
 }
 
 #[tauri::command]
+async fn handoff(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<(), ConnectionError> {
+    state
+        .lock()
+        .await
+        .write(request, RelayClient::handoff)
+        .await
+}
+
+#[tauri::command]
+async fn claim(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<ClaimReceipt, ConnectionError> {
+    let WriteRequest { session_id, input } = write_request::<Claim>(request)?;
+    state
+        .lock()
+        .await
+        .call_session(session_id, async |session| {
+            session.client.claim(&session.listing.actor, input).await
+        })
+        .await
+}
+
+#[tauri::command]
 async fn grant_worker(
     state: State<'_, Mutex<Connection>>,
     request: Value,
@@ -353,6 +380,8 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             send,
             reply,
             steer,
+            handoff,
+            claim,
             grant_worker,
             revoke_worker,
             list_join_requests,

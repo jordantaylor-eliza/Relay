@@ -12,7 +12,7 @@ use data_encoding::HEXLOWER;
 use http_body_util::Full;
 use hyper::{Response, body::Bytes};
 use relay_desktop::{
-    actions::{Reply, SendMessage, Steer, WorkerTarget},
+    actions::{Claim, Handoff, Reply, SendMessage, Steer, WorkerTarget},
     joins::{JoinAction, JoinRole, JoinWrite},
     transport::{RelayClient, tls_builder},
     views::{PodId, ThreadCursor},
@@ -293,24 +293,7 @@ async fn thread_and_roster_follow_the_token_actors_selected_pod() {
     );
 }
 
-// Ticket 17 AC 1, integration
-#[tokio::test]
-async fn message_retry_reuses_uuid_and_preserves_reply_parent() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("root");
-    create_pods(&root).await;
-    run(
-        &root,
-        "owner",
-        &["--pod", "project", "pod", "grant", "worker-1"],
-    )
-    .await;
-    let relay = serve(&root).await;
-    let worker = relay.connect_as(TOKEN);
-    let pod = PodId::try_from(CHILD.to_owned()).unwrap();
-    let parent = Uuid::new_v4();
-    let reply_id = Uuid::new_v4();
-
+async fn lose_first_ack(relay: &RelayPeer) -> (super::Peer, Arc<Mutex<Vec<Value>>>) {
     let mut roots = RootCertStore::empty();
     roots.add(relay.ca.clone()).unwrap();
     let forward = reqwest::Client::builder()
@@ -368,6 +351,28 @@ async fn message_retry_reuses_uuid_and_preserves_reply_parent() {
         }
     })
     .await;
+    (proxy, requests)
+}
+
+// Ticket 17 AC 1, integration
+#[tokio::test]
+async fn message_retry_reuses_uuid_and_preserves_reply_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    run(
+        &root,
+        "owner",
+        &["--pod", "project", "pod", "grant", "worker-1"],
+    )
+    .await;
+    let relay = serve(&root).await;
+    let worker = relay.connect_as(TOKEN);
+    let pod = PodId::try_from(CHILD.to_owned()).unwrap();
+    let parent = Uuid::new_v4();
+    let reply_id = Uuid::new_v4();
+
+    let (proxy, requests) = lose_first_ack(&relay).await;
     let app = authenticated_client(proxy.endpoint.clone(), Some(proxy.root.clone()), TOKEN);
 
     let send = SendMessage {
@@ -724,4 +729,123 @@ async fn relay_https_rechecks_owner_for_join_decisions() {
             .len(),
         1
     );
+}
+
+// Ticket 29 AC 3, integration through the real Relay HTTPS server.
+#[tokio::test]
+async fn relay_https_desktop_claim_uses_own_inbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    run(
+        &root,
+        "owner",
+        &["--pod", "project", "pod", "grant", "worker-1"],
+    )
+    .await;
+    let id = Uuid::new_v4();
+    let relay = serve(&root).await;
+    let owner = relay.connect_as(OWNER_TOKEN);
+    let worker = relay.connect_as(TOKEN);
+    let pod = PodId::try_from(CHILD.to_owned()).unwrap();
+    let parent = PodId::try_from("project".to_owned()).unwrap();
+    owner
+        .handoff(Handoff {
+            pod: pod.clone(),
+            id,
+            stream: "build".parse().unwrap(),
+            to: Some(["worker-1".parse().unwrap()]),
+            all: false,
+            body: "Build".into(),
+        })
+        .await
+        .unwrap();
+
+    let owner_actor = owner.list_pods().await.unwrap().actor;
+    let worker_actor = worker.list_pods().await.unwrap().actor;
+    assert!(matches!(
+        owner
+            .claim(
+                &owner_actor,
+                Claim {
+                    pod: pod.clone(),
+                    id
+                }
+            )
+            .await,
+        Err(ConnectionError::ClaimUnavailable)
+    ));
+    assert!(matches!(
+        worker.claim(&worker_actor, Claim { pod: parent, id }).await,
+        Err(ConnectionError::ClaimUnavailable)
+    ));
+    let now = time::UtcDateTime::now();
+    let first = worker
+        .claim(
+            &worker_actor,
+            Claim {
+                pod: pod.clone(),
+                id,
+            },
+        )
+        .await
+        .unwrap();
+    let expiry = time::UtcDateTime::parse(
+        &first.expires_at,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert!(expiry >= now + time::Duration::minutes(15));
+    assert!(expiry <= time::UtcDateTime::now() + time::Duration::minutes(15));
+    let next = worker
+        .claim(
+            &worker_actor,
+            Claim {
+                pod: pod.clone(),
+                id,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.expires_at, first.expires_at);
+    assert_eq!(next.epoch, first.epoch);
+    assert_eq!(worker.read_thread(&pod, None).await.unwrap().len(), 1);
+}
+
+// Ticket 29 AC 4, integration with a lost HTTPS acknowledgment after commit.
+#[tokio::test]
+async fn relay_https_desktop_handoff_retries_once_in_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    let relay = serve(&root).await;
+    let worker = relay.connect_as(TOKEN);
+    let owner = relay.connect_as(OWNER_TOKEN);
+    let pod = PodId::try_from(CHILD.to_owned()).unwrap();
+    let parent = PodId::try_from("project".to_owned()).unwrap();
+    let (proxy, requests) = lose_first_ack(&relay).await;
+    let app = authenticated_client(proxy.endpoint.clone(), Some(proxy.root.clone()), TOKEN);
+    let id = Uuid::new_v4();
+    let handoff = Handoff {
+        pod: pod.clone(),
+        id,
+        stream: "build".parse().unwrap(),
+        to: Some(["owner".parse().unwrap()]),
+        all: false,
+        body: "Build".into(),
+    };
+    assert_eq!(
+        app.handoff(handoff.clone()).await,
+        Err(ConnectionError::Protocol)
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    app.handoff(handoff).await.unwrap();
+    let args = json!({"pod": CHILD, "id": id, "to": ["owner"], "all": false, "stream": "build", "body": "Build"});
+    assert_eq!(*requests.lock().unwrap(), [args.clone(), args]);
+    let thread = serde_json::to_value(worker.read_thread(&pod, None).await.unwrap()).unwrap();
+    assert_eq!(thread.as_array().unwrap().len(), 1);
+    assert_eq!(thread[0]["id"], json!(id));
+    assert_eq!(thread[0]["from"], "worker-1");
+    assert_eq!(thread[0]["content"]["type"], "handoff");
+    assert!(owner.read_thread(&parent, None).await.unwrap().is_empty());
 }

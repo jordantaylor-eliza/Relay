@@ -53,6 +53,11 @@ or through the CLI or MCP. Desktop owners see pending notices in their
 channels and review only the queues in their scope. Approval commits the
 decision and membership together. See [Request access to a pod](#request-access-to-a-pod).
 
+Enter `/help` in the desktop IRC input line for channel, messaging, handoff,
+steering, and request commands. Use `/claim UUID` to claim an assignment in
+the selected channel. Relay shows the lease expiry only in the caller's
+scrollback.
+
 List your current project memberships with `relay pod list 'PARENT/*'`.
 Read their inboxes with `relay --pod 'PARENT/*' inbox` and add `--watch` to
 print a new snapshot when they change. MCP clients use `pod_list` and poll
@@ -100,7 +105,7 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | done |
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | done |
 | 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | done |
-| 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
+| 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | done |
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | done |
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | ready |

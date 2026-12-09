@@ -35,7 +35,7 @@ fn invoke_with(
     )
 }
 
-// Tickets 15 AC 4 and 28 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
+// Tickets 15, 28 and 29 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
 #[test]
 fn production_ipc_is_main_webview_only() {
     let mut app = configure(mock_builder())
@@ -117,6 +117,11 @@ fn production_ipc_is_main_webview_only() {
             json!({"pod":"project/child","id":id,"stream":"build","body":"Hello"}),
         ),
         (
+            "handoff",
+            json!({"pod":"project/child","id":id,"stream":"build","to":["owner"],"body":"Hello"}),
+        ),
+        ("claim", json!({"pod":"project/child","id":id})),
+        (
             "grant_worker",
             json!({"pod":"project/child","agent":"worker"}),
         ),
@@ -142,6 +147,27 @@ fn production_ipc_is_main_webview_only() {
         .unwrap_err(),
         "invalidWrite"
     );
+    for (command, input) in [
+        (
+            "handoff",
+            json!({"pod":"project/child","id":id,"stream":"build","all":true,"body":"Hello","from":"owner"}),
+        ),
+        (
+            "claim",
+            json!({"pod":"project/child","id":id,"recipient":"owner"}),
+        ),
+        (
+            "claim",
+            json!({"pod":"project/child","id":id,"claimer":"owner"}),
+        ),
+        ("claim", json!({"pod":"project/child","id":id,"ttl":1})),
+        ("claim", json!({"id":id})),
+    ] {
+        assert_eq!(
+            invoke_with(&main, bundled, command, write(input)).unwrap_err(),
+            "invalidWrite"
+        );
+    }
     for command in [
         "connect",
         "connection_status",
@@ -154,6 +180,8 @@ fn production_ipc_is_main_webview_only() {
         "send",
         "reply",
         "steer",
+        "handoff",
+        "claim",
         "grant_worker",
         "revoke_worker",
         "list_join_requests",
