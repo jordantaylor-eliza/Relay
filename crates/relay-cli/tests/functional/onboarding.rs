@@ -447,10 +447,11 @@ fn mcp_bridge_continues_after_failed_posts() {
         json!(4),
         json!(5),
         json!(6),
-        Value::Null,
         json!(7),
+        Value::Null,
+        json!(8),
     ];
-    let success = json!({"jsonrpc":"2.0", "id":7, "result":{"tools":[]}});
+    let success = json!({"jsonrpc":"2.0", "id":8, "result":{"tools":[]}});
     let peer = HttpsPeer::start([
         Reply::Stall,
         Reply::Disconnect,
@@ -465,6 +466,14 @@ fn mcp_bridge_continues_after_failed_posts() {
             200,
             "",
             r#"{"jsonrpc":"2.0","id":6,"error":"sensitive-text"}"#,
+        )),
+        Reply::Http(http_reply(
+            200,
+            "",
+            &json!({"jsonrpc":"2.0", "id":7, "error":{
+                "code":-32602, "message":"sensitive-text", "data":BOB
+            }})
+            .to_string(),
         )),
         Reply::Disconnect,
         Reply::Http(http_reply(200, "", &success.to_string())),
@@ -484,8 +493,9 @@ fn mcp_bridge_continues_after_failed_posts() {
         .assert()
         .success()
         .stderr("");
-    let responses: Vec<Value> = std::str::from_utf8(&result.get_output().stdout)
-        .unwrap()
+    let stdout = std::str::from_utf8(&result.get_output().stdout).unwrap();
+    assert!(!stdout.contains(BOB));
+    let responses: Vec<Value> = stdout
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
@@ -493,7 +503,10 @@ fn mcp_bridge_continues_after_failed_posts() {
         .iter()
         .map(|id| json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32000, "message":"Relay HTTPS POST failed"}}))
         .collect();
-    expected.push(success);
+    expected.extend([
+        json!({"jsonrpc":"2.0", "id":7, "error":{"code":-32602, "message":"Relay MCP request failed"}}),
+        success,
+    ]);
     assert_eq!(responses, expected);
     peer.finish(&ids);
 }

@@ -286,7 +286,10 @@ impl Https {
                     self.protocol = Some(HeaderValue::from_str(version).map_err(|_| invalid())?);
                 }
             }
-            (None, Some(error)) if error["code"].is_i64() && error["message"].is_string() => {}
+            (None, Some(error)) if error["code"].is_i64() && error["message"].is_string() => {
+                return Ok(Some(json!({"jsonrpc": "2.0", "id": id,
+                    "error": {"code": error["code"], "message": "Relay MCP request failed"}})));
+            }
             _ => return Err(invalid()),
         }
         Ok(Some(response))

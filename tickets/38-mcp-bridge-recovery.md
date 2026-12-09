@@ -15,5 +15,5 @@
 
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
-| Failed POSTs return the matching error, keep the same process available, and never replay the POST or follow a redirect. Notifications stay silent. | Functional | `cargo test -p relay-cli --locked --test functional` runs `mcp_bridge_continues_after_failed_posts`. Cover timeout, disconnect, wrong response ID, redirect, and a failed notification before a successful call. Have the fixture count requests to detect replays. |
+| Failed POSTs return the matching error, keep the same process available, and never replay the POST or follow a redirect. Notifications stay silent. | Functional | `cargo test -p relay-cli --locked --test functional` runs `mcp_bridge_continues_after_failed_posts`. Cover timeout, disconnect, wrong response ID, redirect, a failed notification before a successful call, and redaction of remote JSON-RPC errors. Have the fixture count requests to detect replays. |
 | Authentication and certificate verification failures exit with redacted diagnostics. | Functional | The functional command runs `mcp_bridge_exits_on_http_auth_failure`, `mcp_bridge_exits_on_untrusted_certificate`, and `mcp_bridge_rejects_wrong_pin_and_name`. Check both auth statuses, an untrusted chain, and pinned verification failures. |
