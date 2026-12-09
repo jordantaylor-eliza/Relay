@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "./App";
-import type { PodList, ThreadMessage } from "./ipc";
+import type { JoinRequest, PodList, ThreadMessage } from "./ipc";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -58,6 +58,7 @@ function stub(overrides: CommandMocks = {}) {
       workers: [{ agent: "worker-1", state: "active" }, { agent: "former-worker", state: "revoked" }],
     }),
     read_thread: (args?: InvokeArgs) => args && "after" in args && args.after ? [] : [message],
+    list_join_requests: () => [],
     ...overrides,
   };
   ipc.mockImplementation(async (command, args) => {
@@ -94,6 +95,215 @@ function calls(command: string) {
 function region(name: string) {
   return within(screen.getByRole("region", { name }));
 }
+
+const join: JoinRequest = {
+  pod: child,
+  id: "join-1",
+  requester: "visitor",
+  created_at: message.timestamp,
+  state: { status: "pending" },
+};
+const delegatedListing: PodList = {
+  actor: "delegate",
+  pods: [{ id: child, purpose, role: "owner" }],
+};
+const parentListing: PodList = {
+  actor: "owner-1",
+  pods: [
+    { id: "root", purpose: null, role: "owner" },
+    { id: child, purpose, role: "owner" },
+  ],
+};
+
+function joinScope(args?: InvokeArgs) {
+  const request = args && "request" in args ? args.request : null;
+  if (!request || typeof request !== "object" || !("input" in request)) throw new Error("Missing join request");
+  return request.input;
+}
+
+// Ticket 28 AC 1, UI
+test("My requests and channel access", async () => {
+  let own: JoinRequest[] = [];
+  let admitted = false;
+  const discover = (): PodList => ({ actor: "visitor", pods: admitted ? listing.pods.slice(1) : [] });
+  stub({
+    connection_status: () => ({ ...session, listing: discover() }),
+    list_pods: discover,
+    list_join_requests: (args) => { expect(joinScope(args)).toBeNull(); return own; },
+    write_join_request: () => {
+      own = own.length === 0 ? [join] : [{ ...join, state: { status: "withdrawn", actor: "visitor" } }];
+    },
+  });
+  await showApp();
+  await click("Requests");
+  expect(screen.getByText("No requests yet.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Full channel ID"), { target: { value: childButton } });
+  await click("Request access");
+  expect(calls("write_join_request")[0]?.[1]).toEqual({
+    request: { sessionId: "test-session", input: { pod: child, id: expect.any(String), action: { kind: "request" } } },
+  });
+  expect(region(`My requests for ${childButton}`).getByText("Pending")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: childButton })).toBeNull();
+  await click("Withdraw");
+  expect(calls("write_join_request")[1]?.[1]).toEqual({
+    request: { sessionId: "test-session", input: { pod: child, id: join.id, action: { kind: "withdraw" } } },
+  });
+  expect(screen.getByText("Withdrawn")).toBeTruthy();
+  own = [...own, { ...join, id: "join-2", state: { status: "approved", actor: "delegate", role: "worker" } }];
+  admitted = true;
+  await click("Refresh");
+  expect(screen.getByText("Approved by delegate as Worker")).toBeTruthy();
+  await click(childButton);
+  expect(region("Thread").getByText(message.content.body)).toBeTruthy();
+});
+
+// Ticket 28 AC 2, UI
+test("Private notices and owner queues", async () => {
+  let current = parentListing;
+  const parentRequest = { ...join, pod: "root", requester: "parent-visitor" };
+  stub({
+    connection_status: () => ({ ...session, listing: current }),
+    list_pods: () => current,
+    list_join_requests: (args) => {
+      const scope = joinScope(args);
+      if (scope === null) return [];
+      expect(current.pods.some(({ id, role }) => id === scope && role === "owner")).toBe(true);
+      return scope === child ? [join] : [parentRequest];
+    },
+  });
+  await showApp();
+  await click(childButton);
+  await advance(5_000);
+  expect(region("Scrollback").getAllByText("visitor requested access")).toHaveLength(1);
+  await click("#root");
+  expect(region("Scrollback").getByText("parent-visitor requested access")).toBeTruthy();
+  expect(screen.queryByText("visitor requested access")).toBeNull();
+  await click("Requests");
+  expect(region("Owner queue for #root").getByText("parent-visitor")).toBeTruthy();
+  expect(region(`Owner queue for ${childButton}`).getByText("visitor")).toBeTruthy();
+
+  cleanup();
+  current = delegatedListing;
+  await showApp();
+  await click(childButton);
+  expect(region("Scrollback").getByText("visitor requested access")).toBeTruthy();
+  await click("Requests");
+  expect(screen.queryByRole("region", { name: "Owner queue for #root" })).toBeNull();
+  expect(region(`Owner queue for ${childButton}`).getByText("visitor")).toBeTruthy();
+  current = { ...delegatedListing, pods: [] };
+  await click("Refresh");
+  expect(screen.queryByText("visitor")).toBeNull();
+  expect(screen.queryByText("Owner queues")).toBeNull();
+
+  for (const nonOwner of [listing, { actor: "outsider", pods: [] }]) {
+    cleanup();
+    current = nonOwner;
+    await showApp();
+    if (current.pods.length) {
+      await click(childButton);
+      expect(region("Scrollback").queryByText("visitor requested access")).toBeNull();
+    }
+    await click("Requests");
+    expect(screen.queryByText("visitor")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+  }
+});
+
+// Ticket 28 AC 3, UI
+test("Join approvals show scoped controls and decision actor", async () => {
+  let current = parentListing;
+  let record = join;
+  const reason = "<img src='https://remote.test/private-reason'>";
+  stub({
+    connection_status: () => ({ ...session, listing: current }),
+    list_pods: () => current,
+    list_join_requests: (args) => {
+      const scope = joinScope(args);
+      return scope === "root" ? [{ ...join, pod: "root" }] : scope === child ? [record] : [];
+    },
+    write_join_request: () => {
+      record = { ...join, state: current === parentListing
+        ? { status: "approved", actor: "owner-1", role: "subpod_owner" }
+        : { status: "denied", actor: "delegate", reason } };
+    },
+  });
+  await showApp();
+  await click("Requests");
+  const queue = () => region(`Owner queue for ${childButton}`);
+  const roles = queue().getByRole("combobox", { name: "Grant role" });
+  expect(roles).toHaveProperty("value", "worker");
+  expect(region("Owner queue for #root").queryByRole("option", { name: "Subpod owner" })).toBeNull();
+  fireEvent.change(roles, { target: { value: "subpod_owner" } });
+  await act(async () => { fireEvent.click(queue().getByRole("button", { name: "Approve" })); });
+  expect(calls("write_join_request").at(-1)?.[1]).toMatchObject({ request: {
+    input: { pod: child, id: join.id, action: { kind: "approve", role: "subpod_owner" } },
+  } });
+  expect(queue().getByText("Approved by owner-1 as Subpod owner")).toBeTruthy();
+  expect(queue().queryByRole("button", { name: "Approve" })).toBeNull();
+
+  cleanup();
+  record = join;
+  current = delegatedListing;
+  const container = await showApp();
+  await click(childButton);
+  await click("Requests");
+  expect(queue().queryByRole("option", { name: "Subpod owner" })).toBeNull();
+  fireEvent.change(queue().getByLabelText("Denial reason (optional)"), { target: { value: reason } });
+  const rosterReads = calls("read_pod").length;
+  await click("Deny");
+  expect(calls("write_join_request").at(-1)?.[1]).toMatchObject({ request: {
+    input: { pod: child, id: join.id, action: { kind: "deny", reason } },
+  } });
+  expect(calls("read_pod").length).toBeGreaterThan(rosterReads);
+  expect(queue().getByText(/Denied by delegate/)).toBeTruthy();
+  expect(queue().getByText(reason)).toBeTruthy();
+  expect(container.querySelector("img")).toBeNull();
+  await click(childButton);
+  expect(region("Scrollback").queryByText(reason)).toBeNull();
+});
+
+// Ticket 28 AC 4, UI
+test("Join decisions handle retries and access changes", async () => {
+  let current = delegatedListing;
+  let writeCount = 0;
+  let failDelayed: (failure: string) => void = () => { throw new Error("No delayed decision"); };
+  const delayed = new Promise<void>((_, reject) => { failDelayed = reject; });
+  stub({
+    connection_status: () => ({ ...session, listing: current }),
+    list_pods: () => current,
+    list_join_requests: (args) => joinScope(args) === child ? [join] : [],
+    write_join_request: () => {
+      writeCount += 1;
+      if (writeCount === 1) throw "Untrusted response containing private data";
+      if (writeCount === 2) throw "joinConflict";
+      return delayed;
+    },
+  });
+  await showApp();
+  await click("Requests");
+  fireEvent.change(screen.getByLabelText("Denial reason (optional)"), { target: { value: "First reason" } });
+  await click("Deny");
+  expect(screen.getByRole("alert").textContent).toMatch(/could not confirm/);
+  expect(screen.queryByText(/private data/)).toBeNull();
+  expect(screen.getByLabelText("Denial reason (optional)").matches(":disabled")).toBe(true);
+  await click("Retry request action");
+  expect(calls("write_join_request")[1]?.[1]).toEqual(calls("write_join_request")[0]?.[1]);
+  expect(screen.getByRole("alert").textContent).toMatch(/conflicts/);
+  expect(calls("list_join_requests").length).toBeGreaterThanOrEqual(6);
+  await click("Approve");
+  current = { ...delegatedListing, pods: [] };
+  await click("Refresh");
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toMatch(/no longer have access/);
+  await click("Settings");
+  await act(async () => { failDelayed("authentication"); });
+  expect(screen.getByText("Settings", { selector: "h1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  await click("Requests");
+  expect(screen.queryByRole("button", { name: "Retry request action" })).toBeNull();
+  expect(screen.queryByText("visitor")).toBeNull();
+});
 
 // Ticket 16 AC 1, UI
 describe("Pod thread and roster", () => {

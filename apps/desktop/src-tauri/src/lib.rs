@@ -1,5 +1,6 @@
 pub mod actions;
 mod credentials;
+pub mod joins;
 pub mod transport;
 pub mod views;
 
@@ -8,6 +9,7 @@ mod credential_tests;
 
 use actions::{WriteRequest, write_request};
 use credentials::{Credentials, MacKeychain, Token};
+use joins::{JoinRequest, JoinWrite};
 use reqwest::Url;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -77,11 +79,22 @@ impl Connection {
         operation: impl AsyncFnOnce(&RelayClient, T) -> Result<(), ConnectionError>,
     ) -> Result<(), ConnectionError> {
         let WriteRequest { session_id, input } = write_request(request)?;
+        self.call_session(session_id, async |session| {
+            operation(&session.client, input).await
+        })
+        .await
+    }
+
+    async fn call_session<T>(
+        &mut self,
+        session_id: Uuid,
+        operation: impl AsyncFnOnce(&mut Session) -> Result<T, ConnectionError>,
+    ) -> Result<T, ConnectionError> {
         self.call(async |session| {
             if session.id != session_id {
                 return Err(ConnectionError::Disconnected);
             }
-            operation(&session.client, input).await
+            operation(session).await
         })
         .await
     }
@@ -283,6 +296,42 @@ async fn revoke_worker(
         .await
 }
 
+#[tauri::command]
+async fn list_join_requests(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<Vec<JoinRequest>, ConnectionError> {
+    let WriteRequest { session_id, input } = write_request::<Option<PodId>>(request)?;
+    state
+        .lock()
+        .await
+        .call_session(session_id, async |session| {
+            session
+                .client
+                .list_join_requests(&session.listing.actor, input.as_ref())
+                .await
+        })
+        .await
+}
+
+#[tauri::command]
+async fn write_join_request(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<(), ConnectionError> {
+    let WriteRequest { session_id, input } = write_request::<JoinWrite>(request)?;
+    state
+        .lock()
+        .await
+        .call_session(session_id, async |session| {
+            session
+                .client
+                .write_join_request(&session.listing.actor, input)
+                .await
+        })
+        .await
+}
+
 pub fn navigation_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
     matches!(
         url.as_str(),
@@ -305,7 +354,9 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             reply,
             steer,
             grant_worker,
-            revoke_worker
+            revoke_worker,
+            list_join_requests,
+            write_join_request
         ])
         .setup(|app| {
             let args: Vec<_> = std::env::args_os().skip(1).collect();

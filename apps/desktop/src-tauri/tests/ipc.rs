@@ -35,7 +35,7 @@ fn invoke_with(
     )
 }
 
-// Ticket 15 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
+// Tickets 15 AC 4 and 28 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
 #[test]
 fn production_ipc_is_main_webview_only() {
     let mut app = configure(mock_builder())
@@ -75,6 +75,34 @@ fn production_ipc_is_main_webview_only() {
         })
     };
     let id = "f39592a0-782b-4972-abf0-83c6dfe88508";
+    for scope in [json!(null), json!("project/child")] {
+        assert_eq!(
+            invoke_with(&main, bundled, "list_join_requests", write(scope)).unwrap_err(),
+            "disconnected"
+        );
+    }
+    for action in [
+        json!({"kind": "request"}),
+        json!({"kind": "withdraw"}),
+        json!({"kind": "approve", "role": "worker"}),
+        json!({"kind": "deny", "reason": "Try again later"}),
+    ] {
+        assert_eq!(
+            invoke_with(
+                &main,
+                bundled,
+                "write_join_request",
+                write(json!({"pod": "project/child", "id": id, "action": action}))
+            )
+            .unwrap_err(),
+            "disconnected"
+        );
+    }
+    assert_eq!(
+        invoke_with(&main, bundled, "write_join_request",
+            write(json!({"pod": "project/child", "id": id, "action": {"kind": "approve", "role": "worker", "actor": "owner"}}))).unwrap_err(),
+        "invalidWrite"
+    );
     for (command, input) in [
         (
             "send",
@@ -128,6 +156,8 @@ fn production_ipc_is_main_webview_only() {
         "steer",
         "grant_worker",
         "revoke_worker",
+        "list_join_requests",
+        "write_join_request",
     ] {
         for (webview, url) in [(&other, bundled), (&main, remote)] {
             let error = invoke(webview, url, command).expect_err("IPC denied");

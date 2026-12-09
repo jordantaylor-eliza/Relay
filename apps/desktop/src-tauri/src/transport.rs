@@ -30,6 +30,11 @@ const REQUIRED_TOOLS: &[&str] = &[
     "steer",
     "pod_grant",
     "pod_revoke",
+    "pod_join_list",
+    "pod_join_request",
+    "pod_join_withdraw",
+    "pod_join_approve",
+    "pod_join_deny",
 ];
 const MAX_ENDPOINT_BYTES: usize = 2048;
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
@@ -57,6 +62,9 @@ pub enum ConnectionError {
     OwnerFixed,
     UnknownWorker,
     RevokedWorker,
+    JoinConflict,
+    JoinPending,
+    JoinIneligible,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -433,6 +441,15 @@ fn decode_tool_result<T: DeserializeOwned>(result: Value) -> Result<T, Connectio
             "the pod owner is fixed" => ConnectionError::OwnerFixed,
             "unknown pod worker" => ConnectionError::UnknownWorker,
             "revoked worker IDs cannot be granted again" => ConnectionError::RevokedWorker,
+            "pod join request conflicts with the current state"
+            | "pod join request does not exist" => ConnectionError::JoinConflict,
+            "agent is ineligible to request access to this pod" => ConnectionError::JoinIneligible,
+            _ if text
+                .strip_prefix("a pod join request is already pending with ID ")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) =>
+            {
+                ConnectionError::JoinPending
+            }
             _ => ConnectionError::Protocol,
         }),
         _ => Err(ConnectionError::Protocol),

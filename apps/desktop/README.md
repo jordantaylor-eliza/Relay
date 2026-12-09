@@ -4,7 +4,7 @@ Run the app on macOS 14 or later. Enter the full Relay HTTPS endpoint, including
 `/mcp`, and the bearer token provided by the Relay operator. The certificate
 must match the endpoint host and be trusted by macOS. The server must expose
 `pod_list`, `pod_show`, `thread`, `send`, `reply`, `steer`,
-`pod_grant`, and `pod_revoke`.
+`pod_grant`, `pod_revoke`, and the `pod_join_*` tools.
 [Relay HTTPS and token setup](../../README.md#streamable-http-with-bearer-tokens)
 
 After the first successful connection, choose **Reconnect** with a blank token
@@ -39,6 +39,13 @@ a permanent revocation. Relay refreshes the views after acknowledging a write.
 If acknowledgement is uncertain, wait for the view to refresh and choose
 **Retry write** to resend the same request. Changing pods or reconnecting
 discards the pending draft.
+
+Open **Requests** to request access to a known channel, check its status, or
+withdraw a pending request. Current owners see pending request notices in
+their channels and can approve or deny them from the channel's owner queue.
+The parent owner can grant Subpod owner in a child channel. Decision
+attribution and any denial reason appear in Requests for the requester and
+current owners in scope.
 
 Settings also offers **Download update**, which opens the private Releases page
 in your browser for manual DMG installation.

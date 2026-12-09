@@ -48,9 +48,10 @@ on a Mac to open the client. Preview installation and desktop startup leave
 Relay roots and saved connections alone. Use the launcher's `--demo` option
 to start a seeded HTTPS fixture with its own credentials and trust.
 
-Agents can request access to a known pod through the CLI or MCP. Owners
-review requests in their own scope, and approval commits the decision and
-membership together. See [Request access to a pod](#request-access-to-a-pod).
+Agents can request access to a known channel in the desktop **Requests** view
+or through the CLI or MCP. Desktop owners see pending notices in their
+channels and review only the queues in their scope. Approval commits the
+decision and membership together. See [Request access to a pod](#request-access-to-a-pod).
 
 List your current project memberships with `relay pod list 'PARENT/*'`.
 Read their inboxes with `relay --pod 'PARENT/*' inbox` and add `--watch` to
