@@ -55,8 +55,9 @@ manual dispatch on `main` by the repository owner. See the
 [desktop distribution guide](apps/desktop/distribution.md) for installation,
 updates, and release setup. The first signed run and smoke are pending.
 On first run, join an existing workspace or create a private local workspace
-with the app-bundled Relay server. Local creation requires a macOS build
-provisioned for its device-only Keychain credential.
+with the app-bundled Relay server. Relay prefers the Data Protection Keychain
+for the owner credential. Unsigned and ad-hoc previews use the local login
+Keychain when macOS denies the protected write for a missing entitlement.
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
 on a Mac to open the client. Preview installation and desktop startup leave
 Relay roots and saved connections alone. Use the launcher's `--demo` option

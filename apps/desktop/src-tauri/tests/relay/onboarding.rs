@@ -2,10 +2,15 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use rcgen::KeyPair;
 use relay_desktop::{
+    MacKeychain, OwnerStore,
     pin::Pin,
     workspace::{AgentSetup, ParentPod, Workspace, generate_owner_bearer},
 };
 use rustls::pki_types::pem::PemObject;
+use security_framework::{
+    item::{ItemClass, ItemSearchOptions},
+    os::macos::keychain::SecKeychain,
+};
 use tokio::io::AsyncWriteExt;
 
 use super::*;
@@ -35,6 +40,75 @@ fn as_agent(setup: &AgentSetup, token: &str) -> RelayClient {
         Pin::parse(&setup.spki_sha512).unwrap().tls().unwrap(),
     )
     .unwrap()
+}
+
+// Ticket 35 AC 8, integration
+pub async fn relay_https_login_keychain_create_reconnect_rotate_and_remove() {
+    const SERVICE: &str = "com.jordantaylor-eliza.relay.workspace-owner";
+    let keychain = MacKeychain;
+    let store = keychain.probe_owner_access().unwrap();
+    assert_eq!(store, OwnerStore::Login);
+    let login = SecKeychain::open(
+        std::env::home_dir()
+            .unwrap()
+            .join("Library/Keychains/login.keychain-db"),
+    )
+    .unwrap();
+    let (dir, mut original) = workspace();
+    let parent = || ParentPod::new("project".into(), "First channel".into()).unwrap();
+    let (_, listing, setup) = original
+        .create_and_start(
+            parent(),
+            |endpoint| keychain.create_owner(endpoint, store),
+            |endpoint| keychain.delete_owner(endpoint),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listing.actor.as_str(), "relay-desktop-owner");
+    original.stop().await;
+    drop(original);
+
+    let endpoint = &setup.endpoint;
+    let mut item = ItemSearchOptions::new();
+    item.keychains(&[login])
+        .class(ItemClass::generic_password())
+        .service(SERVICE)
+        .account(endpoint.as_str())
+        .load_attributes(true);
+    let attributes = item.search().unwrap();
+    assert_eq!(attributes.len(), 1);
+    assert!(!attributes[0].simplify_dict().unwrap().contains_key("sync"));
+
+    let mut reopened = Workspace::new(dir.path().join("app"), relay_binary());
+    let token = keychain.owner(endpoint).unwrap().unwrap();
+    let (_, listing, reconnected) = reopened.start(&token, false).await.unwrap();
+    assert_eq!(listing.pods.len(), 1);
+    assert_eq!(reconnected.spki_sha512, setup.spki_sha512);
+    let (_, _, rotated) = reopened.start(&token, true).await.unwrap();
+    assert_ne!(rotated.spki_sha512, setup.spki_sha512);
+
+    reopened.stop().await;
+    keychain.delete_owner(endpoint).unwrap();
+    reopened.remove().await.unwrap();
+    assert!(keychain.owner(endpoint).unwrap().is_none());
+    assert!(reopened.saved().unwrap().is_none());
+
+    let mut failed = None;
+    let mut occupied = None;
+    let result = reopened
+        .create_and_start(
+            parent(),
+            |endpoint| {
+                failed = Some(endpoint.clone());
+                occupied = Some(occupy(endpoint));
+                keychain.create_owner(endpoint, store)
+            },
+            |endpoint| keychain.delete_owner(endpoint),
+        )
+        .await;
+    assert!(matches!(result, Err(ConnectionError::Workspace)));
+    assert!(reopened.saved().unwrap().is_none());
+    assert!(keychain.owner(&failed.unwrap()).unwrap().is_none());
 }
 
 // Ticket 35 AC 2 and 5, integration

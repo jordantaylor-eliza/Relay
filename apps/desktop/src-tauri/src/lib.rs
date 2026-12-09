@@ -12,7 +12,8 @@ mod credential_tests;
 
 use actions::{Claim, ClaimReceipt, WriteRequest, write_request};
 use connections::{ConnectionStatus, Connections, Keychain, Profile, Session, Token};
-use credentials::MacKeychain;
+use credentials::is_unsigned_build;
+pub use credentials::{MacKeychain, OwnerStore};
 use joins::{ApprovalResult, JoinRequest, JoinWrite, ProjectApproval, ProjectCounts, ProjectJoin};
 use pin::Pin;
 use relay_schema::Identifier;
@@ -122,7 +123,10 @@ impl Connection {
         verify_relay_bundle().await?;
         let token = match MacKeychain.owner(&endpoint)? {
             Some(token) => token,
-            None if workspace.needs_owner()? => MacKeychain.create_owner(&endpoint)?,
+            None if workspace.needs_owner()? => {
+                let store = MacKeychain.probe_owner_access()?;
+                MacKeychain.create_owner(&endpoint, store)?
+            }
             None => return Err(ConnectionError::OwnerKeychain),
         };
         let managed = workspace.start(&token, rotate).await?;
@@ -172,10 +176,21 @@ async fn verify_relay_bundle() -> Result<(), ConnectionError> {
         .nth(3)
         .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
         .ok_or(error)?;
+    let target = if !bundle
+        .join("Contents/_CodeSignature")
+        .try_exists()
+        .map_err(|_| error)?
+        && is_unsigned_build().map_err(|_| error)?
+    {
+        // Unsigned previews have no bundle seal. The bundled Relay binary is signed separately.
+        exe.with_file_name("relay")
+    } else {
+        bundle.to_path_buf()
+    };
     let mut verify = tokio::process::Command::new("/usr/bin/codesign");
     verify
         .args(["--verify", "--strict", "--deep"])
-        .arg(bundle)
+        .arg(target)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
@@ -284,6 +299,8 @@ struct ConnectionOverview {
     networks: Vec<ConnectionStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     create_error: Option<ConnectionError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_store: Option<OwnerStore>,
 }
 
 #[tauri::command]
@@ -291,21 +308,26 @@ async fn connection_status(
     state: State<'_, Connection>,
 ) -> Result<ConnectionOverview, ConnectionError> {
     let mut networks = state.networks.status()?;
-    let create_error = if state.demo.is_none() {
+    let (owner_store, create_error) = if state.demo.is_none() {
         let workspace = state.workspace.lock().await;
         if let Some((endpoint, ready)) = workspace.saved()? {
             networks.push(state.networks.managed_status(endpoint, ready)?);
         }
-        networks
-            .is_empty()
-            .then(|| MacKeychain.probe_owner_access().err())
-            .flatten()
+        if networks.is_empty() {
+            match MacKeychain.probe_owner_access() {
+                Ok(store) => (Some(store), None),
+                Err(error) => (None, Some(error)),
+            }
+        } else {
+            (None, None)
+        }
     } else {
-        None
+        (None, None)
     };
     Ok(ConnectionOverview {
         networks,
         create_error,
+        owner_store,
     })
 }
 
@@ -352,12 +374,12 @@ async fn create_workspace(
     if state.demo.is_some() || !state.networks.status()?.is_empty() {
         return Err(ConnectionError::WorkspaceExists);
     }
-    MacKeychain.probe_owner_access()?;
+    let store = MacKeychain.probe_owner_access()?;
     verify_relay_bundle().await?;
     let managed = workspace
         .create_and_start(
             parent,
-            |endpoint| MacKeychain.create_owner(endpoint),
+            |endpoint| MacKeychain.create_owner(endpoint, store),
             |endpoint| MacKeychain.delete_owner(endpoint),
         )
         .await?;

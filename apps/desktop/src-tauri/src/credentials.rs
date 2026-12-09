@@ -1,13 +1,26 @@
+use core_foundation::{
+    base::{CFType, TCFType},
+    dictionary::{CFDictionary, CFDictionaryRef},
+    number::CFNumber,
+    string::{CFString, CFStringRef},
+};
 use security_framework::{
     access_control::{ProtectionMode, SecAccessControl},
     base::Error,
-    item::{ItemClass, ItemSearchOptions, Limit},
+    item::{ItemClass, ItemSearchOptions, Limit, SearchResult},
+    os::macos::{
+        code_signing::{Flags, SecCode},
+        keychain::SecKeychain,
+    },
     passwords::{
         PasswordOptions, delete_generic_password, delete_generic_password_options,
         generic_password, get_generic_password, set_generic_password, set_generic_password_options,
     },
 };
-use security_framework_sys::base::errSecItemNotFound;
+use security_framework_sys::{
+    base::{errSecItemNotFound, errSecParam, errSecSuccess},
+    code_signing::SecStaticCodeRef,
+};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -55,68 +68,194 @@ pub trait Keychain {
     fn delete(&mut self, endpoint: &Endpoint) -> Result<(), ConnectionError>;
 }
 
-pub(crate) struct MacKeychain;
+pub struct MacKeychain;
 
-impl MacKeychain {
-    fn owner_options(account: &str) -> PasswordOptions {
-        let mut options = PasswordOptions::new_generic_password(OWNER_SERVICE, account);
-        options.use_protected_keychain();
-        options.set_access_synchronized(Some(false));
-        options
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnerStore {
+    Protected,
+    Login,
+}
 
-    pub(crate) fn probe_owner_access(&self) -> Result<(), ConnectionError> {
-        // A read can report item not found even when the caller cannot write.
-        let account = format!("probe:{}", uuid::Uuid::new_v4());
-        Self::save_owner_password(&account, &[0])?;
-        delete_generic_password_options(Self::owner_options(&account)).map_err(owner_error)
-    }
-
-    pub(crate) fn owner(&self, endpoint: &Endpoint) -> Result<Option<Token>, ConnectionError> {
-        match generic_password(Self::owner_options(endpoint.as_str())) {
-            Ok(token) => Ok(Some(Zeroizing::new(token))),
-            Err(error) if error.code() == errSecItemNotFound => Ok(None),
-            Err(error) => Err(owner_error(error)),
+impl OwnerStore {
+    fn select(protected_write: Result<(), Error>) -> Result<Self, ConnectionError> {
+        match protected_write {
+            Ok(()) => Ok(Self::Protected),
+            Err(error) if error.code() == ERR_SEC_MISSING_ENTITLEMENT => Ok(Self::Login),
+            Err(_) => Err(ConnectionError::OwnerKeychain),
         }
     }
 
-    pub(crate) fn create_owner(&self, endpoint: &Endpoint) -> Result<Token, ConnectionError> {
-        let token = generate_owner_bearer()?;
-        Self::save_owner_password(endpoint.as_str(), &token)?;
-        Ok(token)
-    }
-
-    fn save_owner_password(account: &str, token: &[u8]) -> Result<(), ConnectionError> {
-        let mut options = Self::owner_options(account);
-        options.set_access_control(
-            SecAccessControl::create_with_protection(
-                Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
-                0,
-            )
-            .map_err(|_| ConnectionError::OwnerKeychain)?,
-        );
-        set_generic_password_options(token, options).map_err(owner_error)
-    }
-
-    pub(crate) fn delete_owner(&self, endpoint: &Endpoint) -> Result<(), ConnectionError> {
-        match delete_generic_password_options(Self::owner_options(endpoint.as_str())) {
-            Ok(()) => Ok(()),
-            Err(error)
-                if error.code() == errSecItemNotFound
-                    || error.code() == ERR_SEC_MISSING_ENTITLEMENT =>
-            {
-                Ok(())
+    fn save(self, account: &str, token: &[u8]) -> Result<(), Error> {
+        match self {
+            Self::Protected => {
+                let mut options = protected_options(account);
+                options.set_access_control(SecAccessControl::create_with_protection(
+                    Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
+                    0,
+                )?);
+                set_generic_password_options(token, options)
             }
-            Err(error) => Err(owner_error(error)),
+            Self::Login => login_keychain()?.add_generic_password(OWNER_SERVICE, account, token),
+        }
+    }
+
+    fn delete(self, account: &str) -> Result<(), Error> {
+        match self {
+            Self::Protected => delete_generic_password_options(protected_options(account)),
+            Self::Login => login_item(account)?.delete(),
         }
     }
 }
 
-fn owner_error(error: Error) -> ConnectionError {
-    if error.code() == ERR_SEC_MISSING_ENTITLEMENT {
-        ConnectionError::WorkspaceSignature
-    } else {
-        ConnectionError::OwnerKeychain
+fn protected_options(account: &str) -> PasswordOptions {
+    let mut options = PasswordOptions::new_generic_password(OWNER_SERVICE, account);
+    options.use_protected_keychain();
+    options.set_access_synchronized(Some(false));
+    options
+}
+
+unsafe extern "C" {
+    fn SecCodeCopySigningInformation(
+        code: SecStaticCodeRef,
+        flags: u32,
+        info: *mut CFDictionaryRef,
+    ) -> i32;
+    static kSecCodeInfoIdentifier: CFStringRef;
+    static kSecCodeInfoFlags: CFStringRef;
+}
+
+pub(crate) fn is_unsigned_build() -> Result<bool, ConnectionError> {
+    const AD_HOC: i32 = 0x0002; // kSecCodeSignatureAdhoc in Security/CSCommon.h
+    let error = ConnectionError::OwnerKeychain;
+    let code = SecCode::for_self(Flags::NONE).map_err(|_| error)?;
+    let mut info = std::ptr::null();
+    // Security accepts a dynamic code object here and returns an owned dictionary.
+    let (info, identifier, flags) = unsafe {
+        if SecCodeCopySigningInformation(code.as_concrete_TypeRef().cast(), 0, &mut info)
+            != errSecSuccess
+            || info.is_null()
+        {
+            return Err(error);
+        }
+        (
+            CFDictionary::<CFString, CFType>::wrap_under_create_rule(info),
+            CFString::wrap_under_get_rule(kSecCodeInfoIdentifier),
+            CFString::wrap_under_get_rule(kSecCodeInfoFlags),
+        )
+    };
+    if !info.contains_key(&identifier) {
+        return Ok(true);
+    }
+    info.find(&flags)
+        .and_then(|flags| flags.downcast::<CFNumber>()?.to_i32())
+        .map(|flags| flags & AD_HOC != 0)
+        .ok_or(error)
+}
+
+fn login_keychain() -> Result<SecKeychain, Error> {
+    let home = std::env::home_dir().ok_or_else(|| Error::from_code(errSecParam))?;
+    SecKeychain::open(home.join("Library/Keychains/login.keychain-db"))
+}
+
+fn login_item(account: &str) -> Result<ItemSearchOptions, Error> {
+    let mut item = ItemSearchOptions::new();
+    item.keychains(&[login_keychain()?])
+        .class(ItemClass::generic_password())
+        .service(OWNER_SERVICE)
+        .account(account);
+    Ok(item)
+}
+
+impl MacKeychain {
+    pub fn probe_owner_access(&self) -> Result<OwnerStore, ConnectionError> {
+        // A read can report item not found even when the caller cannot write.
+        let account = format!("probe:{}", uuid::Uuid::new_v4());
+        let store = OwnerStore::select(OwnerStore::Protected.save(&account, &[0]))?;
+        if store == OwnerStore::Login {
+            if !is_unsigned_build()? {
+                return Err(ConnectionError::OwnerKeychain);
+            }
+            store
+                .save(&account, &[0])
+                .map_err(|_| ConnectionError::OwnerKeychain)?;
+        }
+        store
+            .delete(&account)
+            .map_err(|_| ConnectionError::OwnerKeychain)?;
+        Ok(store)
+    }
+
+    pub fn owner(&self, endpoint: &Endpoint) -> Result<Option<Token>, ConnectionError> {
+        let account = endpoint.as_str();
+        match generic_password(protected_options(account)) {
+            Ok(token) => return Ok(Some(Zeroizing::new(token))),
+            Err(error)
+                if error.code() == errSecItemNotFound
+                    || error.code() == ERR_SEC_MISSING_ENTITLEMENT => {}
+            Err(_) => return Err(ConnectionError::OwnerKeychain),
+        }
+        match login_item(account).and_then(|mut item| item.load_data(true).search()) {
+            Ok(mut items) if items.len() == 1 => match items.pop() {
+                Some(SearchResult::Data(token)) => Ok(Some(Zeroizing::new(token))),
+                _ => Err(ConnectionError::OwnerKeychain),
+            },
+            Err(error) if error.code() == errSecItemNotFound => Ok(None),
+            _ => Err(ConnectionError::OwnerKeychain),
+        }
+    }
+
+    pub fn create_owner(
+        &self,
+        endpoint: &Endpoint,
+        store: OwnerStore,
+    ) -> Result<Token, ConnectionError> {
+        let token = generate_owner_bearer()?;
+        store
+            .save(endpoint.as_str(), &token)
+            .map_err(|_| ConnectionError::OwnerKeychain)?;
+        Ok(token)
+    }
+
+    pub fn delete_owner(&self, endpoint: &Endpoint) -> Result<(), ConnectionError> {
+        let account = endpoint.as_str();
+        let protected = OwnerStore::Protected.delete(account);
+        let login = OwnerStore::Login.delete(account);
+        for (store, result) in [
+            (OwnerStore::Protected, protected),
+            (OwnerStore::Login, login),
+        ] {
+            match result {
+                Ok(()) => {}
+                Err(error) if error.code() == errSecItemNotFound => {}
+                Err(error)
+                    if store == OwnerStore::Protected
+                        && error.code() == ERR_SEC_MISSING_ENTITLEMENT => {}
+                Err(_) => return Err(ConnectionError::OwnerKeychain),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ticket 35 AC 8, unit
+    #[test]
+    fn owner_store_falls_back_only_on_missing_entitlement() {
+        assert_eq!(OwnerStore::select(Ok(())).unwrap(), OwnerStore::Protected);
+        assert_eq!(
+            OwnerStore::select(Err(Error::from_code(ERR_SEC_MISSING_ENTITLEMENT))).unwrap(),
+            OwnerStore::Login
+        );
+        for code in [errSecItemNotFound, -25308, -50] {
+            assert!(matches!(
+                OwnerStore::select(Err(Error::from_code(code))),
+                Err(ConnectionError::OwnerKeychain)
+            ));
+        }
     }
 }
 

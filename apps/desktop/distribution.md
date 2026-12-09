@@ -56,16 +56,21 @@ and purpose. The app uses the Relay binary included in the bundle. You
 can restart the app and select **Resume setup** after an interruption or
 **Reconnect** when the workspace is ready.
 
-Creation requires a signed app with a macOS provisioning profile authorizing
-its `com.apple.application-identifier` for the Data Protection Keychain.
-Sign the app for the Relay bundle identifier and include the profile in
-`Contents/embedded.provisionprofile`. Sign the bundled `Contents/MacOS/relay`
-binary before signing the app for distribution. Use the same signing team for later
-builds to preserve access to the device-only credential. Unsigned and ad-hoc
-previews can join or reconnect to an existing Relay HTTPS host. Relay disables
-Create when it cannot write to the Data Protection Keychain. Use **Abandon setup**
-to remove an unfinished workspace.
+Relay first probes the Data Protection Keychain for a non-synchronizing,
+device-only owner credential. To enable this store in a signed build, sign the
+app for the Relay bundle identifier and embed a provisioning profile that
+authorizes its `com.apple.application-identifier` in
+`Contents/embedded.provisionprofile`. Sign `Contents/MacOS/relay` before the app.
+Keep the same signing team for later builds to preserve protected Keychain access.
 [Apple provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
+
+Only unsigned or ad-hoc builds can create the credential in the login Keychain, and only
+when the protected write returns `errSecMissingEntitlement (-34018)`. The login
+credential is local and does not sync. It uses the login Keychain's native app
+access controls. Apple's device-only and screen-lock guarantees apply to the
+protected credential only. Join stays available if Relay cannot use either
+store. Use **Abandon setup** to remove an unfinished workspace.
+[Apple's macOS Keychain implementations](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 
 Use **Settings → Connect a local agent** for the endpoint, certificate pin,
 and CLI or stdio setup. Register a separate bearer and provide it privately.
@@ -73,6 +78,19 @@ Approve the agent's request in **Requests**. Share a new certificate pin after
 rotation. Run agents under a separate macOS account or an isolation boundary
 that denies filesystem access to the owner's app data. An agent with
 unrestricted filesystem access as the owner can read the workspace.
+
+### Packaged login Keychain smoke
+
+Use a test macOS account with an unlocked login Keychain and no saved Relay
+connection. Mount an ad-hoc-signed DMG and confirm the app seal with
+`codesign --verify --strict --deep /Volumes/Relay/Relay.app`. Open Relay from
+the mounted DMG and confirm **Create a new workspace** is available. Check the
+login Keychain notice on the form, then create a pod. Use Keychain Access to
+confirm the generic password with service
+`com.jordantaylor-eliza.relay.workspace-owner` is in the login Keychain.
+Leave **Show password** off. Quit and reopen the same app, reconnect, and
+confirm the same pod opens. Rotate the certificate in Settings, remove the
+workspace, and confirm the Keychain entry disappears.
 
 ## Run the desktop app locally
 

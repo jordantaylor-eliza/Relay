@@ -208,9 +208,8 @@ impl Workspace {
             Err(error) => Err(error),
         };
         if result.is_err() {
-            let credential_cleanup = delete_owner(&endpoint);
+            delete_owner(&endpoint)?;
             self.remove().await?;
-            credential_cleanup?;
         }
         result
     }
