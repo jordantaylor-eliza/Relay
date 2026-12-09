@@ -277,6 +277,7 @@ button:enabled:hover { background: var(--raised); }
 }
 
 .command-feedback {
+  margin-top: 0.55rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

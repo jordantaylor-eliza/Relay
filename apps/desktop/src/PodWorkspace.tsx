@@ -8,7 +8,7 @@ import { messageId, requiresOwner, usePodWrites, type ClaimReceipt, type PodWrit
 
 const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const expiry = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
+const expiry = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium", hourCycle: "h23" });
 
 function Time({ timestamp }: { timestamp: string }) {
   return <time dateTime={timestamp} title={timestamp}>{clock.format(new Date(timestamp))}</time>;
@@ -205,7 +205,7 @@ function ThreadHistory({ thread, notices, joinRequests, locked, visible, chooseR
     if (!visible || !follow.current || !area) return;
     area.scrollTop = area.scrollHeight;
     if (last !== undefined) markSeen(last);
-  }, [last, notices, joinRequests, visible, markSeen]);
+  });
 
   const pending = joinRequests.filter(({ state }) => state.status === "pending");
 
