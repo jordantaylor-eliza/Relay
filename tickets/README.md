@@ -69,6 +69,9 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 23 | [Add explicit update controls](23-explicit-update-controls.md) | Follow-up | 21 | done |
 | 24 | [Connect local and cloud agents to Relay on a Mac](24-connect-agents-on-macos.md) | Follow-up | 08, 10, 11 | done |
 
+Ticket 18's release preflight and profile expiration checks passed locally.
+The first signed release and packaged smoke are pending.
+
 ### Planned IRC and project work
 
 | # | Ticket | Phase | Blocked by | Status |
