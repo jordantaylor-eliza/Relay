@@ -124,6 +124,10 @@ export default function App() {
     <div className="settings">
       <section className="panel" aria-labelledby="connection-heading">
         <h2 id="connection-heading">Connection</h2>
+        {!connected && !pending && <p className="field-note">
+          To host your own workspace, run <code>relay mcp --http</code> with a trusted TLS certificate and a token file.
+          To connect to an existing workspace, enter the HTTPS endpoint and bearer token from your Relay host operator.
+        </p>}
         <form onSubmit={connect} autoComplete="off">
           <fieldset disabled={pending !== null}>
             <label htmlFor="endpoint">Relay HTTPS endpoint</label>

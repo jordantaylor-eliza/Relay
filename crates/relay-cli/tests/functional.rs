@@ -69,6 +69,24 @@ fn workspace_smoke() {
     relay().arg("--help").assert().success();
 }
 
+// Ticket 34 AC 1, functional
+#[test]
+fn fresh_relay_root_has_no_pods_or_messages() {
+    let home = tempdir().unwrap();
+    let root = home.path().join("new-root");
+    let mut client = mcp::Client::start(&root, None, Some("owner"));
+    assert_eq!(
+        client.call("pod_list", json!({})),
+        json!({"actor":"owner", "pods":[]})
+    );
+    client.finish();
+    assert_eq!(
+        output(at(&root).env("RELAY_AGENT", "owner"), &["inbox"]),
+        json!([])
+    );
+    assert!(!root.join("pods").exists());
+}
+
 // AC 1, functional
 #[test]
 fn cli_send_inbox_thread_and_reply_round_trip() {

@@ -83,6 +83,28 @@ describe("Connection and pod list", () => {
   });
 });
 
+// Ticket 34 AC 3, UI
+test("Setup and empty membership show the next action", async () => {
+  ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+  ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
+  ipc.mockRejectedValue("unreachable");
+  render(<App />);
+
+  expect(await screen.findByText(/to host your own workspace/i)).toBeTruthy();
+  expect(screen.getByText(/enter the HTTPS endpoint and bearer token from your Relay host operator/i)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
+  expect(screen.getByText("relay pod create POD_ID").parentElement?.textContent)
+    .toMatch(/Create the first parent pod on your host.*ask the owner for the exact pod ID/);
+  expect(screen.queryByRole("list", { name: "root" })).toBeNull();
+
+  fireEvent.focus(window);
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Relay.");
+  expect(screen.queryByText("This agent has no accessible pods.")).toBeNull();
+  expect(screen.queryByText("relay pod create POD_ID")).toBeNull();
+});
+
 // Ticket 19 AC 1, UI
 describe("Desktop appearance", () => {
   test("follows system changes, applies overrides, and restores the saved mode on reload", async () => {
