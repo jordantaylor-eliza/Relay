@@ -53,6 +53,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 #[serde(rename_all = "camelCase")]
 pub enum ConnectionError {
     InvalidEndpoint,
+    InvalidProfileName,
+    ProfileExists,
     TokenRequired,
     InvalidToken,
     InvalidPin,
@@ -87,7 +89,7 @@ pub enum ConnectionError {
     ClaimUnavailable,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Endpoint(String);
 

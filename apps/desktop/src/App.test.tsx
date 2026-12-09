@@ -2,19 +2,21 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "./App";
-import type { PodList } from "./ipc";
+import type { ConnectedNetwork, PodList } from "./ipc";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
 const endpoint = "https://relay.test/mcp";
 const session = {
+  sessionId: "test-session",
+  name: "Relay test",
   kind: "connected",
   endpoint,
   listing: {
     actor: "worker-1",
     pods: [{ id: "root/child", role: "worker", purpose: "<img src='https://remote.test'>" }],
-  } satisfies PodList,
-};
+  },
+} satisfies ConnectedNetwork;
 
 afterEach(() => {
   cleanup();
@@ -24,7 +26,7 @@ afterEach(() => {
 // Ticket 15 AC 3, UI
 describe("Connection and pod list", () => {
   test("clears the masked token at submission and renders a child-only listing as text", async () => {
-    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+    ipc.mockResolvedValueOnce({ networks: [] });
     ipc.mockResolvedValueOnce(session);
     const { container } = render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Join an existing workspace" }));
@@ -34,7 +36,7 @@ describe("Connection and pod list", () => {
     fireEvent.change(password, { target: { value: "setup-token" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(password.value).toBe("");
-    expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: "setup-token" });
+    expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: "setup-token", name: "" });
     expect(await screen.findByText("worker-1")).toBeTruthy();
     expect(screen.getByRole("button", { name: "#root/child" }).title)
       .toBe(`#root/child · worker · ${session.listing.pods[0].purpose}`);
@@ -46,59 +48,52 @@ describe("Connection and pod list", () => {
     ["unreachable", "Could not reach Relay."],
     ["missingTool", "Upgrade the Relay server to use desktop pod views."],
   ])("reports %s on reconnect and clears the pod list", async (error, message) => {
-    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
+    ipc.mockResolvedValueOnce({ networks: [{ kind: "disconnected", endpoint, name: session.name }] });
     ipc.mockRejectedValueOnce(error);
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
-    expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: null });
+    expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: null, name: null });
     expect((await screen.findByRole("alert")).textContent).toBe(message);
-    expect(screen.queryByRole("heading", { name: "Pods" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "#root/child" })).toBeNull();
   });
 
   test("clears a typed token when the destination changes", async () => {
-    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
+    ipc.mockResolvedValueOnce({ networks: [{ kind: "disconnected", endpoint, name: session.name }] });
     ipc.mockRejectedValueOnce("tokenRequired");
     render(<App />);
-    const password = await screen.findByLabelText<HTMLInputElement>("Bearer token");
-    await screen.findByRole("button", { name: "Reconnect" });
+    fireEvent.click(await screen.findByRole("button", { name: "Add network" }));
+    const password = screen.getByLabelText<HTMLInputElement>("Bearer token");
+    fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
     fireEvent.change(password, { target: { value: "typed-token" } });
     const replacement = "https://other.test/mcp";
     fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: replacement } });
     expect(password.value).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect(ipc).toHaveBeenCalledWith("connect", { endpoint: replacement, token: null });
+    expect(ipc).toHaveBeenCalledWith("connect", { endpoint: replacement, token: null, name: "" });
     expect((await screen.findByRole("alert")).textContent).toBe("Enter a token for this endpoint.");
   });
 
   test("displays the actor with no memberships and can forget the saved endpoint", async () => {
-    ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
+    ipc.mockResolvedValueOnce({ networks: [{ ...session, listing: { actor: "worker-1", pods: [] } }] });
     ipc.mockResolvedValueOnce(undefined);
-    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
     render(<App />);
     expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
     expect(screen.getByText("worker-1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Forget connection" }));
-    await screen.findByRole("button", { name: "Join an existing workspace" });
-    expect(ipc).toHaveBeenCalledWith("forget_connection");
+    expect(await screen.findByRole("button", { name: "Join an existing workspace" })).toBeTruthy();
+    expect(ipc).toHaveBeenCalledWith("forget_connection", { endpoint });
     expect(screen.queryByText("worker-1")).toBeNull();
   });
 });
 
 // Ticket 34 AC 3, UI
 test("Setup and empty membership show the next action", async () => {
-  const empty = { ...session, listing: { actor: "worker-1", pods: [] } };
-  let offline = false;
+  ipc.mockResolvedValueOnce({ networks: [] });
+  ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
   ipc.mockImplementation(async (command) => {
-    switch (command) {
-      case "connection_status": return { kind: "disconnected", endpoint: null };
-      case "connect": return empty;
-      case "list_pods":
-        if (offline) throw "unreachable";
-        return empty.listing;
-      case "list_join_requests": return [];
-      default: throw new Error(`Unexpected command ${command}`);
-    }
+    if (command === "list_pods") return { actor: "worker-1", pods: [] };
+    return [];
   });
   render(<App />);
 
@@ -107,12 +102,12 @@ test("Setup and empty membership show the next action", async () => {
   fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+  fireEvent.click(screen.getByRole("button", { name: session.name }));
   expect(screen.getByText("relay pod create POD_ID").parentElement?.textContent)
     .toMatch(/Create the first parent pod on your host.*ask the owner for the exact pod ID/);
   expect(screen.queryByRole("list", { name: "root" })).toBeNull();
 
-  offline = true;
+  ipc.mockRejectedValue("unreachable");
   fireEvent.focus(window);
   expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Relay.");
   expect(screen.queryByText("This agent has no accessible pods.")).toBeNull();
@@ -124,7 +119,7 @@ describe("Desktop appearance", () => {
   test("follows system changes, applies overrides, and restores the saved mode on reload", async () => {
     const system = Object.assign(new EventTarget(), { matches: true });
     vi.stubGlobal("matchMedia", () => system);
-    ipc.mockResolvedValue({ kind: "disconnected", endpoint: null });
+    ipc.mockResolvedValue({ networks: [] });
 
     try {
       const app = render(<App />);
@@ -158,7 +153,7 @@ describe("Desktop appearance", () => {
 });
 
 test("opens the update download page while disconnected and reports failures", async () => {
-  ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+  ipc.mockResolvedValueOnce({ networks: [] });
   ipc.mockRejectedValueOnce("failed");
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Download update" }));
@@ -168,7 +163,7 @@ test("opens the update download page while disconnected and reports failures", a
 
 
 test("opens the download page from connected Settings", async () => {
-  ipc.mockResolvedValueOnce(session);
+  ipc.mockResolvedValueOnce({ networks: [session] });
   ipc.mockResolvedValueOnce(undefined);
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
@@ -177,18 +172,17 @@ test("opens the download page from connected Settings", async () => {
   expect(screen.getByText("worker-1")).toBeTruthy();
 });
 
-// Ticket 35 AC 1, UI
 test("First-run choices preserve saved connections", async () => {
-  ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
+  ipc.mockResolvedValueOnce({ networks: [{ kind: "disconnected", endpoint, name: session.name }] });
   ipc.mockResolvedValueOnce(session);
   const saved = render(<App />);
   expect(screen.queryByRole("button", { name: "Create a new workspace" })).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
-  expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: null });
+  expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: null, name: null });
   expect(await screen.findByRole("button", { name: "#root/child" })).toBeTruthy();
   saved.unmount();
 
-  ipc.mockReset().mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+  ipc.mockReset().mockResolvedValueOnce({ networks: [] });
   ipc.mockResolvedValueOnce({ ...session, listing: {
     actor: "relay-desktop-owner",
     pods: [{ id: "project", role: "owner", purpose: "Ship safely" }],
@@ -205,12 +199,12 @@ test("First-run choices preserve saved connections", async () => {
 
 // Ticket 35 AC 1 and 5, UI
 test.each(["first run", "abandoned setup", "failed owner save"])("Unsigned build can join after %s", async (scenario) => {
-  const fresh = { kind: "disconnected", endpoint: null, createError: "workspaceSignature" };
+  const fresh = { networks: [], createError: "workspaceSignature" };
   if (scenario === "abandoned setup") {
-    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: "https://127.0.0.1:50443/mcp", workspaceReady: false });
+    ipc.mockResolvedValueOnce({ networks: [{ kind: "disconnected", name: "Local workspace", endpoint: "https://127.0.0.1:50443/mcp", workspaceReady: false }] });
     ipc.mockResolvedValueOnce(undefined).mockResolvedValueOnce(fresh);
   } else if (scenario === "failed owner save") {
-    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+    ipc.mockResolvedValueOnce({ networks: [] });
     ipc.mockRejectedValueOnce("workspaceSignature").mockResolvedValueOnce(fresh);
   } else {
     ipc.mockResolvedValueOnce(fresh);
@@ -254,7 +248,7 @@ test("Agent setup omits the root path and owner pin", async () => {
   };
   ipc.mockImplementation(async (command) => {
     switch (command) {
-      case "connection_status":
+      case "connection_status": return { networks: [managed] };
       case "provision_workspace_agent": return managed;
       case "list_pods": return managed.listing;
       case "read_pod": return { id: "project", owner: "relay-desktop-owner", workers: [], delegated_owners: [] };
@@ -301,7 +295,7 @@ test("Join setup opens accessible channels or requests the supplied ID", async (
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   ipc.mockImplementation(async (command, args) => {
     switch (command) {
-      case "connection_status": return { kind: "disconnected", endpoint: null };
+      case "connection_status": return { networks: [] };
       case "connect": return connect(args);
       case "list_pods": return listing;
       case "list_join_requests": return requests;
@@ -362,9 +356,9 @@ test("Invite redemption enters the pending join flow", async () => {
   const listing = { actor: "worker-1", pods: [] };
   ipc.mockImplementation(async (command, args) => {
     switch (command) {
-      case "connection_status": return { kind: "disconnected", endpoint: null };
+      case "connection_status": return { networks: [] };
       case "redeem_invite": return redeem(args);
-      case "connect": return { kind: "connected", endpoint, listing, sessionId: "join" };
+      case "connect": return { kind: "connected", endpoint, name: session.name, listing, sessionId: "join" };
       case "list_pods": return listing;
       case "list_join_requests": return [pending];
       default: throw new Error(`Unexpected command ${command}`);

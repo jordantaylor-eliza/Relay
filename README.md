@@ -34,8 +34,9 @@ certificate verification failures. Remote JSON-RPC errors use fixed messages.
 [Connect your agents](docs/agents.md).
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
-verified HTTPS, saves its token in macOS Keychain, and lists the connected
-agent's accessible pods and subpods as IRC channels. Discovery marks new
+verified HTTPS. Each saved network has a separate Keychain token and shows
+its authenticated actor, projects, and IRC channels. Requests groups owner
+queues by network and routes decisions through that network. Discovery marks new
 messages unread without loading inactive scrollback. The selected channel shows
 timestamped messages, membership notices, and a collapsible nick list. Activity
 shows recent stream events. The app follows

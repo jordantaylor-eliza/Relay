@@ -18,7 +18,10 @@ const listing: PodList = {
     { id: child, role: "worker", purpose },
   ],
 };
-const session = { kind: "connected", endpoint, listing, sessionId: "test-session" };
+const session = { kind: "connected", endpoint, name: "Network A", listing, sessionId: "test-session" };
+const networkLabel = `${session.name} · ${endpoint}`;
+const second = { ...session, endpoint: "https://second.test/mcp", name: "Network B", sessionId: "second-session" };
+const secondLabel = `${second.name} · ${second.endpoint}`;
 const message: ThreadMessage = {
   id: "m1",
   seq: "9007199254740993",
@@ -66,7 +69,8 @@ function stub(overrides: CommandMocks = {}) {
   ipc.mockImplementation(async (command, args) => {
     const handle = commands[command];
     if (!handle) throw new Error(`Unexpected IPC command ${command}`);
-    return handle(args);
+    const result = handle(args);
+    return command === "connection_status" ? { networks: Array.isArray(result) ? result : [result] } : result;
   });
 }
 
@@ -207,8 +211,8 @@ test("Private notices and owner queues", async () => {
     }
     await click("Requests");
     expect(screen.queryByText("visitor")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+    expect(screen.queryByRole("button", { name: `Approve on ${networkLabel}` })).toBeNull();
+    expect(screen.queryByRole("button", { name: `Deny on ${networkLabel}` })).toBeNull();
   }
 });
 
@@ -237,12 +241,12 @@ test("Join approvals show scoped controls and decision actor", async () => {
   expect(roles).toHaveProperty("value", "worker");
   expect(region("Owner queue for #root").queryByRole("option", { name: "Subpod owner" })).toBeNull();
   fireEvent.change(roles, { target: { value: "subpod_owner" } });
-  await act(async () => { fireEvent.click(queue().getByRole("button", { name: "Approve" })); });
+  await act(async () => { fireEvent.click(queue().getByRole("button", { name: `Approve on ${networkLabel}` })); });
   expect(calls("write_join_request").at(-1)?.[1]).toMatchObject({ request: {
     input: { pod: child, id: join.id, action: { kind: "approve", role: "subpod_owner" } },
   } });
   expect(queue().getByText("Approved by owner-1 as Subpod owner")).toBeTruthy();
-  expect(queue().queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(queue().queryByRole("button", { name: `Approve on ${networkLabel}` })).toBeNull();
 
   cleanup();
   record = join;
@@ -253,7 +257,7 @@ test("Join approvals show scoped controls and decision actor", async () => {
   expect(queue().queryByRole("option", { name: "Subpod owner" })).toBeNull();
   fireEvent.change(queue().getByLabelText("Denial reason (optional)"), { target: { value: reason } });
   const rosterReads = calls("read_pod").length;
-  await click("Deny");
+  await click(`Deny on ${networkLabel}`);
   expect(calls("write_join_request").at(-1)?.[1]).toMatchObject({ request: {
     input: { pod: child, id: join.id, action: { kind: "deny", reason } },
   } });
@@ -285,25 +289,25 @@ test("Join decisions handle retries and access changes", async () => {
   await showApp();
   await click("Requests");
   fireEvent.change(screen.getByLabelText("Denial reason (optional)"), { target: { value: "First reason" } });
-  await click("Deny");
+  await click(`Deny on ${networkLabel}`);
   expect(screen.getByRole("alert").textContent).toMatch(/could not confirm/);
   expect(screen.queryByText(/private data/)).toBeNull();
   expect(screen.getByLabelText("Denial reason (optional)").matches(":disabled")).toBe(true);
-  await click("Retry request action");
+  await click(`Retry request action on ${networkLabel}`);
   expect(calls("write_join_request")[1]?.[1]).toEqual(calls("write_join_request")[0]?.[1]);
   expect(screen.getByRole("alert").textContent).toMatch(/conflicts/);
   expect(calls("list_join_requests").length).toBeGreaterThanOrEqual(6);
-  await click("Approve");
+  await click(`Approve on ${networkLabel}`);
   current = { ...delegatedListing, pods: [] };
   await click("Refresh");
-  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.queryByRole("button", { name: `Approve on ${networkLabel}` })).toBeNull();
   expect(screen.getByRole("alert").textContent).toMatch(/no longer have access/);
   await click("Settings");
   await act(async () => { failDelayed("authentication"); });
   expect(screen.getByText("Settings", { selector: "h1" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   await click("Requests");
-  expect(screen.queryByRole("button", { name: "Retry request action" })).toBeNull();
+  expect(screen.queryByRole("button", { name: `Retry request action on ${networkLabel}` })).toBeNull();
   expect(screen.queryByText("visitor")).toBeNull();
 });
 
@@ -326,8 +330,8 @@ describe("Pod thread and roster", () => {
 
     await advance(5_000);
     expect(calls("read_thread")).toEqual([
-      ["read_thread", { pod: child, after: undefined }],
-      ["read_thread", { pod: child, after: message.seq }],
+      ["read_thread", { sessionId: session.sessionId, pod: child, after: undefined }],
+      ["read_thread", { sessionId: session.sessionId, pod: child, after: message.seq }],
     ]);
     expect(region("Thread").getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       expect.stringContaining(message.content.body),
@@ -335,7 +339,7 @@ describe("Pod thread and roster", () => {
     ]);
     expect(container.querySelector("iframe, img")).toBeNull();
     await advance(5_000);
-    expect(calls("read_thread").at(-1)).toEqual(["read_thread", { pod: child, after: event.seq }]);
+    expect(calls("read_thread").at(-1)).toEqual(["read_thread", { sessionId: session.sessionId, pod: child, after: event.seq }]);
     expect(region("Thread").getAllByRole("listitem")).toHaveLength(2);
   });
 });
@@ -408,7 +412,7 @@ describe("Refresh and access changes", () => {
     expect(region("Thread").getByText(event.content.body)).toBeTruthy();
     expect(screen.queryByText(message.content.body)).toBeNull();
     expect(calls("list_pods")).toHaveLength(2);
-    expect(calls("read_thread").at(-1)).toEqual(["read_thread", { pod: other, after: undefined }]);
+    expect(calls("read_thread").at(-1)).toEqual(["read_thread", { sessionId: session.sessionId, pod: other, after: undefined }]);
     fireEvent.click(screen.getByRole("checkbox", { name: "owner-1" }));
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Private draft" } });
     await click("Send");
@@ -456,7 +460,7 @@ describe("Refresh and access changes", () => {
     unauthorized = true;
     await advance(5_000);
     expect(screen.getByRole("alert").textContent).toBe("Relay rejected the token.");
-    for (const name of ["Pods", "Thread", "Roster"]) {
+    for (const name of ["Thread", "Roster"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
     await advance(30_000);
@@ -475,7 +479,7 @@ describe("Refresh and access changes", () => {
       disconnect: () => undefined,
       connect: () => { connectedAgain = true; return replacement; },
     });
-    const replacement = { ...session, listing: { ...listing, actor: "worker-2" } };
+    const replacement = { ...session, sessionId: "replacement", listing: { ...listing, actor: "worker-2" } };
     await showApp();
     await click(childButton);
     expect(region("Thread").getByText(message.content.body)).toBeTruthy();
@@ -483,17 +487,17 @@ describe("Refresh and access changes", () => {
     expect(calls("read_thread")).toHaveLength(2);
     await click("Settings");
     await click("Disconnect");
-    for (const name of ["Pods", "Thread", "Roster"]) {
+    for (const name of ["Thread", "Roster"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
     await click("Reconnect");
     await click(childButton);
-    expect(calls("read_thread")).toHaveLength(2);
+    expect(calls("read_thread")).toHaveLength(3);
     await act(async () => { delayed.resolve([message]); });
     expect(region("Pods").getByText("worker-2")).toBeTruthy();
     expect(region("Thread").getByText(event.content.body)).toBeTruthy();
     expect(screen.queryByText(message.content.body)).toBeNull();
-    expect(calls("read_thread").at(-1)).toEqual(["read_thread", { pod: child, after: undefined }]);
+    expect(calls("read_thread").at(-1)).toEqual(["read_thread", { sessionId: replacement.sessionId, pod: child, after: undefined }]);
   });
 });
 
@@ -666,7 +670,7 @@ describe("Desktop workspace navigation", () => {
       list_pods: () => pods,
     });
     await showApp();
-    expect(screen.getByText("relay.test:443")).toBeTruthy();
+    expect(screen.getByText(networkLabel)).toBeTruthy();
 
     const group = within(screen.getByRole("list", { name: "root" }));
     expect(group.getByRole("button", { name: childButton }).textContent).toContain("#child");
@@ -1162,16 +1166,16 @@ test("Owner overview and project approval preview", async () => {
   const rootQueue = region("Owner queues for root");
   expect(region("Owner queues for other").getByText("other-visitor")).toBeTruthy();
   expect(region("Owner queue for #root").getByText("parent-visitor")).toBeTruthy();
-  await act(async () => { fireEvent.click(rootQueue.getByRole("button", { name: "Approve all for this project" })); });
+  await act(async () => { fireEvent.click(rootQueue.getByRole("button", { name: `Approve all for this project on ${networkLabel}` })); });
   const preview = region("Project approval for root");
   expect(preview.getAllByRole("listitem")).toHaveLength(100);
   expect(preview.getByText(/parent-visitor · #root$/)).toBeTruthy();
   expect(preview.queryByText(/visitor-99/)).toBeNull();
   expect(calls("approve_project")).toHaveLength(0);
   const rosterReads = calls("read_pod").length;
-  await act(async () => { fireEvent.click(preview.getByRole("button", { name: "Confirm approvals" })); });
+  await act(async () => { fireEvent.click(preview.getByRole("button", { name: `Confirm approvals on ${networkLabel}` })); });
   expect(preview.getByRole("alert").textContent).toMatch(/could not confirm/);
-  await act(async () => { fireEvent.click(preview.getByRole("button", { name: "Retry reviewed approvals" })); });
+  await act(async () => { fireEvent.click(preview.getByRole("button", { name: `Retry reviewed approvals on ${networkLabel}` })); });
   const payload = { parent: "root", requests: expected.map(({ pod, id }) => ({ pod, id })) };
   expect(calls("approve_project").map(([, args]) => joinScope(args))).toEqual([payload, payload]);
   expect(preview.getAllByText(/Approved as Worker/)).toHaveLength(99);
@@ -1248,8 +1252,8 @@ test("IRC project data clears on role or session changes", async () => {
   });
   await showApp();
   await click("Requests");
-  await click("Approve all for this project");
-  await click("Confirm approvals");
+  await click(`Approve all for this project on ${networkLabel}`);
+  await click(`Confirm approvals on ${networkLabel}`);
   current = { ...parentListing, pods: [{ ...parentListing.pods[0], role: "worker" }] };
   await click("Refresh");
   expect(screen.queryByText(/1 pending|visitor/)).toBeNull();
@@ -1267,4 +1271,120 @@ test("IRC project data clears on role or session changes", async () => {
   expect(calls("connect")).toHaveLength(1);
   await act(async () => { finish(); });
   expect(screen.queryByText(/Approved as Worker|1 pending|private-child|visitor/)).toBeNull();
+});
+
+
+// Ticket 33 AC 2, UI.
+test("IRC networks keep channel drafts and actors separate", async () => {
+  const secondListing = { ...listing, actor: "worker-2" };
+  stub({
+    connection_status: () => [session, { ...second, listing: secondListing }],
+    list_pods: (args) => (args && "sessionId" in args ? args.sessionId : undefined) === second.sessionId ? secondListing : listing,
+    read_thread: (args) => (args && "sessionId" in args ? args.sessionId : undefined) === second.sessionId ? [event] : [message],
+    send: () => undefined,
+  });
+  await showApp();
+  const channels = within(screen.getByRole("navigation", { name: "Channels" }));
+  const a = within(channels.getByRole("region", { name: networkLabel }));
+  const b = within(channels.getByRole("region", { name: secondLabel }));
+  const composer = () => screen.getByLabelText<HTMLInputElement>("Message");
+  const open = async (network: typeof a) => {
+    await act(async () => { fireEvent.click(network.getByRole("button", { name: childButton })); });
+  };
+
+  expect(a.getByText("worker-1")).toBeTruthy();
+  expect(b.getByText("worker-2")).toBeTruthy();
+  await open(a);
+  fireEvent.change(composer(), { target: { value: "Customer A draft" } });
+  expect(region("Thread").getByText(message.content.body)).toBeTruthy();
+
+  await open(b);
+  expect(composer().value).toBe("");
+  expect(screen.getAllByLabelText("Message")).toHaveLength(1);
+  expect(region("Thread").getByText(event.content.body)).toBeTruthy();
+  expect(screen.queryByText(message.content.body)).toBeNull();
+  fireEvent.change(composer(), { target: { value: "Customer B draft" } });
+
+  await open(a);
+  expect(composer().value).toBe("Customer A draft");
+  await open(b);
+  expect(composer().value).toBe("Customer B draft");
+  await irc("/msg owner-1 send to B");
+  expect(calls("send")).toEqual([["send", {
+    request: { sessionId: second.sessionId, input: { pod: child, body: "send to B", to: ["owner-1"], id: expect.any(String) } },
+  }]]);
+  expect(a.getByRole("button", { name: childButton, pressed: false })).toBeTruthy();
+});
+
+// Ticket 33 AC 3, UI.
+test("Owner overview routes decisions to the displayed network", async () => {
+  stub({
+    connection_status: () => [
+      { ...session, listing: parentListing }, { ...second, listing: parentListing },
+      { kind: "disconnected", endpoint: "https://offline.test/mcp", name: "Offline" },
+    ],
+    list_pods: () => parentListing,
+    list_join_requests: (args) => joinScope(args) === child ? [join] : [],
+    write_join_request: () => undefined,
+    approve_project: () => [{ pod: child, id: join.id, status: "approved" }],
+  });
+  await showApp();
+  await click("Requests");
+  const overview = within(screen.getByRole("heading", { name: "Requests" }).closest(".workspace-main")!);
+  const a = within(overview.getByRole("region", { name: networkLabel }));
+  const b = within(overview.getByRole("region", { name: secondLabel }));
+  const offline = within(overview.getByRole("region", { name: "Offline · https://offline.test/mcp" }));
+  expect(offline.getByText(/Disconnected/)).toBeTruthy();
+  expect(offline.queryByText(join.requester)).toBeNull();
+  expect(a.getByText(join.requester)).toBeTruthy();
+  expect(b.getByText(join.requester)).toBeTruthy();
+
+  await act(async () => { fireEvent.click(b.getByRole("button", { name: `Approve on ${secondLabel}` })); });
+  expect(calls("write_join_request")[0]?.[1]).toEqual({
+    request: { sessionId: second.sessionId, input: { pod: child, id: join.id, action: { kind: "approve", role: "worker" } } },
+  });
+  await act(async () => { fireEvent.click(a.getByRole("button", { name: `Approve all for this project on ${networkLabel}` })); });
+  await act(async () => { fireEvent.click(a.getByRole("button", { name: `Confirm approvals on ${networkLabel}` })); });
+  expect(calls("approve_project")[0]?.[1]).toEqual({
+    request: { sessionId: session.sessionId, input: { parent: "root", requests: [{ pod: child, id: join.id }] } },
+  });
+});
+
+// Ticket 33 AC 4, UI.
+test("Relay network failure clears only its own views", async () => {
+  const delayed = deferredThread();
+  const secondJoin = { ...join, requester: "second-network-visitor" };
+  stub({
+    connection_status: () => [{ ...session, listing: parentListing }, { ...second, listing: parentListing }],
+    list_pods: () => parentListing,
+    read_thread: (args) => (args && "sessionId" in args ? args.sessionId : undefined) === session.sessionId ? delayed.promise : [event],
+    write_join_request: () => { throw "authentication"; },
+    list_join_requests: (args) => {
+      const request = args && "request" in args ? args.request : null;
+      const onSecond = request && typeof request === "object" && "sessionId" in request && request.sessionId === second.sessionId;
+      return joinScope(args) === child ? [onSecond ? secondJoin : join] : [];
+    },
+  });
+  await showApp();
+  const channels = within(screen.getByRole("navigation", { name: "Channels" }));
+  const network = (label: string) => within(channels.getByRole("region", { name: label }));
+  // An A channel refresh waits for a deferred response. B can still read and compose.
+  await act(async () => { fireEvent.click(network(networkLabel).getByRole("button", { name: childButton })); });
+  await act(async () => { fireEvent.click(network(secondLabel).getByRole("button", { name: childButton })); });
+  expect(region("Thread").getByText(event.content.body)).toBeTruthy();
+  const draft = "B remains connected";
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: draft } });
+
+  await act(async () => { delayed.resolve([message]); });
+  await click("Requests");
+  await click(`Approve on ${networkLabel}`);
+  expect(network(networkLabel).queryByRole("button", { name: childButton })).toBeNull();
+  expect(network(networkLabel).getByText("Disconnected")).toBeTruthy();
+  expect(screen.queryByText(join.requester)).toBeNull();
+  expect(screen.getByText(secondJoin.requester)).toBeTruthy();
+
+  await act(async () => { fireEvent.click(network(secondLabel).getByRole("button", { name: childButton })); });
+  expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe(draft);
+  expect(region("Thread").getByText(event.content.body)).toBeTruthy();
+  expect(screen.queryByText(message.content.body)).toBeNull();
 });

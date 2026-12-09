@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs::{self, OpenOptions},
     io::Write,
     os::unix::fs::OpenOptionsExt,
@@ -13,6 +14,7 @@ use http_body_util::Full;
 use hyper::{Response, body::Bytes};
 use relay_desktop::{
     actions::{Claim, Handoff, Reply, SendMessage, Steer, WorkerTarget},
+    connections::{ConnectionStatus, Connections, Keychain, Profile, Token},
     joins::{
         ApprovalOutcome, JoinAction, JoinRole, JoinSelection, JoinState, JoinWrite,
         ProjectApproval, ProjectJoin,
@@ -34,6 +36,7 @@ use super::{
 };
 use rustls::{RootCertStore, pki_types::CertificateDer};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const OWNER_TOKEN: &str = "d9b7c6a510f231a574f42d8de9fe8a1d02b80409b740fa3b00cb68c2bb38f4dd";
 const EMPTY_TOKEN: &str = "65ab5b22dfcceaed444b10941562a235c3434e3c9352386132c0a8f2acf19be4";
@@ -92,6 +95,10 @@ impl RelayPeer {
 }
 
 async fn serve(root: &Path) -> RelayPeer {
+    serve_with_worker_token(root, TOKEN).await
+}
+
+async fn serve_with_worker_token(root: &Path, worker_token: &str) -> RelayPeer {
     let dir = root.parent().unwrap();
     let (ca, cert, key) = certificate();
     let cert_path = dir.join("relay.pem");
@@ -106,7 +113,7 @@ async fn serve(root: &Path) -> RelayPeer {
         .open(&token_path)
         .unwrap();
     for (token, actor) in [
-        (TOKEN, "worker-1"),
+        (worker_token, "worker-1"),
         (OWNER_TOKEN, "owner"),
         (EMPTY_TOKEN, "without-pods"),
         (DELEGATE_TOKEN, "delegate"),
@@ -1161,4 +1168,183 @@ async fn relay_invite_transport_uses_verified_https_without_bearer() {
     let bearer = peer.connect_as(EMPTY_TOKEN);
     bearer.initialize().await.unwrap();
     assert!(bearer.list_pods().await.unwrap().pods.is_empty());
+}
+
+#[derive(Default)]
+struct FixtureKeychain(HashMap<Endpoint, (Profile, Token)>);
+
+impl Keychain for FixtureKeychain {
+    fn profiles(&self) -> Result<Vec<Profile>, ConnectionError> {
+        Ok(self
+            .0
+            .values()
+            .map(|(profile, _)| profile.clone())
+            .collect())
+    }
+
+    fn get(&self, endpoint: &Endpoint) -> Result<Option<Token>, ConnectionError> {
+        Ok(self.0.get(endpoint).map(|(_, token)| token.clone()))
+    }
+
+    fn set(&mut self, profile: &Profile, token: &Token, _: bool) -> Result<(), ConnectionError> {
+        self.0
+            .insert(profile.endpoint.clone(), (profile.clone(), token.clone()));
+        Ok(())
+    }
+
+    fn delete(&mut self, endpoint: &Endpoint) -> Result<(), ConnectionError> {
+        self.0.remove(endpoint);
+        Ok(())
+    }
+}
+
+async fn fixture_network(worker_token: &str) -> (tempfile::TempDir, RelayPeer) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    let peer = serve_with_worker_token(&root, worker_token).await;
+    (dir, peer)
+}
+
+async fn connect_network(
+    connections: &Connections<FixtureKeychain>,
+    peer: &RelayPeer,
+    token: Option<&str>,
+    name: Option<&str>,
+) -> Result<Uuid, ConnectionError> {
+    let status = connections
+        .connect(
+            peer.endpoint.clone(),
+            token.map(|token| Zeroizing::new(token.as_bytes().to_vec())),
+            name.map(str::to_owned),
+            None,
+            |endpoint, token, _| {
+                Ok(authenticated_client(
+                    endpoint,
+                    Some(peer.ca.clone()),
+                    std::str::from_utf8(token).unwrap(),
+                ))
+            },
+        )
+        .await?;
+    let ConnectionStatus::Connected {
+        session_id,
+        listing,
+        ..
+    } = status
+    else {
+        panic!("expected authenticated session");
+    };
+    assert_eq!(listing.actor.as_str(), "worker-1");
+    assert!(listing.pods[0].id == PodId::try_from(CHILD.to_owned()).unwrap());
+    Ok(session_id)
+}
+
+// Ticket 33 AC 2, integration with separate Relay HTTPS servers.
+#[tokio::test]
+async fn relay_https_network_sessions_isolate_equal_pod_and_actor_ids() {
+    let (_dir_a, a) = fixture_network(TOKEN).await;
+    let (_dir_b, b) = fixture_network(UNKNOWN_TOKEN).await;
+    let connections = Connections::new(FixtureKeychain::default());
+    let a = connect_network(&connections, &a, Some(TOKEN), Some("Customer A"))
+        .await
+        .unwrap();
+    let b = connect_network(&connections, &b, Some(UNKNOWN_TOKEN), Some("Customer B"))
+        .await
+        .unwrap();
+    assert_ne!(a, b);
+
+    let pod = PodId::try_from(CHILD.to_owned()).unwrap();
+    let id = Uuid::new_v4();
+    for (session, body) in [(a, "A only"), (b, "B only")] {
+        connections
+            .call(session, async |session| {
+                session
+                    .client
+                    .send(SendMessage {
+                        id,
+                        pod: pod.clone(),
+                        to: vec!["owner".parse().unwrap()],
+                        body: body.into(),
+                    })
+                    .await
+            })
+            .await
+            .unwrap();
+    }
+    for (session, body) in [(a, "A only"), (b, "B only")] {
+        let messages = connections
+            .call(session, async |session| {
+                session.client.read_thread(&pod, None).await
+            })
+            .await
+            .unwrap();
+        let messages = serde_json::to_value(messages).unwrap();
+        assert_eq!(messages.as_array().unwrap().len(), 1);
+        assert_eq!(messages[0]["from"], "worker-1");
+        assert_eq!(messages[0]["content"]["body"], body);
+    }
+}
+
+// Ticket 33 AC 4, integration with separate Relay HTTPS servers.
+#[tokio::test]
+async fn relay_https_profiles_never_reuse_credentials_or_apply_late_responses() {
+    let (_dir_a, a) = fixture_network(TOKEN).await;
+    let (_dir_b, b) = fixture_network(UNKNOWN_TOKEN).await;
+    let connections = Connections::new(FixtureKeychain::default());
+    let old_a = connect_network(&connections, &a, Some(TOKEN), Some("Customer A"))
+        .await
+        .unwrap();
+    assert_eq!(
+        connect_network(&connections, &b, None, Some("Customer B")).await,
+        Err(ConnectionError::TokenRequired)
+    );
+    assert_eq!(
+        connect_network(&connections, &b, Some(TOKEN), Some("Customer B")).await,
+        Err(ConnectionError::Authentication)
+    );
+    assert_eq!(connections.status().unwrap().len(), 1);
+    let b = connect_network(&connections, &b, Some(UNKNOWN_TOKEN), Some("Customer B"))
+        .await
+        .unwrap();
+
+    let ready = tokio::sync::Notify::new();
+    let release = tokio::sync::Notify::new();
+    let late = connections.call(old_a, async |session| {
+        let listing = session.list_pods().await?;
+        ready.notify_one();
+        release.notified().await;
+        Ok(listing)
+    });
+    let rotate = async {
+        ready.notified().await;
+        connections.disconnect(&a.endpoint);
+        assert_eq!(
+            connect_network(&connections, &a, Some(UNKNOWN_TOKEN), None).await,
+            Err(ConnectionError::Authentication)
+        );
+        let replacement = connect_network(&connections, &a, None, None).await.unwrap();
+        assert_ne!(old_a, replacement);
+        assert!(
+            connections
+                .call(b, async |session| session.list_pods().await)
+                .await
+                .is_ok()
+        );
+        assert_eq!(
+            connections
+                .call(old_a, async |_| -> Result<(), ConnectionError> {
+                    panic!("stale write reached a client")
+                })
+                .await,
+            Err(ConnectionError::Disconnected)
+        );
+        release.notify_one();
+    };
+    let (late, ()) = tokio::join!(late, rotate);
+    assert!(matches!(late, Err(ConnectionError::Disconnected)));
+    connections.forget(&a.endpoint).unwrap();
+    assert!(
+        matches!(&connections.status().unwrap()[..], [ConnectionStatus::Connected { session_id, .. }] if *session_id == b)
+    );
 }

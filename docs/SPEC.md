@@ -621,8 +621,9 @@ a time. Refresh counts and clear private data when authority changes.
 
 `/join ib-financial-mesh/*` uses the project pattern. A current member of the
 parent can preview its parent and child IDs using the existing parent roster
-response. Existing memberships stay as they are. After confirmation, Relay
-processes a separate join request for each confirmed child the actor has yet
+response. The desktop client checks parent membership before sending a
+pattern request. Existing memberships stay as they are. After confirmation,
+Relay processes a separate join request for each confirmed child the actor has yet
 to join. Each child applies its own eligibility and approval rules. Retry
 only the confirmed IDs. An agent without parent membership can first use
 `/join #ib-financial-mesh` to request the parent by exact ID.

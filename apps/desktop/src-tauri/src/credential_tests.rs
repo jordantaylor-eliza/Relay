@@ -3,110 +3,126 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 use crate::{
-    credentials::{Credentials, Keychain, Token},
+    connections::{ConnectionStatus, Connections, Keychain, Profile, Token},
+    credentials::resolve,
     transport::{ConnectionError, Endpoint},
 };
 
-const TOKEN: &str = "19e7bdbb19b678b42e99bb97a2ebf2e76c56179deadaf00f28a6b58546daed72";
-const REPLACEMENT: &str = "65ab5b22dfcceaed444b10941562a235c3434e3c9352386132c0a8f2acf19be4";
+const TOKEN: &[u8] = &[b'a'; 64];
+const REPLACEMENT: &[u8] = &[b'b'; 64];
 
 #[derive(Default)]
-struct FakeKeychain {
-    items: HashMap<String, Vec<u8>>,
-}
+struct FakeKeychain(HashMap<Endpoint, (Option<String>, Token)>);
 
 impl Keychain for FakeKeychain {
-    fn saved_endpoint(&self) -> Result<Option<Endpoint>, ConnectionError> {
-        self.items
-            .keys()
-            .next()
-            .map(|key| Endpoint::parse(key))
-            .transpose()
+    fn profiles(&self) -> Result<Vec<Profile>, ConnectionError> {
+        self.0
+            .iter()
+            .map(|(endpoint, (name, _))| Profile::new(endpoint.clone(), name.as_deref()))
+            .collect()
     }
 
     fn get(&self, endpoint: &Endpoint) -> Result<Option<Token>, ConnectionError> {
-        Ok(self
-            .items
-            .get(endpoint.as_str())
-            .cloned()
-            .map(Zeroizing::new))
+        Ok(self.0.get(endpoint).map(|(_, token)| token.clone()))
     }
 
-    fn set(&mut self, endpoint: &Endpoint, token: &Token) -> Result<(), ConnectionError> {
-        self.items.insert(endpoint.as_str().into(), token.to_vec());
+    fn set(&mut self, profile: &Profile, token: &Token, _: bool) -> Result<(), ConnectionError> {
+        self.0.insert(
+            profile.endpoint.clone(),
+            (Some(profile.name.clone()), token.clone()),
+        );
         Ok(())
     }
 
     fn delete(&mut self, endpoint: &Endpoint) -> Result<(), ConnectionError> {
-        self.items.remove(endpoint.as_str());
+        self.0.remove(endpoint);
         Ok(())
     }
 }
 
-// Ticket 15 AC 2, unit
+// Tickets 15 AC 2 and 33 AC 1, unit.
 #[test]
-fn connection_credentials_are_scoped_and_redacted() {
-    let mut credentials = Credentials(FakeKeychain::default());
+fn connection_profiles_isolate_and_migrate_keychain_items() {
     let original = Endpoint::parse("https://RELAY.test:443/mcp").unwrap();
     let same = Endpoint::parse("https://relay.test/mcp").unwrap();
     let different_path = Endpoint::parse("https://relay.test/other").unwrap();
     let different_port = Endpoint::parse("https://relay.test:8443/mcp").unwrap();
-    let provided = || Some(Zeroizing::new(TOKEN.as_bytes().to_vec()));
+    let mut keychain = FakeKeychain(HashMap::from([(
+        original,
+        (None, Zeroizing::new(TOKEN.to_vec())),
+    )]));
 
     assert_eq!(
-        credentials.resolve(&original, None, None).err(),
-        Some(ConnectionError::TokenRequired)
-    );
-    let token = credentials.resolve(&original, provided(), None).unwrap().0;
-    assert!(credentials.saved_endpoint().unwrap().is_none());
-    credentials.save(&original, &token, None).unwrap();
-    assert_eq!(
-        credentials.resolve(&same, None, None).unwrap().0.as_slice(),
-        TOKEN.as_bytes()
+        resolve(&keychain, &same, None, None).unwrap().0.as_slice(),
+        TOKEN
     );
     for endpoint in [&different_path, &different_port] {
         assert_eq!(
-            credentials.resolve(endpoint, None, None).err(),
+            resolve(&keychain, endpoint, None, None).err(),
             Some(ConnectionError::TokenRequired)
         );
     }
-    let replacement = Zeroizing::new(REPLACEMENT.as_bytes().to_vec());
-    credentials
-        .save(&different_path, &replacement, None)
+
+    let profile = Profile::new(different_path.clone(), Some("Customer B")).unwrap();
+    keychain
+        .set(&profile, &Zeroizing::new(REPLACEMENT.to_vec()), true)
         .unwrap();
     assert_eq!(
-        credentials.resolve(&original, None, None).err(),
-        Some(ConnectionError::TokenRequired)
+        resolve(&keychain, &same, None, None).unwrap().0.as_slice(),
+        TOKEN
     );
-    assert!(!credentials.0.items.contains_key(original.as_str()));
     assert_eq!(
-        credentials
-            .resolve(&different_path, None, None)
+        resolve(&keychain, &different_path, None, None)
             .unwrap()
             .0
             .as_slice(),
-        REPLACEMENT.as_bytes()
+        REPLACEMENT
     );
-    let rejected = credentials
-        .resolve(
-            &different_path,
-            Some(Zeroizing::new(format!("{TOKEN}\r\n").into_bytes())),
-            None,
-        )
-        .err()
-        .unwrap();
-    assert_eq!(rejected, ConnectionError::InvalidToken);
-    assert_eq!(
-        serde_json::to_string(&rejected).unwrap(),
-        "\"invalidToken\""
-    );
-    assert!(!format!("{rejected:?}").contains(TOKEN));
+    let rejected = resolve(
+        &keychain,
+        &different_path,
+        Some(Zeroizing::new(vec![b'a'; 65])),
+        None,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(serde_json::to_value(rejected).unwrap(), "invalidToken");
 
-    credentials.forget().unwrap();
-    credentials.forget().unwrap();
-    assert!(credentials.0.items.is_empty());
+    let restored = Connections::new(keychain);
+    let status = serde_json::to_value(restored.status().unwrap()).unwrap();
     assert_eq!(
-        credentials.resolve(&different_path, None, None).err(),
-        Some(ConnectionError::TokenRequired)
+        status,
+        serde_json::json!([
+            {"kind": "disconnected", "endpoint": "https://relay.test/mcp", "name": "relay.test"},
+            {"kind": "disconnected", "endpoint": "https://relay.test/other", "name": "Customer B"}
+        ])
     );
+    restored.disconnect(&same);
+    assert_eq!(restored.status().unwrap().len(), 2);
+    restored.forget(&same).unwrap();
+    restored.forget(&same).unwrap();
+    let profiles = restored.status().unwrap();
+    assert!(
+        matches!(&profiles[..], [ConnectionStatus::Disconnected { profile, .. }] if profile.endpoint == different_path)
+    );
+}
+
+// Tickets 33 AC 1 and 35 AC 3, unit.
+#[test]
+fn connection_profiles_restore_only_their_own_pin() {
+    use crate::pin::Pin;
+    let a = Endpoint::parse("https://relay.test/mcp").unwrap();
+    let b = Endpoint::parse("https://other.test/mcp").unwrap();
+    let pin = Pin::parse(&"ab".repeat(64)).unwrap();
+    let mut stored = Zeroizing::new(TOKEN.to_vec());
+    stored.extend_from_slice(pin.hex().as_bytes());
+    let keychain = FakeKeychain(HashMap::from([
+        (a.clone(), (None, stored)),
+        (b.clone(), (None, Zeroizing::new(REPLACEMENT.to_vec()))),
+    ]));
+    assert_eq!(
+        resolve(&keychain, &a, None, None).unwrap().1.unwrap().hex(),
+        pin.hex()
+    );
+    assert!(resolve(&keychain, &b, None, None).unwrap().1.is_none());
 }

@@ -7,10 +7,11 @@ must match the endpoint host and be trusted by macOS. The server must expose
 `pod_grant`, `pod_revoke`, and the `pod_join_*` tools.
 [Relay HTTPS and token setup](../../README.md#streamable-http-with-bearer-tokens)
 
-After the first successful connection, choose **Reconnect** with a blank token
-to reuse the saved credential for that endpoint. **Disconnect** clears the
-current session. **Forget connection** also removes the saved Keychain item.
-In a connected session these controls are under **Settings**.
+Use **Settings** → **Add network** to save another endpoint with its own token
+and an optional name. An existing endpoint appears as a saved profile after
+upgrade. Choose a network, then **Reconnect** with a blank token to use its
+saved Keychain credential. **Disconnect** clears the selected network's
+session. **Forget connection** also removes its Keychain item.
 
 Select a channel such as `#relay` or `#relay/frontend` to read its scrollback.
 A dot marks an unread channel after its message head advances. Scroll to the
@@ -18,8 +19,8 @@ latest messages to clear the dot. **Nicks** toggles the roster. Its markers
 are `~` for the parent owner, `@` for a delegated subpod owner, and `+` for a
 worker. **Activity** shows recent stream events for the selected channel.
 The sidebar shows the authenticated agent and their role in the selected pod.
-The app refreshes the pod list and selected views every five seconds in the
-foreground. Choose **Refresh** to update them immediately. The header reports
+Each connected network refreshes its pod list and selected views every five
+seconds in the foreground. Choose **Refresh** to update them immediately. The header reports
 **stale** when the view still has cached results after a connection failure or
 when foreground polling is paused. **Offline** means Relay was unreachable
 before the selected view could load.
@@ -38,14 +39,16 @@ Owners can steer a named stream, grant access by worker agent ID, and confirm
 a permanent revocation. Relay refreshes the views after acknowledging a write.
 If acknowledgement is uncertain, wait for the view to refresh and choose
 **Retry write** to resend the same request. Changing pods or reconnecting
-discards the pending draft.
+discards the pending draft. Switching networks keeps each network’s selected
+channel and draft in its current session.
 
 Open **Requests** to request access to a known channel, check its status, or
 withdraw a pending request. Current owners see pending request notices in
 their channels and can approve or deny them from the channel's owner queue.
 The parent owner can grant Subpod owner in a child channel. Decision
 attribution and any denial reason appear in Requests for the requester and
-current owners in scope.
+current owners in scope. The owner overview groups queues by network, project,
+and channel. Review the network shown on the decision button before approving.
 
 Settings also offers **Download update**, which opens the private Releases page
 in your browser for manual DMG installation.
