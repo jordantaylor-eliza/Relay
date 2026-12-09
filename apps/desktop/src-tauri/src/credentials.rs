@@ -272,9 +272,9 @@ impl Keychain for MacKeychain {
         {
             Err(error) if error.code() == errSecItemNotFound => Ok(Vec::new()),
             Err(_) => Err(ConnectionError::Keychain),
-            Ok(results) => {
-                profiles_from_attributes(results.iter().map(|item| item.simplify_dict()))
-            }
+            Ok(results) => Ok(profiles_from_attributes(
+                results.iter().map(|item| item.simplify_dict()),
+            )),
         }
     }
 
@@ -311,17 +311,16 @@ impl Keychain for MacKeychain {
 
 fn profiles_from_attributes(
     items: impl Iterator<Item = Option<HashMap<String, String>>>,
-) -> Result<Vec<Profile>, ConnectionError> {
+) -> Vec<Profile> {
     items
-        .map(|attributes| {
-            let attributes = attributes.ok_or(ConnectionError::Keychain)?;
-            let account = attributes.get("acct").ok_or(ConnectionError::Keychain)?;
-            let endpoint = Endpoint::parse(account).map_err(|_| ConnectionError::Keychain)?;
+        .filter_map(|attributes| {
+            let attributes = attributes?;
+            let account = attributes.get("acct")?;
+            let endpoint = Endpoint::parse(account).ok()?;
             if endpoint.as_str() != account {
-                return Err(ConnectionError::Keychain);
+                return None;
             }
-            Profile::new(endpoint, attributes.get("icmt").map(String::as_str))
-                .map_err(|_| ConnectionError::Keychain)
+            Profile::new(endpoint, attributes.get("icmt").map(String::as_str)).ok()
         })
         .collect()
 }
@@ -342,7 +341,7 @@ fn connection_profiles_skip_malformed_keychain_items() {
         attributes("https://bad-comment.test/mcp", "Bad\ncomment"),
         attributes("https://relay.test/mcp", "Customer network"),
     ];
-    let profiles = profiles_from_attributes(items.into_iter()).unwrap();
+    let profiles = profiles_from_attributes(items.into_iter());
     let [profile] = profiles.as_slice() else {
         panic!("expected one valid profile");
     };
@@ -366,6 +365,9 @@ pub(crate) fn resolve(
                 .map_err(|_| ConnectionError::Keychain)?,
         );
         bytes.truncate(64);
+    }
+    if provided.is_none() && pin.is_some() && pin != saved_pin {
+        return Err(ConnectionError::TokenRequired);
     }
     let token = provided.or(saved).ok_or(ConnectionError::TokenRequired)?;
     validate_token(&token)?;
