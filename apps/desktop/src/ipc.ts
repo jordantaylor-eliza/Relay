@@ -1,3 +1,5 @@
+export type AgentInstructions = { endpoint: string; spkiSha512: string; pod: string };
+
 export type PodList = {
   actor: string;
   pods: { id: string; role: "owner" | "worker"; purpose: string | null; head?: string }[];
@@ -54,6 +56,13 @@ export function errorMessage(error: unknown): string {
     case "invalidEndpoint": return "Enter a Relay HTTPS URL without credentials, a query, or a fragment.";
     case "tokenRequired": return "Enter a token for this endpoint.";
     case "invalidToken": return "Enter the 64-character lowercase hex token from your Relay operator.";
+    case "invalidPin": return "Enter the 128-digit SHA-512 SPKI pin from the workspace owner.";
+    case "ownerKeychain": return "Could not access the device-only credential in macOS Keychain. Local workspace creation requires an app signed for Keychain access.";
+    case "workspace": return "Could not open the local workspace or start its Relay server.";
+    case "workspaceSignature": return "Creating a workspace requires a signed Relay app with Data Protection Keychain access.";
+    case "invalidWorkspace": return "Check the parent pod name, purpose, or agent ID.";
+    case "workspaceExists": return "A workspace or saved connection already exists.";
+    case "agentCredentialConflict": return "Use an unused agent ID and bearer.";
     case "keychain": return "Could not access the saved connection in macOS Keychain.";
     case "authentication": return "Relay rejected the token.";
     case "unreachable": return "Could not reach Relay.";

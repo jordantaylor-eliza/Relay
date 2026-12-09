@@ -7,6 +7,7 @@
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "npm run build",
+    "beforeBundleCommand": "bash ../../scripts/bundle-desktop-relay.sh",
     "frontendDist": "../dist"
   },
   "app": {
@@ -31,7 +32,8 @@
     "active": true,
     "icon": ["icons/icon.png", "icons/icon.icns"],
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "files": { "MacOS/relay": "../../../target/desktop-sidecar/relay" }
     }
   }
 }

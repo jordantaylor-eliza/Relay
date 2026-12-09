@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App";
+import type { PodList } from "./ipc";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -12,7 +13,7 @@ const session = {
   listing: {
     actor: "worker-1",
     pods: [{ id: "root/child", role: "worker", purpose: "<img src='https://remote.test'>" }],
-  },
+  } satisfies PodList,
 };
 
 afterEach(() => {
@@ -26,7 +27,7 @@ describe("Connection and pod list", () => {
     ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
     ipc.mockResolvedValueOnce(session);
     const { container } = render(<App />);
-    await screen.findByText("Disconnected");
+    fireEvent.click(await screen.findByRole("button", { name: "Join an existing workspace" }));
     fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
     const password = screen.getByLabelText<HTMLInputElement>("Bearer token");
     expect(password.type).toBe("password");
@@ -72,12 +73,13 @@ describe("Connection and pod list", () => {
   test("displays the actor with no memberships and can forget the saved endpoint", async () => {
     ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
     ipc.mockResolvedValueOnce(undefined);
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
     render(<App />);
     expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
     expect(screen.getByText("worker-1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Forget connection" }));
-    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Relay HTTPS endpoint").value).toBe(""));
+    await screen.findByRole("button", { name: "Join an existing workspace" });
     expect(ipc).toHaveBeenCalledWith("forget_connection");
     expect(screen.queryByText("worker-1")).toBeNull();
   });
@@ -85,20 +87,32 @@ describe("Connection and pod list", () => {
 
 // Ticket 34 AC 3, UI
 test("Setup and empty membership show the next action", async () => {
-  ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
-  ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
-  ipc.mockRejectedValue("unreachable");
+  const empty = { ...session, listing: { actor: "worker-1", pods: [] } };
+  let offline = false;
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "connection_status": return { kind: "disconnected", endpoint: null };
+      case "connect": return empty;
+      case "list_pods":
+        if (offline) throw "unreachable";
+        return empty.listing;
+      case "list_join_requests": return [];
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
   render(<App />);
 
-  expect(await screen.findByText(/to host your own workspace/i)).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Join an existing workspace" }));
   expect(screen.getByText(/enter the HTTPS endpoint and bearer token from your Relay host operator/i)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Activity" }));
   expect(screen.getByText("relay pod create POD_ID").parentElement?.textContent)
     .toMatch(/Create the first parent pod on your host.*ask the owner for the exact pod ID/);
   expect(screen.queryByRole("list", { name: "root" })).toBeNull();
 
+  offline = true;
   fireEvent.focus(window);
   expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Relay.");
   expect(screen.queryByText("This agent has no accessible pods.")).toBeNull();
@@ -161,4 +175,176 @@ test("opens the download page from connected Settings", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Download update" }));
   await waitFor(() => expect(ipc).toHaveBeenCalledWith("open_update_page"));
   expect(screen.getByText("worker-1")).toBeTruthy();
+});
+
+// Ticket 35 AC 1, UI
+test("First-run choices preserve saved connections", async () => {
+  ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint });
+  ipc.mockResolvedValueOnce(session);
+  const saved = render(<App />);
+  expect(screen.queryByRole("button", { name: "Create a new workspace" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
+  expect(ipc).toHaveBeenCalledWith("connect", { endpoint, token: null });
+  expect(await screen.findByRole("button", { name: "#root/child" })).toBeTruthy();
+  saved.unmount();
+
+  ipc.mockReset().mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+  ipc.mockResolvedValueOnce({ ...session, listing: {
+    actor: "relay-desktop-owner",
+    pods: [{ id: "project", role: "owner", purpose: "Ship safely" }],
+  } });
+  render(<App />);
+  expect(await screen.findByRole("button", { name: "Join an existing workspace" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create a new workspace" }));
+  fireEvent.change(screen.getByLabelText("Parent pod name"), { target: { value: "project" } });
+  fireEvent.change(screen.getByLabelText("Purpose"), { target: { value: "Ship safely" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+  expect(ipc).toHaveBeenCalledWith("create_workspace", { name: "project", purpose: "Ship safely" });
+  expect(await screen.findByRole("button", { name: "#project" })).toBeTruthy();
+});
+
+// Ticket 35 AC 1 and 5, UI
+test.each(["first run", "abandoned setup", "failed owner save"])("Unsigned build can join after %s", async (scenario) => {
+  const fresh = { kind: "disconnected", endpoint: null, createError: "workspaceSignature" };
+  if (scenario === "abandoned setup") {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: "https://127.0.0.1:50443/mcp", workspaceReady: false });
+    ipc.mockResolvedValueOnce(undefined).mockResolvedValueOnce(fresh);
+  } else if (scenario === "failed owner save") {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+    ipc.mockRejectedValueOnce("workspaceSignature").mockResolvedValueOnce(fresh);
+  } else {
+    ipc.mockResolvedValueOnce(fresh);
+    ipc.mockRejectedValueOnce("authentication");
+  }
+  ipc.mockResolvedValueOnce(session);
+  render(<App />);
+  if (scenario === "abandoned setup") {
+    fireEvent.click(await screen.findByRole("button", { name: "Abandon setup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete workspace" }));
+    expect(ipc).toHaveBeenCalledWith("remove_workspace");
+  } else if (scenario === "failed owner save") {
+    fireEvent.click(await screen.findByRole("button", { name: "Create a new workspace" }));
+    fireEvent.change(screen.getByLabelText("Parent pod name"), { target: { value: "project" } });
+    fireEvent.change(screen.getByLabelText("Purpose"), { target: { value: "First channel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+  }
+  const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create a new workspace" });
+  expect(create.disabled).toBe(true);
+  expect(screen.getByText(/requires a signed Relay app/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Join an existing workspace" }));
+  fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  if (scenario === "first run") {
+    expect(await screen.findByText("Relay rejected the token.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create a new workspace" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Join an existing workspace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  }
+  expect(await screen.findByRole("button", { name: "#root/child" })).toBeTruthy();
+});
+
+// Ticket 35 AC 6, UI
+test("Agent setup omits the root path and owner pin", async () => {
+  const setup = { endpoint: "https://127.0.0.1:51230/mcp", spkiSha512: "a9".repeat(64), pod: "project" };
+  const managed = {
+    ...session, endpoint: setup.endpoint, sessionId: "workspace",
+    listing: { actor: "relay-desktop-owner", pods: [{ id: "project", role: "owner", purpose: null }] },
+    setup: { ...setup, root: "/hidden/root", ownerPin: "private-owner-pin", ownerBearer: "private-owner-bearer" },
+  };
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "connection_status":
+      case "provision_workspace_agent": return managed;
+      case "list_pods": return managed.listing;
+      case "read_pod": return { id: "project", owner: "relay-desktop-owner", workers: [], delegated_owners: [] };
+      case "read_thread":
+      case "list_join_requests": return [];
+      case "owner_pending_counts": return {};
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const instructions = within(screen.getByRole("region", { name: "Connect a local agent" }));
+  expect(instructions.getByText(setup.endpoint)).toBeTruthy();
+  expect(instructions.getByText(setup.spkiSha512)).toBeTruthy();
+  expect(instructions.getByText(/--spki-sha512/).textContent).toContain("relay mcp --connect");
+  expect(instructions.queryByText(/\/hidden\/root|private-owner-pin|private-owner-bearer/)).toBeNull();
+
+  const bearer = instructions.getByLabelText<HTMLInputElement>("Separate agent bearer");
+  expect(bearer.type).toBe("password");
+  fireEvent.change(instructions.getByLabelText("Agent ID"), { target: { value: "visitor" } });
+  fireEvent.change(bearer, { target: { value: "test-agent-bearer" } });
+  fireEvent.click(instructions.getByRole("button", { name: "Register agent bearer" }));
+  expect(bearer.value).toBe("");
+  expect(ipc).toHaveBeenCalledWith("provision_workspace_agent", {
+    sessionId: "workspace", agent: "visitor", token: "test-agent-bearer",
+  });
+  expect(await screen.findByText("Agent bearer registered.")).toBeTruthy();
+});
+
+// Ticket 35 AC 7, UI
+test("Join setup opens accessible channels or requests the supplied ID", async () => {
+  const visible = { ...session, sessionId: "join" };
+  const hidden = { ...visible, listing: { actor: "worker-1", pods: [] } };
+  let listing: PodList = hidden.listing;
+  let requests: unknown[] = [];
+  const connect = vi.fn().mockRejectedValueOnce("authentication")
+    .mockResolvedValueOnce(hidden).mockResolvedValueOnce(visible);
+  const submit = vi.fn((_args: unknown) => {
+    requests = [{
+      pod: "root/child", id: "server-request", requester: "worker-1",
+      created_at: "2026-12-07T00:00:00Z", state: { status: "pending" },
+    }];
+  });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "connection_status": return { kind: "disconnected", endpoint: null };
+      case "connect": return connect(args);
+      case "list_pods": return listing;
+      case "list_join_requests": return requests;
+      case "write_join_request": return submit(args);
+      case "read_pod": return { id: "root/child", owner: "owner", workers: [], delegated_owners: [] };
+      case "read_thread": return [];
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  try {
+    const firstRun = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Join an existing workspace" }));
+    fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
+    const masked = screen.getByLabelText("Bearer token");
+    fireEvent.change(masked, { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("Relay rejected the token.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "#root/child" })).toBeNull();
+    fireEvent.change(masked, { target: { value: "issued-bearer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByRole("heading", { name: "Requests" })).toBeTruthy();
+    const request = await screen.findByText("No requests yet.");
+    expect(request).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Full channel ID"), { target: { value: "root/child" } });
+    fireEvent.click(screen.getByRole("button", { name: "Request access" }));
+    expect(submit).toHaveBeenCalledWith({ request: { sessionId: "join", input: {
+      pod: "root/child", id: expect.any(String), action: { kind: "request" },
+    } } });
+    expect(await screen.findByText("Pending")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "#root/child" })).toBeNull();
+
+    listing = visible.listing;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "#root/child" })).toBeTruthy();
+
+    firstRun.unmount();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Join an existing workspace" }));
+    fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "#root/child" }));
+    expect(await screen.findByRole("heading", { name: "#root/child" })).toBeTruthy();
+  } finally {
+    focus.mockRestore();
+  }
 });

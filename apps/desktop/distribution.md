@@ -49,6 +49,31 @@ Substitute the server's bind IP and actual DNS name. Enter
 Native TLS uses TLS 1.3 and prefers hybrid `X25519MLKEM768` with a verified
 classical fallback. [Relay native TLS setup](../../README.md#native-tls)
 
+## Create a workspace in the desktop app
+
+On first run, select **Create a new workspace** and enter a parent pod name
+and purpose. The app uses the Relay binary included in the bundle. You
+can restart the app and select **Resume setup** after an interruption or
+**Reconnect** when the workspace is ready.
+
+Creation requires a signed app with a macOS provisioning profile authorizing
+its `com.apple.application-identifier` for the Data Protection Keychain.
+Sign the app for the Relay bundle identifier and include the profile in
+`Contents/embedded.provisionprofile`. Sign the bundled `Contents/MacOS/relay`
+binary before signing the app for distribution. Use the same signing team for later
+builds to preserve access to the device-only credential. Unsigned and ad-hoc
+previews can join or reconnect to an existing Relay HTTPS host. Relay disables
+Create when it cannot write to the Data Protection Keychain. Use **Abandon setup**
+to remove an unfinished workspace.
+[Apple provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
+
+Use **Settings → Connect a local agent** for the endpoint, certificate pin,
+and CLI or stdio setup. Register a separate bearer and provide it privately.
+Approve the agent's request in **Requests**. Share a new certificate pin after
+rotation. Run agents under a separate macOS account or an isolation boundary
+that denies filesystem access to the owner's app data. An agent with
+unrestricted filesystem access as the owner can read the workspace.
+
 ## Run the desktop app locally
 
 On macOS 14 or later, install the Xcode Command Line Tools, Rust through

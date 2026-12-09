@@ -362,6 +362,11 @@ fn serve_mcp(args: McpArgs, config: Config) -> Result<(), Failure> {
         args.allow_host,
     )
     .map_err(Failure::usage)?;
+    let http = if args.app_managed {
+        http.app_managed().map_err(Failure::usage)?
+    } else {
+        http
+    };
     http.serve(config.open()?).map_err(Failure::operation)
 }
 

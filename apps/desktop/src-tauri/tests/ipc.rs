@@ -35,7 +35,7 @@ fn invoke_with(
     )
 }
 
-// Tickets 15, 28, 29 and 32 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
+// Tickets 15, 28, 29 and 32 AC 4, and 35 AC 5, functional through the compiled app ACL.
 #[test]
 fn production_ipc_is_main_webview_only() {
     let mut app = configure(mock_builder())
@@ -63,6 +63,16 @@ fn production_ipc_is_main_webview_only() {
     assert!(!csp.contains("unsafe-inline"));
 
     assert!(invoke(&main, bundled, "disconnect").is_ok());
+    assert_eq!(
+        invoke_with(
+            &main,
+            bundled,
+            "create_workspace",
+            json!({"name": "project/child", "purpose": "First channel"})
+        )
+        .unwrap_err(),
+        "invalidWorkspace"
+    );
     for command in ["read_pod", "read_thread"] {
         assert_eq!(
             invoke_with(&main, bundled, command, json!({"pod": "project/child"})).unwrap_err(),
@@ -75,6 +85,18 @@ fn production_ipc_is_main_webview_only() {
         })
     };
     let id = "f39592a0-782b-4972-abf0-83c6dfe88508";
+    for (command, args) in [
+        ("rotate_workspace_certificate", json!({"sessionId": id})),
+        (
+            "provision_workspace_agent",
+            json!({"sessionId": id, "agent": "visitor", "token": "unused"}),
+        ),
+    ] {
+        assert_eq!(
+            invoke_with(&main, bundled, command, args).unwrap_err(),
+            "disconnected"
+        );
+    }
     for scope in [json!(null), json!("project/child")] {
         assert_eq!(
             invoke_with(&main, bundled, "list_join_requests", write(scope)).unwrap_err(),
@@ -214,6 +236,11 @@ fn production_ipc_is_main_webview_only() {
         "read_pod",
         "read_thread",
         "open_update_page",
+        "open_agent_setup",
+        "create_workspace",
+        "rotate_workspace_certificate",
+        "provision_workspace_agent",
+        "remove_workspace",
         "send",
         "reply",
         "steer",

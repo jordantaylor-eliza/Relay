@@ -1,7 +1,8 @@
 mod tokens;
 
 use std::{
-    net::{SocketAddr, TcpListener},
+    io::Read,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -43,6 +44,7 @@ pub struct HttpServer {
     tokens: Tokens<Identifier>,
     tls: Option<RustlsConfig>,
     allowed_hosts: Vec<String>,
+    app_managed: bool,
 }
 
 impl HttpServer {
@@ -74,7 +76,22 @@ impl HttpServer {
                 .map(|(cert, key)| tls_config(cert, key))
                 .transpose()?,
             allowed_hosts,
+            app_managed: false,
         })
+    }
+
+    /// Use the desktop's exact loopback authority and stop when the parent closes stdin.
+    pub fn app_managed(mut self) -> Result<Self, &'static str> {
+        if !matches!(
+            self.bind.ip(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST) | IpAddr::V6(Ipv6Addr::LOCALHOST)
+        ) || self.bind.port() == 0
+            || self.tls.is_none()
+        {
+            return Err("app-managed MCP requires a fixed loopback HTTPS address");
+        }
+        self.app_managed = true;
+        Ok(self)
     }
 
     /// Serve until the listener stops. Errors are safe to print to stderr.
@@ -96,9 +113,14 @@ impl HttpServer {
             };
             StreamableHttpService::new(move || Ok(mcp.clone()), Arc::default(), config.clone())
         });
+        let boundary = self.app_managed.then(|| {
+            let host = self.bind.to_string();
+            let origin = format!("https://{host}");
+            (host, origin)
+        });
         let app = Router::new()
             .route(ENDPOINT, any(handle_mcp))
-            .with_state(Arc::new(services));
+            .with_state(Arc::new((services, boundary)));
 
         runtime.block_on(async move {
             let listener =
@@ -109,6 +131,16 @@ impl HttpServer {
             let server = axum_server::from_tcp(listener)
                 .map_err(|_| "could not set up MCP HTTP listener")?;
             let mut server = server.http1_only();
+            if self.app_managed {
+                let handle = axum_server::Handle::new();
+                server = server.handle(handle.clone());
+                std::thread::Builder::new()
+                    .spawn(move || {
+                        let _ = std::io::stdin().lock().read(&mut [0]);
+                        handle.shutdown();
+                    })
+                    .map_err(|_| "could not watch the app-managed MCP server")?;
+            }
             server
                 .http_builder()
                 .http1()
@@ -131,11 +163,27 @@ impl HttpServer {
     }
 }
 
-async fn handle_mcp(
-    State(tokens): State<Arc<Tokens<ToolService>>>,
-    mut request: Request,
-) -> Response {
-    if request.headers().contains_key(header::ORIGIN) {
+type HttpState = (Tokens<ToolService>, Option<(String, String)>);
+
+async fn handle_mcp(State(state): State<Arc<HttpState>>, mut request: Request) -> Response {
+    let (tokens, boundary) = state.as_ref();
+    let headers = request.headers();
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    let origin = origins.next();
+    if let Some((host, expected_origin)) = boundary {
+        let mut hosts = headers.get_all(header::HOST).iter();
+        if !hosts
+            .next()
+            .is_some_and(|value| value.as_bytes() == host.as_bytes())
+            || hosts.next().is_some()
+            || request.uri().authority().is_some()
+            || origins.next().is_some()
+            || origin.is_some_and(|value| value.as_bytes() != expected_origin.as_bytes())
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        request.headers_mut().remove(header::ORIGIN);
+    } else if origin.is_some() {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(service) = tokens.authenticate(request.headers()) else {

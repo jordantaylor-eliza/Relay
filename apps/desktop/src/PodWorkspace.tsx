@@ -41,16 +41,18 @@ type ConnectionLost = (failure: "authentication" | "disconnected") => void;
 type View = "thread" | "activity" | "settings" | "requests";
 const noJoinRequests: JoinRequest[] = [];
 
-export default function PodWorkspace({ endpoint, settings, initial, sessionId, inFlight, onConnectionLost }: {
+export default function PodWorkspace({ endpoint, settings, initial, initialRequests, initialChannel, sessionId, inFlight, onConnectionLost }: {
   endpoint: string;
   settings: ReactNode;
   initial: PodList;
+  initialRequests: boolean;
+  initialChannel?: string;
   sessionId: string;
   inFlight: RefObject<Promise<void> | null>;
   onConnectionLost: ConnectionLost;
 }) {
   const requestIds = useRef(new Map<string, string>()).current;
-  const [view, setCurrentView] = useState<View>("thread");
+  const [view, setCurrentView] = useState<View>(initialRequests ? "requests" : "thread");
   const [collapsed, setCollapsed] = useState(false);
   const [filter, setFilter] = useState("");
   const [switchQuery, setSwitchQuery] = useState("");
@@ -77,7 +79,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
     return () => wide?.removeEventListener("change", resize);
   }, []);
   const { listing, selected, details, joinRequests, pendingCounts, issue, fresh, health, actions, unread } =
-    usePodViews(initial, sessionId, inFlight, onConnectionLost);
+    usePodViews(initial, sessionId, inFlight, onConnectionLost, initialRequests, initialChannel);
   function setView(next: View) {
     setCurrentView(next);
     actions.current?.showRequests(next === "requests");

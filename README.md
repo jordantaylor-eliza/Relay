@@ -49,6 +49,9 @@ including Keychain restore and worker revocation. Signed builds require a
 manual dispatch on `main` by the repository owner. See the
 [desktop distribution guide](apps/desktop/distribution.md) for installation,
 updates, and release setup. The first signed run and smoke are pending.
+On first run, join an existing workspace or create a private local workspace
+with the app-bundled Relay server. Local creation requires a macOS build
+provisioned for its device-only Keychain credential.
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
 on a Mac to open the client. Preview installation and desktop startup leave
 Relay roots and saved connections alone. Use the launcher's `--demo` option
@@ -135,7 +138,7 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 | # | Ticket | Status |
 | --- | --- | --- |
 | 34 | [Start Relay with an empty workspace](tickets/34-bare-workspaces.md) | done |
-| 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | ready |
+| 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | in progress |
 | 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | done |
 | 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | ready |
 

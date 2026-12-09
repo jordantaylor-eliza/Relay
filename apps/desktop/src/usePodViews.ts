@@ -22,9 +22,11 @@ export function usePodViews(
   sessionId: string,
   inFlight: RefObject<Promise<void> | null>,
   onConnectionLost: (failure: "authentication" | "disconnected") => void,
+  initialRequests: boolean,
+  initialChannel?: string,
 ) {
   const [listing, setListing] = useState<PodList | null>(initial);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialChannel ?? null);
   const [details, setDetails] = useState<PodDetails | null>(null);
   const [pendingCounts, setPendingCounts] = useState(new Map<string, number>());
   const [joinRequests, setJoinRequests] = useState(new Map<string | null, JoinRequest[]>());
@@ -52,8 +54,8 @@ export function usePodViews(
     let interval = pollInterval;
     let waiting = false;
     let requested = false;
-    let pod: string | null = null;
-    let reviewing = false;
+    let pod = initialChannel ?? null;
+    let reviewing = initialRequests;
     let previousOwned = new Set(initial.pods.filter(({ role }) => role === "owner").map(({ id }) => id));
     let selection = 0;
     let thread: ThreadMessage[] = [];
@@ -318,7 +320,8 @@ export function usePodViews(
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
     document.addEventListener("visibilitychange", visibilityChanged);
-    schedule();
+    if (initialRequests || initialChannel) void refresh();
+    else schedule();
     return () => {
       active = false;
       actions.current = null;
@@ -327,7 +330,7 @@ export function usePodViews(
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [initial, sessionId, inFlight, onConnectionLost]);
+  }, [initial, sessionId, inFlight, onConnectionLost, initialRequests, initialChannel]);
 
   const unread = new Set(listing?.pods.filter(({ id, head }) => advanced(head, seen.get(id))).map(({ id }) => id));
   return { listing, selected, details, joinRequests, pendingCounts, issue, fresh, health, actions, unread };

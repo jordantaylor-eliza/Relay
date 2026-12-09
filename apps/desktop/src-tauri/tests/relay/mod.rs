@@ -1070,3 +1070,30 @@ async fn relay_https_project_join_rechecks_parent_membership() {
             .is_empty()
     );
 }
+
+#[path = "onboarding.rs"]
+mod onboarding;
+pub use onboarding::{
+    relay_https_bootstrap_keeps_credentials_private,
+    relay_https_bootstrap_pins_named_leaf_and_rotates,
+};
+
+#[tokio::test]
+async fn relay_https_bootstrap_creates_one_parent_and_resumes() {
+    onboarding::relay_https_bootstrap_creates_one_parent_and_resumes().await;
+}
+
+#[tokio::test]
+async fn relay_https_failed_owner_save_allows_connect_and_remove() {
+    onboarding::relay_https_failed_owner_save_allows_connect_and_remove().await;
+}
+
+#[tokio::test]
+async fn relay_https_bootstrap_bounds_listener_headers_and_files() {
+    onboarding::relay_https_bootstrap_bounds_listener_headers_and_files().await;
+}
+
+#[tokio::test]
+async fn relay_https_onboarding_join_requires_approval() {
+    onboarding::relay_https_onboarding_join_requires_approval().await;
+}
