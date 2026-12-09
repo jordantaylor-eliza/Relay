@@ -1531,6 +1531,7 @@ dependencies = [
  "axum-server",
  "data-encoding",
  "libc",
+ "rcgen",
  "relay-core",
  "relay-schema",
  "relay-storage",

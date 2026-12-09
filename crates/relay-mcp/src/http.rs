@@ -1,3 +1,5 @@
+mod hosted;
+pub use hosted::{HostedTls, serve_hosted};
 mod invite;
 mod tokens;
 
@@ -105,10 +107,6 @@ impl HttpServer {
 
     /// Serve until the listener stops. Errors are safe to print to stderr.
     pub fn serve(self, relay: Relay<LocalDirStorage>) -> Result<(), &'static str> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| "could not start the MCP HTTP runtime")?;
         let mcp = RelayMcp::new(relay, None);
         let config = StreamableHttpServerConfig::default()
             .with_allowed_hosts(self.allowed_hosts.clone())
@@ -145,45 +143,57 @@ impl HttpServer {
             );
         }
 
-        runtime.block_on(async move {
-            let listener =
-                TcpListener::bind(self.bind).map_err(|_| "could not bind MCP HTTP listener")?;
-            let addr = listener
-                .local_addr()
-                .map_err(|_| "could not read MCP HTTP listener address")?;
-            let server = axum_server::from_tcp(listener)
-                .map_err(|_| "could not set up MCP HTTP listener")?;
-            let mut server = server.http1_only();
-            if self.app_managed {
-                let handle = axum_server::Handle::new();
-                server = server.handle(handle.clone());
-                std::thread::Builder::new()
-                    .spawn(move || {
-                        let _ = std::io::stdin().lock().read(&mut [0]);
-                        handle.shutdown();
-                    })
-                    .map_err(|_| "could not watch the app-managed MCP server")?;
-            }
-            server
-                .http_builder()
-                .http1()
-                .header_read_timeout(IO_TIMEOUT)
-                .max_buf_size(MAX_HEADER_BUFFER_BYTES);
-            let scheme = if self.tls.is_some() { "https" } else { "http" };
-            eprintln!("Relay MCP listening at {scheme}://{addr}{ENDPOINT}");
-            let app = app.into_make_service_with_connect_info::<SocketAddr>();
-            let result = match self.tls {
-                Some(tls) => {
-                    server
-                        .acceptor(RustlsAcceptor::new(tls).handshake_timeout(IO_TIMEOUT))
-                        .serve(app)
-                        .await
-                }
-                None => server.serve(app).await,
-            };
-            result.map_err(|_| "MCP HTTP server failed")
-        })
+        serve_http(self.bind, self.tls, app, self.app_managed)
     }
+}
+
+fn serve_http(
+    bind: SocketAddr,
+    tls: Option<RustlsConfig>,
+    app: Router,
+    app_managed: bool,
+) -> Result<(), &'static str> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not start the MCP HTTP runtime")?;
+    runtime.block_on(async move {
+        let listener = TcpListener::bind(bind).map_err(|_| "could not bind MCP HTTP listener")?;
+        let addr = listener
+            .local_addr()
+            .map_err(|_| "could not read MCP HTTP listener address")?;
+        let server =
+            axum_server::from_tcp(listener).map_err(|_| "could not set up MCP HTTP listener")?;
+        let mut server = server.http1_only();
+        if app_managed {
+            let handle = axum_server::Handle::new();
+            server = server.handle(handle.clone());
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let _ = std::io::stdin().lock().read(&mut [0]);
+                    handle.shutdown();
+                })
+                .map_err(|_| "could not watch the app-managed MCP server")?;
+        }
+        server
+            .http_builder()
+            .http1()
+            .header_read_timeout(IO_TIMEOUT)
+            .max_buf_size(MAX_HEADER_BUFFER_BYTES);
+        let scheme = if tls.is_some() { "https" } else { "http" };
+        eprintln!("Relay MCP listening at {scheme}://{addr}{ENDPOINT}");
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
+        let result = match tls {
+            Some(tls) => {
+                server
+                    .acceptor(RustlsAcceptor::new(tls).handshake_timeout(IO_TIMEOUT))
+                    .serve(app)
+                    .await
+            }
+            None => server.serve(app).await,
+        };
+        result.map_err(|_| "MCP HTTP server failed")
+    })
 }
 
 type HttpState = (Tokens<ToolService>, Option<(String, String)>);
@@ -229,6 +239,13 @@ fn tls_config(cert: &Path, key: &Path) -> Result<RustlsConfig, &'static str> {
         .map_err(|_| "could not read TLS certificates from --tls-cert")?;
     let key = PrivateKeyDer::from_pem_file(key)
         .map_err(|_| "could not read the TLS private key from --tls-key")?;
+    certified_tls(certs, key)
+}
+
+fn certified_tls(
+    certs: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> Result<RustlsConfig, &'static str> {
     let mut config = ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))

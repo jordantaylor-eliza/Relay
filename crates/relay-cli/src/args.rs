@@ -229,11 +229,12 @@ pub(crate) enum PodJoinAction {
 }
 
 #[derive(Args)]
+#[command(group(clap::ArgGroup::new("http_listener").args(["http", "hosted"])))]
 pub(crate) struct McpArgs {
     /// Bridge stdio to a verified Relay Streamable HTTP endpoint.
     #[arg(
         long,
-        conflicts_with = "http",
+        conflicts_with = "http_listener",
         requires = "bearer_file",
         value_name = "HTTPS_URL"
     )]
@@ -250,12 +251,24 @@ pub(crate) struct McpArgs {
     #[arg(long, requires = "token_file")]
     pub http: bool,
 
+    /// Serve the hosted MCP endpoint over TLS. Requires hosted authentication to serve tools.
+    #[arg(long, requires = "hostname", conflicts_with = "token_file")]
+    pub hosted: bool,
+
+    /// Public DNS name used for the hosted Host and Origin checks.
+    #[arg(long, requires = "hosted", value_name = "HOST")]
+    pub hostname: Option<String>,
+
+    /// Generate an in-memory certificate for HTTPS behind the hosted load balancer.
+    #[arg(long, requires = "hosted", conflicts_with_all = ["tls_cert", "tls_key"])]
+    pub tls_self_signed: bool,
+
     /// IP address to listen on. Non-loopback addresses require TLS.
-    #[arg(long, requires = "http", default_value = "127.0.0.1")]
+    #[arg(long, requires = "http_listener", default_value = "127.0.0.1")]
     pub bind: IpAddr,
 
     /// TCP port. Use 0 to let the OS assign one.
-    #[arg(long, requires = "http", default_value_t = 3000)]
+    #[arg(long, requires = "http_listener", default_value_t = 3000)]
     pub port: u16,
 
     /// Private file containing SHA-512 token digests and their agent IDs.
@@ -263,11 +276,11 @@ pub(crate) struct McpArgs {
     pub token_file: Option<PathBuf>,
 
     /// PEM certificate chain for native TLS.
-    #[arg(long, requires_all = ["http", "tls_key"], value_name = "FILE")]
+    #[arg(long, requires_all = ["http_listener", "tls_key"], value_name = "FILE")]
     pub tls_cert: Option<PathBuf>,
 
     /// PEM private key for native TLS.
-    #[arg(long, requires_all = ["http", "tls_cert"], value_name = "FILE")]
+    #[arg(long, requires_all = ["http_listener", "tls_cert"], value_name = "FILE")]
     pub tls_key: Option<PathBuf>,
 
     /// Additional HTTP Host name or authority to accept. Repeat as needed.
@@ -275,7 +288,7 @@ pub(crate) struct McpArgs {
     pub allow_host: Vec<String>,
 
     /// Trust this TLS proxy peer to overwrite X-Forwarded-For with a single client IP.
-    #[arg(long, requires = "tls_cert", value_name = "IP")]
+    #[arg(long, requires_all = ["http", "tls_cert"], value_name = "IP")]
     pub invite_trusted_proxy: Option<IpAddr>,
 
     #[arg(long, hide = true, requires_all = ["http", "tls_cert"], conflicts_with_all = ["allow_host", "invite_trusted_proxy"])]

@@ -18,7 +18,10 @@ networks, exchange a leased handoff, and verify that cross-agent reads and
 revoked access fail. Hosted agents will connect over public HTTPS with
 no tunnel. Ubuntu CI builds the Linux amd64 MCP service as an unsigned OCI
 image and checks that it serves tools over HTTPS with a read-only root
-filesystem and no Linux capabilities. Local workflows are available.
+filesystem and no Linux capabilities. The hosted listener validates both MCP
+revisions over TLS and rejects MCP requests until hosted authentication and
+authorization are configured. The Fargate and ALB stack awaits owner AWS
+inputs and live verification. Local workflows are available.
 [Hosted MVP tickets](tickets/README.md#hosted-mvp)
 
 The Rust `relay` CLI supports threads, inboxes, handoffs, and leased claims.
@@ -188,7 +191,7 @@ connection upgrade check still need a disposable macOS login.
 | # | Ticket | Status |
 | --- | --- | --- |
 | 42 | [Build the Relay service on Linux](tickets/42-hosted-linux-build.md) | done |
-| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](tickets/43-hosted-https-endpoint.md) | open |
+| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](tickets/43-hosted-https-endpoint.md) | done-pending-deploy |
 | 44 | [Sign in to hosted MCP with Cognito](tickets/44-hosted-cognito-sign-in.md) | open |
 | 45 | [Enroll a headless agent and request a pod join](tickets/45-hosted-bot-join-request.md) | open |
 | 46 | [Approve and revoke hosted pod membership as a human owner](tickets/46-hosted-owner-approval.md) | open |

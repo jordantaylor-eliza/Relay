@@ -123,7 +123,7 @@ Ticket 21 tracks publication and the live preview installer smoke for ticket 34.
 | # | Ticket | Phase | Blocked by | Status | Size | Issue |
 | --- | --- | --- | --- | --- | --- | --- |
 | 42 | [Build the Relay service on Linux](42-hosted-linux-build.md) | Hosted MVP | None | done | S | [#67](https://github.com/jordantaylor-eliza/Relay/issues/67) |
-| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](43-hosted-https-endpoint.md) | Hosted MVP | 42 | open | M | [#68](https://github.com/jordantaylor-eliza/Relay/issues/68) |
+| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](43-hosted-https-endpoint.md) | Hosted MVP | 42 | done-pending-deploy | M | [#68](https://github.com/jordantaylor-eliza/Relay/issues/68) |
 | 44 | [Sign in to hosted MCP with Cognito](44-hosted-cognito-sign-in.md) | Hosted MVP | 43 | open | L | [#69](https://github.com/jordantaylor-eliza/Relay/issues/69) |
 | 45 | [Enroll a headless agent and request a pod join](45-hosted-bot-join-request.md) | Hosted MVP | 44 | open | M | [#70](https://github.com/jordantaylor-eliza/Relay/issues/70) |
 | 46 | [Approve and revoke hosted pod membership as a human owner](46-hosted-owner-approval.md) | Hosted MVP | 45 | open | M | [#71](https://github.com/jordantaylor-eliza/Relay/issues/71) |

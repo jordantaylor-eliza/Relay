@@ -78,6 +78,28 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 "SPKI pin options require --connect in MCP mode",
             ));
         }
+        if args.hosted {
+            if cli.root.is_some() || cli.agent.is_some() {
+                return Err(Failure::usage(
+                    "hosted MCP does not accept local storage or identity options",
+                ));
+            }
+            let tls = if let (Some(cert), Some(key)) = (&args.tls_cert, &args.tls_key) {
+                relay_mcp::HostedTls::Files(cert, key)
+            } else if args.tls_self_signed {
+                relay_mcp::HostedTls::SelfSigned
+            } else {
+                return Err(Failure::usage(
+                    "hosted MCP requires TLS via --tls-cert and --tls-key or --tls-self-signed",
+                ));
+            };
+            return relay_mcp::serve_hosted(
+                (args.bind, args.port).into(),
+                args.hostname.clone().expect("required by clap"),
+                tls,
+            )
+            .map_err(Failure::operation);
+        }
     }
     if let Command::Join {
         pod,
