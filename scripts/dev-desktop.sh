@@ -13,6 +13,39 @@ Usage: scripts/dev-desktop.sh [--packaged]
 EOF
 }
 
+retired_ca_is_ssl_trusted() (
+  local fingerprints settings fingerprint path count index policy result
+  fingerprints=$(security find-certificate -a -Z -c 'Relay Desktop Dev CA' \
+    "$HOME/Library/Keychains/login.keychain-db" | awk '
+      /^SHA-1 hash:/ { fingerprint = $3 }
+      /^[[:space:]]+"labl"<blob>="Relay Desktop Dev CA"$/ { print fingerprint }
+    ') || return 1
+  [[ -n $fingerprints ]] || return 1
+  settings=$(mktemp) || return 1
+  trap 'rm "$settings"' EXIT
+  security trust-settings-export "$settings" || return 1
+
+  # macOS keys exported trust records by certificate SHA-1, including expired certificates.
+  while IFS= read -r fingerprint; do
+    [[ $fingerprint =~ ^[0-9A-F]{40}$ ]] || continue
+    path="trustList.$fingerprint.trustSettings"
+    if ! count=$(plutil -extract "$path" raw -expect array "$settings"); then
+      # An unrestricted root can have a trust record with no constraints array.
+      [[ $(plutil -type "trustList.$fingerprint" "$settings") == dictionary ]] && return 0
+      continue
+    fi
+    [[ $count == 0 ]] && return 0
+    for ((index = 0; index < count; index++)); do
+      policy=$(plutil -extract "$path.$index.kSecTrustSettingsPolicy" raw "$settings") || policy=
+      result=$(plutil -extract "$path.$index.kSecTrustSettingsResult" raw "$settings") || result=1
+      # Policy absent means all policies. The SSL OID can be stored as data or a string.
+      case "$policy" in ''|KoZIhvdjZAED|1.2.840.113635.100.1.3) ;; *) continue ;; esac
+      [[ $result == 1 || $result == 2 ]] && return 0
+    done
+  done <<< "$fingerprints"
+  return 1
+)
+
 action=start
 packaged=false
 demo=false
@@ -42,6 +75,9 @@ cd "$(dirname "$0")/.."
 repo=$(pwd -P)
 
 if [[ $action == start ]]; then
+  if retired_ca_is_ssl_trusted >/dev/null 2>&1; then
+    printf '%s\n' 'Warning: Relay Desktop Dev CA is still trusted for SSL. In Keychain Access, select the certificate in the login keychain and remove its SSL trust.' >&2
+  fi
   for tool in cargo npm; do
     command -v "$tool" >/dev/null || die "Install $tool and add it to PATH."
   done
@@ -94,16 +130,6 @@ case "$action" in
   stop) stop_server; exit ;;
   clean)
     stop_server
-    if [[ -f $dev/fixture/ca.pem ]]; then
-      keychain="$HOME/Library/Keychains/login.keychain-db"
-      fingerprint=$(openssl x509 -in "$dev/fixture/ca.pem" -noout -fingerprint -sha256 |
-        cut -d= -f2 | tr -d :)
-      certificates=$(security find-certificate -a -Z "$keychain")
-      if [[ $certificates == *"SHA-256 hash: $fingerprint"* ]]; then
-        printf '%s\n' "Approve the macOS prompt to remove trust for the Relay dev CA." >&2
-        security delete-certificate -t -Z "$fingerprint" "$keychain" >&2
-      fi
-    fi
     rm -rf "$dev"
     trap - EXIT
     exit

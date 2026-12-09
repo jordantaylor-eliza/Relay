@@ -84,10 +84,10 @@ expire or you want fresh demo data, clean the fixture and start again.
 Quit Relay or press Control-C in the Tauri dev terminal to close the app.
 Run `scripts/dev-desktop.sh stop` to stop the HTTPS listener and keep the
 fixture. Run `scripts/dev-desktop.sh clean` to delete the local demo data and
-tokens. If you used an older launcher that installed the Dev CA in Keychain,
-run `clean` from that checkout and approve removal of that CA. Use **Forget
-connection** in the connection screen if it still shows the old demo endpoint
-`https://localhost:18443/mcp`.
+tokens. If the launcher warns about the retired Relay Desktop Dev CA, select
+that certificate in the login Keychain in Keychain Access and remove its SSL
+trust. Use **Forget connection** if the connection screen still shows the old
+demo endpoint `https://localhost:18443/mcp`.
 
 ### Desktop launcher with and without --demo smoke
 
