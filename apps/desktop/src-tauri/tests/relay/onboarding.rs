@@ -435,32 +435,6 @@ pub async fn relay_https_onboarding_join_requires_approval() {
             .unwrap()
             .is_empty()
     );
-    let owner_id = "relay-desktop-owner".parse().unwrap();
-    assert_eq!(
-        owner
-            .list_join_requests(&owner_id, Some(&pod))
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-    owner
-        .write_join_request(
-            &owner_id,
-            JoinWrite {
-                pod: pod.clone(),
-                id: request,
-                action: JoinAction::Approve {
-                    role: JoinRole::Worker,
-                },
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(visitor.list_pods().await.unwrap().pods.len(), 1);
-    assert!(visitor.read_pod(&pod).await.is_ok());
-    assert!(outsider.read_pod(&pod).await.is_err());
-
     let bearer = dir.path().join("agent.bearer");
     OpenOptions::new()
         .write(true)
@@ -494,7 +468,6 @@ pub async fn relay_https_onboarding_join_requires_approval() {
             "clientInfo":{"name":"onboarding-bridge","version":"1"}
         }}),
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"pod_list","arguments":{}}}),
     ] {
         stdin
             .write_all(format!("{request}\n").as_bytes())
@@ -502,9 +475,48 @@ pub async fn relay_https_onboarding_join_requires_approval() {
             .unwrap();
     }
     let _: Value = serde_json::from_str(&stdout.next_line().await.unwrap().unwrap()).unwrap();
-    let result: Value = serde_json::from_str(&stdout.next_line().await.unwrap().unwrap()).unwrap();
-    let listing: Value =
-        serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let mut bridge_pods = async |id| {
+        let request = json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"pod_list","arguments":{}}});
+        stdin
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let result: Value =
+            serde_json::from_str(&stdout.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(result["id"], id);
+        serde_json::from_str::<Value>(result["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap()
+    };
+    assert_eq!(bridge_pods(2).await, json!({"actor":"visitor","pods":[]}));
+
+    let owner_id = "relay-desktop-owner".parse().unwrap();
+    assert_eq!(
+        owner
+            .list_join_requests(&owner_id, Some(&pod))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    owner
+        .write_join_request(
+            &owner_id,
+            JoinWrite {
+                pod: pod.clone(),
+                id: request,
+                action: JoinAction::Approve {
+                    role: JoinRole::Worker,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(visitor.list_pods().await.unwrap().pods.len(), 1);
+    assert!(visitor.read_pod(&pod).await.is_ok());
+    assert!(outsider.read_pod(&pod).await.is_err());
+
+    let listing = bridge_pods(3).await;
     assert_eq!(listing["actor"], "visitor");
     assert_eq!(listing["pods"][0]["id"], "project");
     drop(stdin);
