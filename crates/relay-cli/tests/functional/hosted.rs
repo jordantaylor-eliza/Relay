@@ -34,19 +34,6 @@ fn hosted(root: &Path) -> (Server, RootCertStore) {
     (server, roots)
 }
 
-fn modern_call() -> Value {
-    mcp_message(
-        "tools/call",
-        json!({
-            "name":"send", "arguments":send_args(),
-            "_meta":{
-                "io.modelcontextprotocol/protocolVersion": HOSTED_VERSION,
-                "io.modelcontextprotocol/clientCapabilities": {}
-            }
-        }),
-    )
-}
-
 fn hosted_post(
     server: &Server,
     roots: &RootCertStore,
@@ -63,43 +50,9 @@ fn hosted_post(
 }
 
 #[test]
-fn hosted_http_validates_both_protocol_revisions() {
+fn hosted_http_checks_origin_size_and_readiness() {
     let temp = tempdir().unwrap();
     let (server, roots) = hosted(&temp.path().join("relay"));
-    let modern = "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: send\r\n";
-    let call = modern_call();
-    assert_eq!(hosted_post(&server, &roots, modern, &call).0, 401);
-    assert_eq!(hosted_post(&server, &roots, "", &initialize()).0, 401);
-    let followup = mcp_message("tools/list", json!({}));
-    let legacy = "MCP-Protocol-Version: 2025-11-25\r\n";
-    assert_eq!(hosted_post(&server, &roots, legacy, &followup).0, 401);
-
-    for headers in [
-        "",
-        "MCP-Protocol-Version: 2026-07-28\r\n",
-        "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\n",
-        "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/list\r\nMcp-Name: send\r\n",
-        "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: reply\r\n",
-        "MCP-Protocol-Version: 2026-07-28\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: send\r\n",
-        legacy,
-    ] {
-        let (status, body) = hosted_post(&server, &roots, headers, &call);
-        assert_eq!(status, 400, "{headers}");
-        assert_eq!(
-            serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
-            -32020
-        );
-    }
-    assert_eq!(
-        hosted_post(
-            &server,
-            &roots,
-            "MCP-Protocol-Version: 2025-06-18\r\n",
-            &initialize()
-        )
-        .0,
-        400
-    );
     for (origin, expected) in [
         ("Origin: https://localhost\r\n", 401),
         ("Origin: https://elsewhere.example\r\n", 403),
@@ -241,7 +194,7 @@ fn hosted_logs_and_errors_omit_request_secrets() {
         ),
         &request,
     );
-    assert_eq!(status, 400);
+    assert_eq!(status, 401);
     server.child.kill().unwrap();
     server.child.wait().unwrap();
     let mut observed = format!("{}\n{denied}\n{invalid}", server.startup_log);

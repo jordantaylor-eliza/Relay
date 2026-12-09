@@ -17,6 +17,8 @@
 - [ ] Add an on-demand DynamoDB table and a least-privilege ECS task role. Scope keys by workspace, pod and verified identity where applicable. Make operator bootstrap idempotent for one pilot workspace, parent pod, sample subpod, parent owner and the distinct pending OAuth installation. Bind each OAuth installation through the verified issuer, subject and approved client ID to a revocable record with an immutable workspace and agent ID. Grant table access only to trusted service and provisioning roles. Enable point-in-time recovery, deletion protection and encryption with a customer-managed KMS key the task role cannot administer.
 - [ ] On each authenticated request resolve the live binding and use current, strongly consistent membership reads. Take the workspace only from the verified binding. Reject workspace selectors from the request. `pod_list` shows the server-supplied actor and accessible pod and subpod memberships only, with an empty list for an enrolled agent without membership. Unknown, invalid or revoked credentials receive a uniform denial and datastore failure denies access.
 
+After authentication, validate the `2026-07-28` header-based revision and the `2025-11-25` initialize flow before dispatching MCP requests.
+
 ## Verification
 
 | Acceptance criterion | Layer | CI command and test |
