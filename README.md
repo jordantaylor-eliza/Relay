@@ -66,6 +66,8 @@ with access can read it while the login Keychain is unlocked, usually for
 the entire login session. Other apps can ask for access through a macOS
 prompt. On reconnect, a signed build moves a login credential that matches
 the workspace's existing owner mapping to the Data Protection Keychain.
+Removing the local workspace releases its exclusive lock even if another
+process is starting.
 
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
 on a Mac to open the client. Preview installation and desktop startup leave
@@ -164,6 +166,7 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 | 38 | [Keep the MCP bridge running after transient POST failures](tickets/38-mcp-bridge-recovery.md) | done |
 | 39 | [Reduce storage work on project reads and pod discovery](tickets/39-project-read-cost.md) | done |
 | 40 | [Warn about retired desktop development CA trust](tickets/40-retired-dev-ca.md) | done |
+| 41 | [Release the desktop workspace lock after removal or drop](tickets/41-desktop-workspace-lock.md) | done |
 
 The live preview installer smoke is pending a preview with the current asset
 names. [Preview release checklist](tickets/21-automatic-macos-previews.md#acceptance)

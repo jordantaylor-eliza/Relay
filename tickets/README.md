@@ -112,6 +112,7 @@ provisioned-build smoke is pending.
 | 38 | [Keep the MCP bridge running after transient POST failures](38-mcp-bridge-recovery.md) | Follow-up | 36 | done |
 | 39 | [Reduce storage work on project reads and pod discovery](39-project-read-cost.md) | Follow-up | 30 | done |
 | 40 | [Warn about retired desktop development CA trust](40-retired-dev-ca.md) | Follow-up | 34 | done |
+| 41 | [Release the desktop workspace lock after removal or drop](41-desktop-workspace-lock.md) | Follow-up | None | done |
 
 Ticket 21 tracks the live preview installer smoke for ticket 34.
 Ticket 33 remains in progress pending the packaged two-endpoint Keychain smoke.
