@@ -743,6 +743,12 @@ async fn relay_https_desktop_claim_uses_own_inbox() {
         &["--pod", "project", "pod", "grant", "worker-1"],
     )
     .await;
+    run(
+        &root,
+        "owner",
+        &["--pod", CHILD, "pod", "grant", "without-pods"],
+    )
+    .await;
     let id = Uuid::new_v4();
     let relay = serve(&root).await;
     let owner = relay.connect_as(OWNER_TOKEN);
@@ -754,8 +760,8 @@ async fn relay_https_desktop_claim_uses_own_inbox() {
             pod: pod.clone(),
             id,
             stream: "build".parse().unwrap(),
-            to: Some(["worker-1".parse().unwrap()]),
-            all: false,
+            to: None,
+            all: true,
             body: "Build".into(),
         })
         .await
@@ -809,6 +815,19 @@ async fn relay_https_desktop_claim_uses_own_inbox() {
         .unwrap();
     assert_eq!(next.expires_at, first.expires_at);
     assert_eq!(next.epoch, first.epoch);
+    let other = relay.connect_as(EMPTY_TOKEN);
+    let other_actor = other.list_pods().await.unwrap().actor;
+    let other_claim = other
+        .claim(
+            &other_actor,
+            Claim {
+                pod: pod.clone(),
+                id,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(other_claim.epoch, "1");
     assert_eq!(worker.read_thread(&pod, None).await.unwrap().len(), 1);
 }
 

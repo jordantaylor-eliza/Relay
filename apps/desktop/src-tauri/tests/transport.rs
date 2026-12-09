@@ -212,6 +212,29 @@ fn fixture(request: Value) -> Response<Full<Bytes>> {
     }
 }
 
+// Ticket 29 AC 3, integration at the HTTPS response boundary.
+#[tokio::test]
+async fn relay_https_desktop_claim_handles_redacted_conflict() {
+    let id = uuid::Uuid::new_v4();
+    let server = peer(&rustls::version::TLS13, false, move |request| {
+        assert_eq!(request["params"], json!({
+            "name": "claim", "arguments": {"action": "claim", "pod": "project/child", "id": id}
+        }));
+        response(&request, json!({
+            "content": [{"type": "text", "text": "inbox entry is already claimed"}], "isError": true
+        }))
+    }).await;
+    let app = client(server.endpoint.clone(), Some(server.root.clone()));
+    let input = relay_desktop::actions::Claim {
+        pod: "project/child".to_owned().try_into().unwrap(),
+        id,
+    };
+    assert_eq!(
+        app.claim(&"worker-2".parse().unwrap(), input).await.err(),
+        Some(ConnectionError::ClaimUnavailable)
+    );
+}
+
 // Ticket 27 AC 2, integration
 #[tokio::test]
 async fn discovery_head_crosses_ipc_as_a_lossless_decimal() {

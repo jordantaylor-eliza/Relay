@@ -447,11 +447,11 @@ fn decode_tool_result<T: DeserializeOwned>(result: Value) -> Result<T, Connectio
             "pod join request conflicts with the current state"
             | "pod join request does not exist" => ConnectionError::JoinConflict,
             "agent is ineligible to request access to this pod" => ConnectionError::JoinIneligible,
-            _ if text.starts_with("inbox entry is already claimed by ")
-                || text
-                    .strip_prefix("inbox message ")
-                    .and_then(|message| message.strip_suffix(" does not exist for this recipient"))
-                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) =>
+            "inbox entry is already claimed" => ConnectionError::ClaimUnavailable,
+            _ if text
+                .strip_prefix("inbox message ")
+                .and_then(|message| message.strip_suffix(" does not exist for this recipient"))
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) =>
             {
                 ConnectionError::ClaimUnavailable
             }
