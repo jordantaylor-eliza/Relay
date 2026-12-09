@@ -48,11 +48,11 @@ macOS appearance by default and saves manual Dark or Light choices from Settings
 Members can send and reply in the selected pod. Owners can also steer a stream,
 grant workers, and confirm permanent revocations. Relay refreshes the views
 while the app is in the foreground and after an acknowledged write. The header
-shows whether polling is live, stale, or offline. Main-branch CI is configured
-to publish an unsigned universal DMG and CLI for Apple Silicon and Intel.
-The first preview with the current asset names is pending. Settings opens the
-releases page for manual app updates, and `relay update` refreshes a managed
-preview CLI. The unsigned package passed the
+shows whether polling is live, stale, or offline. Main-branch CI publishes an
+unsigned universal DMG and CLI for Apple Silicon and Intel.
+[First complete preview](https://github.com/jordantaylor-eliza/Relay/releases/tag/preview-9d706e4d68adc6a75f589d8d3646c63372091a3d).
+Settings opens the releases page for manual app updates, and `relay update`
+refreshes a managed preview CLI. The unsigned package passed the
 [single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
 including Keychain restore and worker revocation. The repository owner's
 manual release on `main` signs the bundled `relay` helper and then the app
@@ -132,7 +132,7 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | done-pending-smoke |
 | 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | done |
 | 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | superseded |
-| 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | open |
+| 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | done-pending-smoke |
 | 22 | [Remove the desktop Tasks view](tickets/22-remove-desktop-tasks.md) | done |
 | 23 | [Add explicit update controls](tickets/23-explicit-update-controls.md) | done |
 | 24 | [Connect local and cloud agents to Relay on a Mac](tickets/24-connect-agents-on-macos.md) | done |
@@ -171,8 +171,9 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 40 | [Warn about retired desktop development CA trust](tickets/40-retired-dev-ca.md) | done |
 | 41 | [Release the desktop workspace lock after removal or drop](tickets/41-desktop-workspace-lock.md) | done |
 
-The live preview installer smoke is pending a preview with the current asset
-names. [Preview release checklist](tickets/21-automatic-macos-previews.md#acceptance)
+The live CLI installer smoke passed. The packaged app's fresh launch and saved
+connection upgrade check still need a disposable macOS login.
+[Preview release checklist](tickets/21-automatic-macos-previews.md#verification)
 
 ## Install on macOS
 
