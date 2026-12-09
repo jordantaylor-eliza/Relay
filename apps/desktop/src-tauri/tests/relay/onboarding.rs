@@ -80,7 +80,7 @@ pub async fn relay_https_login_keychain_create_reconnect_rotate_and_remove() {
     assert!(!attributes[0].simplify_dict().unwrap().contains_key("sync"));
 
     let mut reopened = Workspace::new(dir.path().join("app"), relay_binary());
-    let token = keychain.owner(endpoint).unwrap().unwrap();
+    let token = keychain.owner(endpoint, &reopened).unwrap().unwrap();
     let (_, listing, reconnected) = reopened.start(&token, false).await.unwrap();
     assert_eq!(listing.pods.len(), 1);
     assert_eq!(reconnected.spki_sha512, setup.spki_sha512);
@@ -90,7 +90,7 @@ pub async fn relay_https_login_keychain_create_reconnect_rotate_and_remove() {
     reopened.stop().await;
     keychain.delete_owner(endpoint).unwrap();
     reopened.remove().await.unwrap();
-    assert!(keychain.owner(endpoint).unwrap().is_none());
+    assert!(keychain.owner(endpoint, &reopened).unwrap().is_none());
     assert!(reopened.saved().unwrap().is_none());
 
     let mut failed = None;
@@ -108,7 +108,12 @@ pub async fn relay_https_login_keychain_create_reconnect_rotate_and_remove() {
         .await;
     assert!(matches!(result, Err(ConnectionError::Workspace)));
     assert!(reopened.saved().unwrap().is_none());
-    assert!(keychain.owner(&failed.unwrap()).unwrap().is_none());
+    assert!(
+        keychain
+            .owner(&failed.unwrap(), &reopened)
+            .unwrap()
+            .is_none()
+    );
 }
 
 // Ticket 35 AC 2 and 5, integration

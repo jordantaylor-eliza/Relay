@@ -11,7 +11,9 @@ app, run `spctl --assess --type execute --verbose=2 /Applications/Relay.app`.
 
 For an unsigned test build, download the `relay-macos-universal-unsigned`
 artifact from the intended GitHub CI run and extract its DMG. Confirm the run
-belongs to the intended commit. After copying Relay into Applications, try
+belongs to the intended commit. In an unsealed preview, Relay checks the
+bundled helper's ad-hoc signature for integrity only. The signature provides
+no signing identity. After copying Relay into Applications, try
 Control-clicking (right-clicking) the app in Finder and choosing **Open**.
 On current macOS versions, after the first blocked launch, use **System
 Settings → Privacy & Security → Open Anyway** and approve the prompt. If
@@ -19,6 +21,7 @@ Finder continues to refuse the test build and you have verified its
 provenance, you can remove the quarantine attribute from this copy only with
 `xattr -dr com.apple.quarantine /Applications/Relay.app`, then open it again.
 [Apple guidance for opening apps](https://support.apple.com/en-us/102445)
+[Apple's ad-hoc signature flag](https://developer.apple.com/documentation/security/seccodesignatureflags/adhoc)
 
 To find a new DMG, select **Download update** in Settings. This opens the
 private GitHub Releases page in your browser; sign in with repository access.
@@ -64,13 +67,24 @@ authorizes its `com.apple.application-identifier` in
 Keep the same signing team for later builds to preserve protected Keychain access.
 [Apple provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
 
-Only unsigned or ad-hoc builds can create the credential in the login Keychain, and only
-when the protected write returns `errSecMissingEntitlement (-34018)`. The login
-credential is local and does not sync. It uses the login Keychain's native app
-access controls. Apple's device-only and screen-lock guarantees apply to the
-protected credential only. Join stays available if Relay cannot use either
-store. Use **Abandon setup** to remove an unfinished workspace.
-[Apple's macOS Keychain implementations](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+Unsigned or ad-hoc builds can create the credential in the login Keychain
+when the protected write returns `errSecMissingEntitlement (-34018)`. The
+login credential does not sync to iCloud. It travels with the login Keychain
+file through Time Machine backups and Migration Assistant. Apps with access
+can read it while the login Keychain is unlocked, usually for the entire login
+session. Other apps can ask for access through a macOS prompt.
+[Apple's macOS Keychain implementations](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains),
+[copying Keychains](https://support.apple.com/guide/keychain-access/kyca1121/mac),
+[restoring a Keychain file](https://support.apple.com/guide/keychain-access/kyca2423/mac),
+and [app access prompts](https://support.apple.com/guide/mac-help/kychn002/mac).
+
+On reconnect, a signed build uses the protected credential if one exists.
+Otherwise, Relay checks for a login credential only if the workspace has an
+owner mapping. If the credential's SHA-512 digest matches the owner mapping,
+Relay saves it to the Data Protection Keychain and removes the login copy.
+macOS may prompt for permission to read the preview credential. Join stays
+available if Relay cannot use either store. Use **Abandon setup** to remove
+an unfinished workspace.
 
 Use **Settings → Connect a local agent** for the endpoint, certificate pin,
 and CLI or stdio setup. Register a separate bearer and provide it privately.
