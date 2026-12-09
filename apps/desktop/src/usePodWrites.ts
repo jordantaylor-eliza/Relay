@@ -8,6 +8,8 @@ export type PodWrite =
   | { command: "send"; input: MessageInput & { to: string[] } }
   | { command: "reply"; input: MessageInput & { to: string[]; parent: string } }
   | { command: "steer"; input: MessageInput & { stream: string } }
+  | { command: "handoff"; input: MessageInput & { stream: string } & ({ all: true } | { to: [string] }) }
+  | { command: "claim"; input: { id: string } }
   | { command: "grant_worker" | "revoke_worker"; input: { agent: string } };
 
 function refusal(failure: unknown): string | undefined {
@@ -19,6 +21,7 @@ function refusal(failure: unknown): string | undefined {
     case "ownerFixed": return "The pod owner cannot be changed.";
     case "unknownWorker": return "Relay could not find that worker.";
     case "revokedWorker": return "A revoked worker needs a new agent ID.";
+    case "claimUnavailable": return "This assignment is unavailable in your inbox for this channel.";
     case "requestTooLarge": return errorMessage(failure);
   }
 }
@@ -36,12 +39,15 @@ type WriteProgress =
   | { kind: "retry"; write: PodWrite }
   | { kind: "refused"; command: PodWrite["command"]; reason: string };
 
-export function requiresOwner(command: PodWrite["command"]): boolean {
-  return command === "steer" || command === "grant_worker" || command === "revoke_worker";
+export function requiresOwner({ command, input }: PodWrite): boolean {
+  return command === "steer" || command === "grant_worker" || command === "revoke_worker"
+    || (command === "handoff" && "all" in input);
 }
 
-export function usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAccess, onConnectionLost, onFinish }: {
-  pod: string;
+export type ClaimReceipt = { expires_at: string; epoch: string };
+
+export function usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAccess, onConnectionLost, onFinish, onClaim }: {
+  pod: string | null;
   sessionId: string;
   fresh: boolean;
   refresh: () => void;
@@ -49,6 +55,7 @@ export function usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAc
   denyAccess: () => void;
   onConnectionLost: (failure: "authentication" | "disconnected") => void;
   onFinish: (command: PodWrite["command"]) => void;
+  onClaim: (id: string, receipt: ClaimReceipt) => void;
 }) {
   const [progress, setProgress] = useState<WriteProgress | null>(null);
   const retry = progress?.kind === "retry" ? progress.write : null;
@@ -62,11 +69,17 @@ export function usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAc
   }, []);
 
   async function submit(write: PodWrite) {
-    if (!active.current || !fresh || writing.current || (retry && retry !== write)) return;
+    if (!pod || !active.current || !fresh || writing.current || (retry && retry !== write)) return;
     writing.current = true;
     setProgress({ kind: "busy", command: write.command });
     try {
-      await invoke(write.command, { request: { sessionId, input: { pod, ...write.input } } });
+      const args = { request: { sessionId, input: { pod, ...write.input } } };
+      if (write.command === "claim") {
+        const receipt = await invoke<ClaimReceipt>(write.command, args);
+        if (active.current) onClaim(write.input.id, receipt);
+      } else {
+        await invoke(write.command, args);
+      }
       if (!active.current) return;
       setProgress(null);
       onFinish(write.command);
@@ -80,13 +93,19 @@ export function usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAc
       const reason = refusal(failure);
       if (reason) {
         setProgress({ kind: "refused", command: write.command, reason });
-        if (failure === "accessDenied" && !requiresOwner(write.command)) {
+        if (failure === "accessDenied" && !requiresOwner(write)) {
           denyAccess();
         } else if (failure === "accessDenied" || failure === "recipientsChanged") {
-          if (failure === "accessDenied") onFinish(write.command);
+          if (failure === "accessDenied" && (write.command === "grant_worker" || write.command === "revoke_worker")) {
+            onFinish(write.command);
+          }
           markStale();
           refresh();
         }
+      } else if (write.command === "claim") {
+        markStale();
+        setProgress({ kind: "refused", command: "claim", reason: "Relay could not confirm the claim. Submit /claim again to check or acquire it." });
+        refresh();
       } else {
         markStale();
         setProgress({ kind: "retry", write });

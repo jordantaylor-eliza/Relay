@@ -1,11 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { activeWorkers, type JoinRequest, type PodList, type ThreadMessage } from "./ipc";
-import Requests from "./Requests";
+import Requests, { JoinWriteFeedback } from "./Requests";
+import { commandHelp, parseInput } from "./ircInput";
+import { useJoinWrites } from "./joinWrites";
 import { usePodViews, type PodDetails } from "./usePodViews";
-import { messageId, requiresOwner, usePodWrites, type PodWrite } from "./usePodWrites";
+import { messageId, requiresOwner, usePodWrites, type ClaimReceipt, type PodWrite } from "./usePodWrites";
 
 const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const expiry = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium", hourCycle: "h23" });
 
 function Time({ timestamp }: { timestamp: string }) {
   return <time dateTime={timestamp} title={timestamp}>{clock.format(new Date(timestamp))}</time>;
@@ -45,6 +48,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
   inFlight: RefObject<Promise<void> | null>;
   onConnectionLost: ConnectionLost;
 }) {
+  const requestIds = useRef(new Map<string, string>()).current;
   const [view, setCurrentView] = useState<View>("thread");
   const [collapsed, setCollapsed] = useState(false);
   const [showRoster, setShowRoster] = useState(window.innerWidth >= 760);
@@ -59,6 +63,10 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
   function setView(next: View) {
     setCurrentView(next);
     actions.current?.showRequests(next === "requests");
+  }
+  function openChannel(pod: string) {
+    setView("thread");
+    actions.current?.select(pod);
   }
   const membership = listing?.pods.find((pod) => pod.id === selected);
   const { hostname, port } = new URL(endpoint);
@@ -109,10 +117,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
                         aria-describedby={isUnread ? "unread-description" : undefined}
                         className={lane ? "lane" : "parent-pod"}
                         title={description}
-                        onClick={() => {
-                          setView("thread");
-                          actions.current?.select(pod.id);
-                        }}><span className="channel-name">#{pod.id}</span>
+                        onClick={() => openChannel(pod.id)}><span className="channel-name">#{pod.id}</span>
                         {isUnread && <span className="unread" aria-hidden="true">●</span>}</button>
                     </li>
                   );
@@ -156,23 +161,23 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
           {view === "settings" && settings}
           {view === "requests" && <Requests listing={listing} requests={joinRequests} live={health === "live"}
             sessionId={sessionId} refresh={(scope) => actions.current?.refreshRequests(scope)}
-            connectionLost={onConnectionLost} />}
+            connectionLost={onConnectionLost} requestIds={requestIds} />}
           {(view === "thread" || view === "activity") && !selected && !issue && (
             <p className="workspace-note muted">{listing?.pods.length === 0
               ? <>Create the first parent pod on your host with <code>relay pod create POD_ID</code> using your pinned identity, or ask the owner for the exact pod ID.</>
               : <>Select a channel to {view === "activity" ? "see recent stream events" : "open its thread"}.</>}</p>
           )}
           {(view === "thread" || view === "activity") && selected && !details && !issue && <p className="workspace-note muted" role="status">Loading {selected}…</p>}
-          {selected && (
-            <SelectedPod key={selected} pod={selected} sessionId={sessionId} actor={initial.actor}
-              view={view} showRoster={showRoster} purpose={membership?.purpose} details={details} fresh={fresh}
-              joinRequests={view === "thread" && membership?.role === "owner" ? joinRequests.get(selected) ?? noJoinRequests : noJoinRequests}
-              markSeen={(seq) => actions.current?.markSeen(selected, seq)}
-              refresh={() => actions.current?.refresh()}
-              markStale={() => actions.current?.markStale(selected)}
-              denyAccess={() => actions.current?.denyAccess(selected)}
-              onConnectionLost={onConnectionLost} />
-          )}
+          <SelectedPod key={selected ?? ""} pod={selected} sessionId={sessionId} actor={initial.actor}
+            view={view} showRoster={showRoster} purpose={membership?.purpose} details={details} fresh={selected ? fresh : health === "live"}
+            joinRequests={joinRequests} listing={listing} requestIds={requestIds} openChannel={openChannel}
+            refreshRequests={(scope) => actions.current?.refreshRequests(scope)}
+            markSeen={(seq) => { if (selected) actions.current?.markSeen(selected, seq); }}
+            onClaim={(id, receipt) => { if (selected) actions.current?.acknowledgeClaim(selected, id, receipt); }}
+            refresh={() => actions.current?.refresh()}
+            markStale={() => { if (selected) actions.current?.markStale(selected); }}
+            denyAccess={() => { if (selected) actions.current?.denyAccess(selected); }}
+            onConnectionLost={onConnectionLost} />
         </div>
       </div>
     </main>
@@ -200,14 +205,18 @@ function ThreadHistory({ thread, notices, joinRequests, locked, visible, chooseR
     if (!visible || !follow.current || !area) return;
     area.scrollTop = area.scrollHeight;
     if (last !== undefined) markSeen(last);
-  }, [last, notices, joinRequests, visible, markSeen]);
+  });
 
   const pending = joinRequests.filter(({ state }) => state.status === "pending");
 
   function membershipRows(after?: string) {
-    return notices.get(after)?.map(({ nick, kind, timestamp }, index) => (
+    return notices.get(after)?.map((notice, index) => (
       <li className="membership-notice" key={`notice-${after}-${index}`}>
-        <Time timestamp={timestamp} /> <span>{nick} {kind}</span>
+        <Time timestamp={notice.timestamp} />{" "}
+        {notice.kind === "claim"
+          ? <span role="status">Claimed {notice.id}. Expires <time dateTime={notice.receipt.expires_at}>
+            {expiry.format(new Date(notice.receipt.expires_at))}</time> local time.</span>
+          : <span>{notice.nick} {notice.kind}</span>}
       </li>
     ));
   }
@@ -252,15 +261,21 @@ function ThreadHistory({ thread, notices, joinRequests, locked, visible, chooseR
   );
 }
 
-function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details, joinRequests, fresh, markSeen, refresh, markStale, denyAccess, onConnectionLost }: {
-  pod: string;
+function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details, joinRequests, listing,
+  requestIds, openChannel, refreshRequests, fresh, markSeen, refresh, markStale, denyAccess, onConnectionLost, onClaim }: {
+  pod: string | null;
   sessionId: string;
   actor: string;
   view: View;
   showRoster: boolean;
   purpose: string | null | undefined;
   details: PodDetails | null;
-  joinRequests: JoinRequest[];
+  joinRequests: Map<string | null, JoinRequest[]>;
+  listing: PodList | null;
+  requestIds: Map<string, string>;
+  openChannel: (pod: string) => void;
+  refreshRequests: (deniedScope?: string) => void;
+  onClaim: (id: string, receipt: ClaimReceipt) => void;
   fresh: boolean;
   markSeen: (seq: string) => void;
   refresh: () => void;
@@ -274,6 +289,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
   const [stream, setStream] = useState("");
   const [agent, setAgent] = useState("");
   const [revoke, setRevoke] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: "error" | "notice"; text: string } | null>(null);
   const draft = useRef<HTMLInputElement>(null);
 
   function finish(command: PodWrite["command"]) {
@@ -288,21 +304,28 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
     }
   }
 
-  const writes = usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAccess, onConnectionLost, onFinish: finish });
-  if (!details) return null;
+  const writes = usePodWrites({ pod, sessionId, fresh, refresh, markStale, denyAccess, onConnectionLost, onFinish: finish, onClaim });
+  const joins = useJoinWrites({
+    listing, requests: joinRequests, ready: fresh && listing !== null, sessionId, refresh: refreshRequests,
+    connectionLost: onConnectionLost, requestIds, onSuccess: ({ action }) => {
+      setBody("");
+      setFeedback({ kind: "notice", text: action.kind === "request" ? "Join request submitted. See Requests for its status." : "Request updated." });
+    },
+  });
+  if (pod && !details) return null;
 
-  const roster = details.roster;
-  const owner = roster.owner === actor || roster.delegated_owners.includes(actor);
-  const locked = !fresh || writes.busy || writes.retry !== null;
-  const nicks = [
+  const roster = details?.roster;
+  const owner = roster?.owner === actor || Boolean(roster?.delegated_owners.includes(actor));
+  const locked = !fresh || writes.busy || writes.retry !== null || joins.busy || joins.retry !== null;
+  const nicks = roster ? [
     { agent: roster.owner, marker: "~", role: "Parent owner" },
     ...roster.delegated_owners.map((agent) => ({ agent, marker: "@", role: "Delegated owner" })),
     ...activeWorkers(roster).map((agent) => ({ agent, marker: "+", role: "Worker" })),
-  ];
+  ] : [];
   const recipients = nicks.map(({ agent }) => agent).filter((member) => member !== actor);
   const selectedRecipients = recipients.filter((member) => to.includes(member));
   const steering = compose.kind === "steer" && owner;
-  const canSend = !locked && Boolean(body.trim() && (steering ? stream : selectedRecipients.length));
+  const canSend = !locked && Boolean(body.trim() && (body.startsWith("/") || (steering ? stream : selectedRecipients.length)));
   const progress = writes.progress;
   const command = progress?.kind === "retry" ? progress.write.command : progress?.command;
   const rosterWrite = command === "grant_worker" || command === "revoke_worker";
@@ -316,7 +339,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
             Relay could not confirm the write. {fresh ? "Retry to resend the same request." : "Refresh before retrying."}
           </p>
           <div className="actions">
-            <button type="button" disabled={!fresh || (!owner && requiresOwner(progress.write.command))}
+            <button type="button" disabled={!fresh || (!owner && requiresOwner(progress.write))}
               onClick={() => void writes.submit(progress.write)}>Retry write</button>
             <button type="button" onClick={writes.discard}>Discard pending write</button>
           </div>
@@ -334,13 +357,74 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (locked || !body.trim()) return;
-    const message = { id: messageId(), body };
-    if (steering && stream) {
-      void writes.submit({ command: "steer", input: { ...message, stream } });
-    } else if (compose.kind === "reply" && selectedRecipients.length) {
-      void writes.submit({ command: "reply", input: { ...message, to: selectedRecipients, parent: compose.parent.id } });
-    } else if (compose.kind === "send" && selectedRecipients.length) {
-      void writes.submit({ command: "send", input: { ...message, to: selectedRecipients } });
+    const input = parseInput(body);
+    const refuse = (text: string) => setFeedback({ kind: "error", text });
+    function notice(text: string) {
+      setBody("");
+      setFeedback({ kind: "notice", text });
+    }
+    setFeedback(null);
+    if (input.kind === "invalid") return refuse("Unknown command or invalid syntax. Enter /help for command syntax.");
+    if (input.kind === "help") return notice(commandHelp);
+    if (input.kind === "join") {
+      if (listing?.pods.some(({ id }) => id === input.pod)) {
+        setBody("");
+        openChannel(input.pod);
+      } else {
+        void joins.request(input.pod);
+      }
+      return;
+    }
+    if (!pod) return refuse("Select a channel or enter /join #POD.");
+    switch (input.kind) {
+      case "topic":
+        return notice(purpose ?? "No purpose is set for this channel.");
+      case "decision": {
+        const scope = input.action.kind === "withdraw" ? null : pod;
+        const write = { pod, id: input.id, action: input.action };
+        if (!joins.allowed(write) || !joinRequests.get(scope)?.some(
+          ({ id, pod: channel, state }) => id === input.id && channel === pod && state.status === "pending",
+        )) {
+          return refuse("No pending request is available for this action in this channel. Check Requests.");
+        }
+        void joins.submit(write);
+        break;
+      }
+      case "claim":
+        void writes.submit({ command: "claim", input: { id: input.id } });
+        break;
+      case "msg":
+      case "handoff": {
+        const all = input.kind === "handoff" && input.nick === "--all";
+        const isRecipient = recipients.includes(input.nick) || (input.kind === "msg" && input.nick === actor);
+        if (all ? !owner : !isRecipient) {
+          return refuse(all ? "Only channel owners can hand off to all members." : "Choose a current member of this channel.");
+        }
+        const message = { id: messageId(), body: input.body };
+        if (input.kind === "msg") {
+          void writes.submit({ command: "send", input: { ...message, to: [input.nick] } });
+        } else {
+          const address = all ? { all: true } as const : { to: [input.nick] satisfies [string] };
+          void writes.submit({ command: "handoff", input: { ...message, stream: input.stream, ...address } });
+        }
+        break;
+      }
+      case "steer":
+        if (!owner) return refuse("Only channel owners can steer a stream.");
+        void writes.submit({ command: "steer", input: { id: messageId(), body: input.body, stream: input.stream } });
+        break;
+      case "text": {
+        const message = { id: messageId(), body: input.body };
+        if (steering && /^[A-Za-z0-9_-]{1,128}$/.test(stream)) {
+          void writes.submit({ command: "steer", input: { ...message, stream } });
+        } else if (compose.kind === "reply" && selectedRecipients.length) {
+          void writes.submit({ command: "reply", input: { ...message, to: selectedRecipients, parent: compose.parent.id } });
+        } else if (compose.kind === "send" && selectedRecipients.length) {
+          void writes.submit({ command: "send", input: { ...message, to: selectedRecipients } });
+        } else {
+          return refuse(steering ? "Enter a valid stream ID." : "Choose at least one recipient.");
+        }
+      }
     }
   }
 
@@ -348,13 +432,15 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
     <>
       <div className="channel-layout" hidden={view !== "thread"}>
         <section className="thread" aria-labelledby="thread-heading">
-          <h2 id="thread-heading" className="visually-hidden">Thread</h2>
+          <h2 id="thread-heading" className="visually-hidden">{pod ? "Thread" : "IRC input"}</h2>
           {purpose && <p className="thread-purpose muted">{purpose}</p>}
-          <ThreadHistory thread={details.thread} notices={details.notices} joinRequests={joinRequests} locked={locked} visible={view === "thread"}
-            chooseReply={chooseReply} markSeen={markSeen} />
+          {details && <ThreadHistory thread={details.thread} notices={details.notices}
+            joinRequests={view === "thread" && listing?.pods.some(({ id, role }) => id === pod && role === "owner")
+              ? joinRequests.get(pod) ?? noJoinRequests : noJoinRequests}
+            locked={locked} visible={view === "thread"} chooseReply={chooseReply} markSeen={markSeen} />}
           <form className="composer" onSubmit={send} autoComplete="off">
             <fieldset disabled={locked}>
-              <div className="compose-fields">
+              {pod && <div className="compose-fields">
                 {compose.kind === "reply" && (
                   <p>Replying to #{compose.parent.seq} from {compose.parent.from}</p>
                 )}
@@ -362,7 +448,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
                   <>
                     <label htmlFor="message-stream">Stream</label>
                     <input id="message-stream" value={stream} onChange={(event) => setStream(event.currentTarget.value)}
-                      required maxLength={128} pattern="[A-Za-z0-9_\-]{1,128}" spellCheck={false} />
+                      required={!body.startsWith("/")} maxLength={128} pattern={body.startsWith("/") ? undefined : "[A-Za-z0-9_\\-]{1,128}"} spellCheck={false} />
                     <p className="field-note">Relay delivers steers to every other current pod member.</p>
                   </>
                 ) : (
@@ -379,7 +465,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
                     ))}
                   </fieldset>
                 )}
-              </div>
+              </div>}
               <div className="compose-toolbar">
                 {owner && !steering && (
                   <button type="button" onClick={() => setCompose({ kind: "steer" })}>Steer a stream</button>
@@ -394,9 +480,9 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
               </div>
               <div className="compose-line">
                 <label className="visually-hidden" htmlFor="message-draft">Message</label>
-                <input id="message-draft" ref={draft} value={body} placeholder={`Message #${pod}…`}
+                <input id="message-draft" ref={draft} value={body} placeholder={pod ? `Message #${pod}…` : "/join #POD"}
                   aria-describedby="composer-hint"
-                  onChange={(event) => setBody(event.currentTarget.value)} required
+                  onChange={(event) => { setBody(event.currentTarget.value); setFeedback(null); }} required
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                     event.preventDefault();
@@ -409,8 +495,11 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
             </fieldset>
           </form>
           {!rosterWrite && writeFeedback}
+          {feedback && <p className={feedback.kind === "error" ? "error" : "command-feedback"}
+            role={feedback.kind === "error" ? "alert" : "status"}>{feedback.text}</p>}
+          <JoinWriteFeedback ready={fresh} writes={joins} />
         </section>
-        <section className="roster" id="roster" aria-labelledby="roster-heading" hidden={!showRoster}>
+        {details && <section className="roster" id="roster" aria-labelledby="roster-heading" hidden={!showRoster}>
           <h2 id="roster-heading"><span className="visually-hidden">Roster</span><span aria-hidden="true">Nicks</span></h2>
           <ul className="nick-list" role="list">
             {nicks.map(({ agent, marker, role }) => (
@@ -451,9 +540,9 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
             </div>
           )}
           {rosterWrite && writeFeedback}
-        </section>
+        </section>}
       </div>
-      {view === "activity" && (
+      {view === "activity" && details && (
         <section className="view-panel" aria-label="Activity">
           <h2>Recent stream events</h2>
           <StreamActivity thread={details.thread} />

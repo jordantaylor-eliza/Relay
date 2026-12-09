@@ -1,6 +1,7 @@
-use relay_schema::{Identifier, Message};
+use relay_schema::{Identifier, Lease, Message};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::{
@@ -49,6 +50,32 @@ pub struct Steer {
     pub body: String,
 }
 
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Handoff {
+    pub pod: PodId,
+    pub id: Uuid,
+    pub stream: Identifier,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<[Identifier; 1]>,
+    #[serde(default)]
+    pub all: bool,
+    pub body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Claim {
+    pub pod: PodId,
+    pub id: Uuid,
+}
+
+#[derive(Serialize)]
+pub struct ClaimReceipt {
+    pub expires_at: String,
+    pub epoch: String,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerTarget {
@@ -72,6 +99,37 @@ impl RelayClient {
     pub async fn steer(&self, input: Steer) -> Result<(), ConnectionError> {
         self.write_message("steer", input.id, &input.body, &input)
             .await
+    }
+
+    pub async fn handoff(&self, input: Handoff) -> Result<(), ConnectionError> {
+        if input.all == input.to.is_some() {
+            return Err(ConnectionError::InvalidWrite);
+        }
+        self.write_message("handoff", input.id, &input.body, &input)
+            .await
+    }
+
+    pub async fn claim(
+        &self,
+        actor: &Identifier,
+        input: Claim,
+    ) -> Result<ClaimReceipt, ConnectionError> {
+        let lease: Lease = self
+            .call_tool(
+                "claim",
+                json!({"action": "claim", "pod": input.pod, "id": input.id}),
+            )
+            .await?;
+        if lease.holder.as_ref() != Some(actor) {
+            return Err(ConnectionError::Protocol);
+        }
+        Ok(ClaimReceipt {
+            expires_at: lease
+                .expires_at
+                .format(&Rfc3339)
+                .map_err(|_| ConnectionError::Protocol)?,
+            epoch: lease.epoch.to_string(),
+        })
     }
 
     pub async fn grant_worker(&self, target: WorkerTarget) -> Result<(), ConnectionError> {

@@ -12,6 +12,8 @@ fn main() {
             "send",
             "reply",
             "steer",
+            "handoff",
+            "claim",
             "grant_worker",
             "revoke_worker",
             "list_join_requests",

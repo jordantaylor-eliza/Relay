@@ -15,6 +15,8 @@
     "allow-send",
     "allow-reply",
     "allow-steer",
+    "allow-handoff",
+    "allow-claim",
     "allow-grant-worker",
     "allow-revoke-worker",
     "allow-list-join-requests",

@@ -204,11 +204,35 @@ fn fixture(request: Value) -> Response<Full<Bytes>> {
                 {"name":"pod_list"}, {"name":"pod_show"}, {"name":"thread"},
                 {"name":"send"}, {"name":"reply"}, {"name":"steer"}, {"name":"pod_grant"},
                 {"name":"pod_revoke"}, {"name":"pod_join_list"}, {"name":"pod_join_request"},
-                {"name":"pod_join_withdraw"}, {"name":"pod_join_approve"}, {"name":"pod_join_deny"}
+                {"name":"pod_join_withdraw"}, {"name":"pod_join_approve"}, {"name":"pod_join_deny"},
+                {"name":"handoff"}, {"name":"claim"}
             ]}),
         ),
         _ => panic!("unexpected MCP method"),
     }
+}
+
+// Ticket 29 AC 3, integration at the HTTPS response boundary.
+#[tokio::test]
+async fn relay_https_desktop_claim_handles_redacted_conflict() {
+    let id = uuid::Uuid::new_v4();
+    let server = peer(&rustls::version::TLS13, false, move |request| {
+        assert_eq!(request["params"], json!({
+            "name": "claim", "arguments": {"action": "claim", "pod": "project/child", "id": id}
+        }));
+        response(&request, json!({
+            "content": [{"type": "text", "text": "inbox entry is already claimed"}], "isError": true
+        }))
+    }).await;
+    let app = client(server.endpoint.clone(), Some(server.root.clone()));
+    let input = relay_desktop::actions::Claim {
+        pod: "project/child".to_owned().try_into().unwrap(),
+        id,
+    };
+    assert_eq!(
+        app.claim(&"worker-2".parse().unwrap(), input).await.err(),
+        Some(ConnectionError::ClaimUnavailable)
+    );
 }
 
 // Ticket 27 AC 2, integration

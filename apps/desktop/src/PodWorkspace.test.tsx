@@ -878,3 +878,204 @@ test("IRC nick modes and pod actions", async () => {
   expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
   expect(calls("read_inbox")).toHaveLength(0);
 });
+
+const assignment = "c9559ce0-7824-4b3e-8c55-0f602904eb14";
+const approveId = "c9559ce0-7824-4b3e-8c55-0f602904eb15";
+const denyId = "c9559ce0-7824-4b3e-8c55-0f602904eb16";
+const withdrawId = "c9559ce0-7824-4b3e-8c55-0f602904eb17";
+
+async function irc(line: string) {
+  const draft = screen.getByLabelText("Message");
+  fireEvent.change(draft, { target: { value: line } });
+  await act(async () => { fireEvent.keyDown(draft, { key: "Enter" }); });
+}
+
+// Ticket 29 AC 1, UI
+test("IRC input parses and routes Relay commands", async () => {
+  stub({
+    connection_status: () => ({ ...session, listing: parentListing }), list_pods: () => parentListing,
+    send: () => {}, reply: () => {}, handoff: () => {}, steer: () => {},
+  });
+  await showApp();
+  await click(childButton);
+  await irc("/help");
+  expect(screen.getByText(/\/handoff STREAM NICK\|--all TEXT/).textContent).toContain("//TEXT");
+  await irc("/topic");
+  expect(screen.getAllByText(purpose)).toHaveLength(2);
+  expect(document.querySelector("iframe")).toBeNull();
+  for (const invalid of ["/run <sensitive>", "/topic extra", "/msg worker-1", "/handoff a worker-1", "/steer bad/stream text"]) {
+    await irc(invalid);
+    expect(screen.getByRole("alert").textContent).toBe("Unknown command or invalid syntax. Enter /help for command syntax.");
+    expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe(invalid);
+  }
+  await irc("/msg former-worker no");
+  expect(screen.getByRole("alert").textContent).toBe("Choose a current member of this channel.");
+  expect(calls("send")).toHaveLength(0);
+  expect(calls("handoff")).toHaveLength(0);
+  expect(calls("steer")).toHaveLength(0);
+
+  await irc("/msg worker-1 Hello  there");
+  expect(joinScope(calls("send")[0]?.[1])).toEqual({ pod: child, id: expect.any(String), to: ["worker-1"], body: "Hello  there" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "worker-1" }));
+  await irc("Plain input");
+  expect(joinScope(calls("send")[1]?.[1])).toMatchObject({ to: ["worker-1"], body: "Plain input" });
+  await click(`Reply to #${message.seq}`);
+  fireEvent.click(screen.getByRole("checkbox", { name: "worker-1" }));
+  await irc("//literal");
+  expect(joinScope(calls("reply")[0]?.[1])).toMatchObject({ to: ["worker-1"], parent: message.id, body: "/literal" });
+  await irc("/handoff build worker-1 Run the build");
+  await irc("/handoff build --all New build");
+  expect(calls("handoff").map(([, args]) => joinScope(args))).toEqual([
+    { pod: child, id: expect.any(String), stream: "build", to: ["worker-1"], body: "Run the build" },
+    { pod: child, id: expect.any(String), stream: "build", all: true, body: "New build" },
+  ]);
+  await irc("/steer build Hold");
+  expect(joinScope(calls("steer")[0]?.[1])).toMatchObject({ pod: child, stream: "build", body: "Hold" });
+});
+
+// Ticket 29 AC 2, UI
+test("IRC join and approval commands use Requests actions", async () => {
+  const records = [{ ...join, id: approveId }, { ...join, id: denyId }];
+  const mine = [{ ...join, id: withdrawId, requester: parentListing.actor }];
+  stub({
+    connection_status: () => ({ ...session, listing: parentListing }), list_pods: () => parentListing,
+    list_join_requests: (args) => joinScope(args) === child ? records : joinScope(args) === null ? mine : [],
+    write_join_request: () => {},
+  });
+  await showApp();
+  await irc("/join #remote/exact");
+  expect(joinScope(calls("write_join_request")[0]?.[1])).toEqual({ pod: "remote/exact", id: expect.any(String), action: { kind: "request" } });
+  await irc("/join #root/*");
+  expect(calls("write_join_request")).toHaveLength(1);
+  await irc("/join #root");
+  expect(screen.getByRole("heading", { name: "#root" })).toBeTruthy();
+  await irc(`/approve ${approveId}`);
+  expect(calls("write_join_request")).toHaveLength(1);
+  await irc("/join #root/child");
+  await irc("/approve c9559ce0");
+  await irc(`/deny ${withdrawId}`);
+  await irc(`/withdraw ${approveId}`);
+  expect(calls("write_join_request")).toHaveLength(1);
+  await irc(`/approve ${approveId.toUpperCase()}`);
+  await irc(`/approve ${approveId} subpod_owner`);
+  await irc(`/deny ${denyId} Review <reason>`);
+  await irc(`/withdraw ${withdrawId}`);
+  expect(calls("write_join_request").slice(1).map(([, args]) => joinScope(args))).toEqual([
+    { pod: child, id: approveId, action: { kind: "approve", role: "worker" } },
+    { pod: child, id: approveId, action: { kind: "approve", role: "subpod_owner" } },
+    { pod: child, id: denyId, action: { kind: "deny", reason: "Review <reason>" } },
+    { pod: child, id: withdrawId, action: { kind: "withdraw" } },
+  ]);
+  expect(screen.queryByText("Review <reason>")).toBeNull();
+
+  cleanup();
+  ipc.mockClear();
+  stub({
+    connection_status: () => ({ ...session, listing: delegatedListing }), list_pods: () => delegatedListing,
+    list_join_requests: () => records, write_join_request: () => {},
+  });
+  await showApp();
+  await click(childButton);
+  await irc(`/approve ${approveId} subpod_owner`);
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(calls("write_join_request")).toHaveLength(0);
+  await irc(`/approve ${approveId} worker`);
+  expect(calls("write_join_request")).toHaveLength(1);
+});
+
+// Ticket 29 AC 3, UI
+test("IRC claim notices are local and acknowledge once", async () => {
+  const expires = "2026-12-08T12:30:00Z";
+  let claim = () => ({ expires_at: expires, epoch: "1" });
+  stub({
+    claim: () => claim(),
+    connect: () => ({ ...session, sessionId: "replacement-session" }),
+  });
+  await showApp();
+  await click(childButton);
+  await irc(`/claim ${assignment}`);
+  await irc(`/claim ${assignment}`);
+  expect(calls("claim")).toEqual(Array.from({ length: 2 }, () => ["claim", {
+    request: { sessionId: session.sessionId, input: { pod: child, id: assignment } },
+  }]));
+  const notice = region("Scrollback").getByText(new RegExp(`Claimed ${assignment}`));
+  expect(notice.querySelector("time")?.dateTime).toBe(expires);
+  expect(calls("send")).toHaveLength(0);
+  await click("#other");
+  expect(screen.queryByText(/Claimed /)).toBeNull();
+  await click(childButton);
+  expect(region("Scrollback").getAllByText(/Claimed /)).toHaveLength(1);
+
+  claim = () => { throw { message: "Private claim response" }; };
+  await irc(`/claim ${assignment}`);
+  expect(screen.getByRole("alert").textContent).toMatch(/Submit \/claim again/);
+  expect(screen.queryByRole("button", { name: "Retry write" })).toBeNull();
+  await advance(5_000);
+  expect(calls("claim")).toHaveLength(3);
+  expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe(`/claim ${assignment}`);
+
+  await click("Settings");
+  await click("Reconnect");
+  await click(childButton);
+  expect(screen.queryByText(/Claimed /)).toBeNull();
+});
+
+// Ticket 29 AC 4, UI
+test("IRC command drafts and retries stay in their session", async () => {
+  let fail = true;
+  let acknowledge: () => void = () => {};
+  const late = new Promise<void>((resolve) => { acknowledge = resolve; });
+  stub({
+    handoff: () => {
+      if (fail) throw { message: "Private handoff" };
+      if (calls("handoff").length === 3) return late;
+    },
+    connect: () => ({ ...session, sessionId: "replacement-session" }),
+  });
+  await showApp();
+  await click(childButton);
+  const command = "/handoff build owner-1 Private handoff";
+  await irc(command);
+  expect(screen.getByRole("alert").textContent).not.toContain("Private handoff");
+  expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe(command);
+  expect(calls("handoff")).toHaveLength(1);
+  fail = false;
+  await click("Refresh");
+  await click("Retry write");
+  expect(calls("handoff")[1]).toEqual(calls("handoff")[0]);
+  await irc(command);
+  await click("#other");
+  await irc("/unknown private text");
+  await act(async () => { acknowledge(); });
+  expect(screen.getByRole("alert").textContent).toBe("Unknown command or invalid syntax. Enter /help for command syntax.");
+  expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("/unknown private text");
+  await click("Settings");
+  await click("Reconnect");
+  await click(childButton);
+  expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(calls("handoff")).toHaveLength(3);
+});
+
+test("An uncertain join reuses its UUID across Requests and IRC input", async () => {
+  stub({
+    write_join_request: () => {
+      if (calls("write_join_request").length < 3) throw "unreachable";
+    },
+  });
+  await showApp();
+  await click("Requests");
+  fireEvent.change(screen.getByLabelText("Full channel ID"), { target: { value: "#remote/exact" } });
+  await click("Request access");
+  await click("Discard pending action");
+  await click("#other");
+  await irc("/join #remote/exact");
+  expect(calls("write_join_request")[1]).toEqual(calls("write_join_request")[0]);
+  await click("Requests");
+  fireEvent.change(screen.getByLabelText("Full channel ID"), { target: { value: "remote/exact" } });
+  await click("Request access");
+  expect(calls("write_join_request")[2]).toEqual(calls("write_join_request")[0]);
+  fireEvent.change(screen.getByLabelText("Full channel ID"), { target: { value: "remote/exact" } });
+  await click("Request access");
+  expect(calls("write_join_request")[3]).not.toEqual(calls("write_join_request")[0]);
+});
