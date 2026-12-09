@@ -259,6 +259,9 @@ pub(crate) struct McpArgs {
     /// Additional HTTP Host name or authority to accept. Repeat as needed.
     #[arg(long, requires = "http", value_name = "HOST[:PORT]")]
     pub allow_host: Vec<String>,
+
+    #[arg(long, hide = true, requires_all = ["http", "tls_cert"], conflicts_with = "allow_host")]
+    pub app_managed: bool,
 }
 
 #[derive(Args)]

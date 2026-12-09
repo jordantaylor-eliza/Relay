@@ -2764,11 +2764,13 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "rcgen",
  "relay-schema",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",
+ "rustls-webpki",
  "security-framework",
  "security-framework-sys",
  "serde",
@@ -2781,6 +2783,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "uuid",
+ "x509-parser",
  "zeroize",
 ]
 

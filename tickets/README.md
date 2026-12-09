@@ -91,7 +91,7 @@ run and packaged smoke pass.
 | # | Ticket | Phase | Blocked by | Status |
 | --- | --- | --- | --- | --- |
 | 34 | [Start Relay with an empty workspace](34-bare-workspaces.md) | Onboarding | 15 | done |
-| 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) | Onboarding | 28, 34, 36 | ready-for-agent |
+| 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) | Onboarding | 28, 34, 36 | in-progress |
 | 36 | [Initialize and join a workspace from the CLI](36-cli-workspace-onboarding.md) | Onboarding | 26, 34 | done |
 | 37 | [Redeem a single-use pod invite](37-workspace-invites.md) | Onboarding (later) | 35, 36 | ready-for-agent |
 

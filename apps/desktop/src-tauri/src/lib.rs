@@ -1,8 +1,10 @@
 pub mod actions;
 mod credentials;
 pub mod joins;
+pub mod pin;
 pub mod transport;
 pub mod views;
+pub mod workspace;
 
 #[cfg(test)]
 mod credential_tests;
@@ -10,6 +12,8 @@ mod credential_tests;
 use actions::{Claim, ClaimReceipt, WriteRequest, write_request};
 use credentials::{Credentials, MacKeychain, Token};
 use joins::{ApprovalResult, JoinRequest, JoinWrite, ProjectApproval, ProjectCounts, ProjectJoin};
+use pin::Pin;
+use relay_schema::Identifier;
 use reqwest::Url;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -18,11 +22,13 @@ use tokio::sync::Mutex;
 use transport::{ConnectionError, Endpoint, PodList, RelayClient};
 use uuid::Uuid;
 use views::{PodId, Roster, ThreadCursor, ThreadMessage};
+use workspace::{AgentSetup, ParentPod, Workspace, generate_owner_bearer};
 use zeroize::Zeroizing;
 
 struct Connection {
     credentials: Credentials<MacKeychain>,
     demo: Option<Demo>,
+    workspace: Workspace,
     session: Option<Session>,
 }
 
@@ -58,17 +64,67 @@ struct Session {
     endpoint: Endpoint,
     client: RelayClient,
     listing: PodList,
+    setup: Option<AgentSetup>,
 }
 
 impl Connection {
+    async fn managed_session(&mut self, rotate: bool) -> Result<ConnectionStatus, ConnectionError> {
+        self.workspace.lock()?;
+        let id = self
+            .session
+            .take()
+            .filter(|session| session.setup.is_some())
+            .map_or_else(Uuid::new_v4, |session| session.id);
+        self.workspace.stop().await;
+        let (endpoint, _) = self.workspace.saved()?.ok_or(ConnectionError::Workspace)?;
+        verify_relay_bundle().await?;
+        let token = match self.credentials.0.owner(&endpoint)? {
+            Some(token) => token,
+            None if self.workspace.needs_owner()? => {
+                let token = generate_owner_bearer()?;
+                self.credentials.0.save_owner(&endpoint, &token)?;
+                token
+            }
+            None => return Err(ConnectionError::OwnerKeychain),
+        };
+        let (client, listing, setup) = self.workspace.start(&token, rotate).await?;
+        let session = Session {
+            id,
+            endpoint,
+            client,
+            listing,
+            setup: Some(setup),
+        };
+        let status = session.status();
+        self.session = Some(session);
+        Ok(status)
+    }
+
+    fn require_workspace_session(&self, id: Uuid) -> Result<(), ConnectionError> {
+        match &self.session {
+            Some(session) if session.id == id && session.setup.is_some() => Ok(()),
+            _ => Err(ConnectionError::Disconnected),
+        }
+    }
+
     async fn call<T>(
         &mut self,
         operation: impl AsyncFnOnce(&mut Session) -> Result<T, ConnectionError>,
     ) -> Result<T, ConnectionError> {
         let session = self.session.as_mut().ok_or(ConnectionError::Disconnected)?;
+        if session
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.expires <= time::OffsetDateTime::now_utc().unix_timestamp())
+        {
+            self.session = None;
+            self.workspace.stop().await;
+            return Err(ConnectionError::Disconnected);
+        }
         let result = operation(session).await;
         if matches!(result, Err(ConnectionError::Authentication)) {
             self.session = None;
+            self.workspace.stop().await;
         }
         result
     }
@@ -100,17 +156,51 @@ impl Connection {
     }
 }
 
+async fn verify_relay_bundle() -> Result<(), ConnectionError> {
+    if tauri::is_dev() {
+        return Ok(());
+    }
+    let error = ConnectionError::WorkspaceSignature;
+    let exe = std::env::current_exe().map_err(|_| error)?;
+    let bundle = exe
+        .ancestors()
+        .nth(3)
+        .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .ok_or(error)?;
+    let mut verify = tokio::process::Command::new("/usr/bin/codesign");
+    verify
+        .args(["--verify", "--strict", "--deep"])
+        .arg(bundle)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    if !tokio::time::timeout(std::time::Duration::from_secs(10), verify.status())
+        .await
+        .map_err(|_| error)?
+        .map_err(|_| error)?
+        .success()
+    {
+        return Err(error);
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum ConnectionStatus {
+    #[serde(rename_all = "camelCase")]
     Disconnected {
         endpoint: Option<Endpoint>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        workspace_ready: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
     Connected {
         session_id: Uuid,
         endpoint: Endpoint,
         listing: PodList,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        setup: Option<AgentSetup>,
     },
 }
 
@@ -120,20 +210,32 @@ impl Session {
             session_id: self.id,
             endpoint: self.endpoint.clone(),
             listing: self.listing.clone(),
+            setup: self.setup.clone(),
         }
     }
 }
 
 #[tauri::command]
 fn open_update_page() -> Result<(), &'static str> {
+    open_page("https://github.com/jordantaylor-eliza/Relay/releases")
+}
+
+#[tauri::command]
+fn open_agent_setup() -> Result<(), &'static str> {
+    open_page(
+        "https://github.com/jordantaylor-eliza/Relay/blob/main/docs/agents.md#cloud-agents-over-https",
+    )
+}
+
+fn open_page(url: &str) -> Result<(), &'static str> {
     let status = std::process::Command::new("/usr/bin/open")
-        .arg("https://github.com/jordantaylor-eliza/Relay/releases")
+        .arg(url)
         .status()
-        .map_err(|_| "could not open release page")?;
+        .map_err(|_| "could not open page")?;
     if status.success() {
         Ok(())
     } else {
-        Err("could not open release page")
+        Err("could not open page")
     }
 }
 
@@ -142,13 +244,23 @@ async fn connect(
     state: State<'_, Mutex<Connection>>,
     endpoint: String,
     token: Option<String>,
+    spki_sha512: Option<String>,
 ) -> Result<ConnectionStatus, ConnectionError> {
     let token = token.map(|value| Zeroizing::new(value.into_bytes()));
     let mut state = state.lock().await;
     state.session = None;
     let endpoint = Endpoint::parse(&endpoint)?;
-    let supplied = token.is_some();
-    let (client, token) = if let Some(demo) = &state.demo {
+    let pin = spki_sha512.as_deref().map(Pin::parse).transpose()?;
+    if state.demo.is_none()
+        && let Some((managed, _)) = state.workspace.saved()?
+    {
+        if endpoint != managed || token.is_some() || pin.is_some() {
+            return Err(ConnectionError::WorkspaceExists);
+        }
+        return state.managed_session(false).await;
+    }
+    let supplied = token.is_some() || pin.is_some();
+    let (client, token, pin) = if let Some(demo) = &state.demo {
         if endpoint.as_str() != DEMO_ENDPOINT {
             return Err(ConnectionError::InvalidEndpoint);
         }
@@ -156,10 +268,14 @@ async fn connect(
             .or_else(|| demo.token.clone())
             .ok_or(ConnectionError::TokenRequired)?;
         let client = RelayClient::with_tls(endpoint.clone(), &token, demo.tls.clone())?;
-        (client, token)
+        (client, token, None)
     } else {
-        let token = state.credentials.resolve(&endpoint, token)?;
-        (RelayClient::new(endpoint.clone(), &token)?, token)
+        let (token, pin) = state.credentials.resolve(&endpoint, token, pin)?;
+        let client = match pin {
+            Some(pin) => RelayClient::with_tls(endpoint.clone(), &token, pin.tls()?)?,
+            None => RelayClient::new(endpoint.clone(), &token)?,
+        };
+        (client, token, pin)
     };
     client.initialize().await?;
     let listing = client.list_pods().await?;
@@ -167,7 +283,7 @@ async fn connect(
         if let Some(demo) = &mut state.demo {
             demo.token = Some(token);
         } else {
-            state.credentials.save(&endpoint, &token)?;
+            state.credentials.save(&endpoint, &token, pin)?;
         }
     }
     let session = Session {
@@ -175,6 +291,7 @@ async fn connect(
         endpoint,
         client,
         listing,
+        setup: None,
     };
     let status = session.status();
     state.session = Some(session);
@@ -189,18 +306,29 @@ async fn connection_status(
     if let Some(session) = &state.session {
         return Ok(session.status());
     }
+    if state.demo.is_none()
+        && let Some((endpoint, ready)) = state.workspace.saved()?
+    {
+        return Ok(ConnectionStatus::Disconnected {
+            endpoint: Some(endpoint),
+            workspace_ready: Some(ready),
+        });
+    }
     Ok(ConnectionStatus::Disconnected {
         endpoint: match &state.demo {
             Some(demo) if demo.token.is_some() => Some(Endpoint::parse(DEMO_ENDPOINT)?),
             Some(_) => None,
             None => state.credentials.saved_endpoint()?,
         },
+        workspace_ready: None,
     })
 }
 
 #[tauri::command]
 async fn disconnect(state: State<'_, Mutex<Connection>>) -> Result<(), ConnectionError> {
-    state.lock().await.session = None;
+    let mut state = state.lock().await;
+    state.session = None;
+    state.workspace.stop().await;
     Ok(())
 }
 
@@ -212,8 +340,65 @@ async fn forget_connection(state: State<'_, Mutex<Connection>>) -> Result<(), Co
         demo.token = None;
         Ok(())
     } else {
+        if state.workspace.saved()?.is_some() {
+            return Err(ConnectionError::WorkspaceExists);
+        }
         state.credentials.forget()
     }
+}
+
+#[tauri::command]
+async fn create_workspace(
+    state: State<'_, Mutex<Connection>>,
+    name: String,
+    purpose: String,
+) -> Result<ConnectionStatus, ConnectionError> {
+    let parent = ParentPod::new(name, purpose)?;
+    let mut state = state.lock().await;
+    if state.demo.is_some()
+        || state.session.is_some()
+        || state.credentials.saved_endpoint()?.is_some()
+    {
+        return Err(ConnectionError::WorkspaceExists);
+    }
+    verify_relay_bundle().await?;
+    state.workspace.create(parent).await?;
+    state.managed_session(false).await
+}
+
+#[tauri::command]
+async fn rotate_workspace_certificate(
+    state: State<'_, Mutex<Connection>>,
+    session_id: Uuid,
+) -> Result<ConnectionStatus, ConnectionError> {
+    let mut state = state.lock().await;
+    state.require_workspace_session(session_id)?;
+    state.managed_session(true).await
+}
+
+#[tauri::command]
+async fn provision_workspace_agent(
+    state: State<'_, Mutex<Connection>>,
+    session_id: Uuid,
+    agent: Identifier,
+    token: String,
+) -> Result<ConnectionStatus, ConnectionError> {
+    let token = Zeroizing::new(token.into_bytes());
+    let mut state = state.lock().await;
+    state.require_workspace_session(session_id)?;
+    state.workspace.provision(agent, &token)?;
+    state.managed_session(false).await
+}
+
+#[tauri::command]
+async fn remove_workspace(state: State<'_, Mutex<Connection>>) -> Result<(), ConnectionError> {
+    let mut state = state.lock().await;
+    state.workspace.lock()?;
+    let (endpoint, _) = state.workspace.saved()?.ok_or(ConnectionError::Workspace)?;
+    state.session = None;
+    state.workspace.stop().await;
+    state.credentials.0.delete_owner(&endpoint)?;
+    state.workspace.remove().await
 }
 
 #[tauri::command]
@@ -447,6 +632,11 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             read_pod,
             read_thread,
             open_update_page,
+            open_agent_setup,
+            create_workspace,
+            rotate_workspace_certificate,
+            provision_workspace_agent,
+            remove_workspace,
             send,
             reply,
             steer,
@@ -459,10 +649,16 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         ])
         .setup(|app| {
             let args: Vec<_> = std::env::args_os().skip(1).collect();
+            let binary = if tauri::is_dev() {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/debug/relay")
+            } else {
+                std::env::current_exe()?.with_file_name("relay")
+            };
             app.manage(Mutex::new(Connection {
                 credentials: Credentials(MacKeychain),
                 demo: Demo::load(&args)?,
                 session: None,
+                workspace: Workspace::new(app.path().app_local_data_dir()?, binary),
             }));
             let dev_url = if tauri::is_dev() {
                 app.config().build.dev_url.clone()
@@ -498,6 +694,7 @@ mod action_tests {
         let mut connection = Connection {
             credentials: Credentials(MacKeychain),
             demo: None,
+            workspace: Workspace::new("unused".into(), "unused".into()),
             session: Some(Session {
                 id: Uuid::new_v4(),
                 endpoint,
@@ -506,6 +703,7 @@ mod action_tests {
                     actor: "replacement".parse().unwrap(),
                     pods: vec![],
                 },
+                setup: None,
             }),
         };
         let request = serde_json::json!({

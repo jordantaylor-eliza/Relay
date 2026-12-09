@@ -1,13 +1,21 @@
 use security_framework::{
+    access_control::{ProtectionMode, SecAccessControl},
     item::{ItemClass, ItemSearchOptions},
-    passwords::{delete_generic_password, get_generic_password, set_generic_password},
+    passwords::{
+        PasswordOptions, delete_generic_password, delete_generic_password_options,
+        generic_password, get_generic_password, set_generic_password, set_generic_password_options,
+    },
 };
 use security_framework_sys::base::errSecItemNotFound;
 use zeroize::Zeroizing;
 
-use crate::transport::{ConnectionError, Endpoint, validate_token};
+use crate::{
+    pin::Pin,
+    transport::{ConnectionError, Endpoint, validate_token},
+};
 
 const SERVICE: &str = "com.jordantaylor-eliza.relay";
+const OWNER_SERVICE: &str = "com.jordantaylor-eliza.relay.workspace-owner";
 
 pub(crate) type Token = Zeroizing<Vec<u8>>;
 
@@ -19,6 +27,47 @@ pub(crate) trait Keychain {
 }
 
 pub(crate) struct MacKeychain;
+
+impl MacKeychain {
+    fn owner_options(endpoint: &Endpoint) -> PasswordOptions {
+        let mut options = PasswordOptions::new_generic_password(OWNER_SERVICE, endpoint.as_str());
+        options.use_protected_keychain();
+        options.set_access_synchronized(Some(false));
+        options
+    }
+
+    pub(crate) fn owner(&self, endpoint: &Endpoint) -> Result<Option<Token>, ConnectionError> {
+        match generic_password(Self::owner_options(endpoint)) {
+            Ok(token) => Ok(Some(Zeroizing::new(token))),
+            Err(error) if error.code() == errSecItemNotFound => Ok(None),
+            Err(_) => Err(ConnectionError::OwnerKeychain),
+        }
+    }
+
+    pub(crate) fn save_owner(
+        &self,
+        endpoint: &Endpoint,
+        token: &Token,
+    ) -> Result<(), ConnectionError> {
+        let mut options = Self::owner_options(endpoint);
+        options.set_access_control(
+            SecAccessControl::create_with_protection(
+                Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
+                0,
+            )
+            .map_err(|_| ConnectionError::OwnerKeychain)?,
+        );
+        set_generic_password_options(token, options).map_err(|_| ConnectionError::OwnerKeychain)
+    }
+
+    pub(crate) fn delete_owner(&self, endpoint: &Endpoint) -> Result<(), ConnectionError> {
+        match delete_generic_password_options(Self::owner_options(endpoint)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == errSecItemNotFound => Ok(()),
+            Err(_) => Err(ConnectionError::OwnerKeychain),
+        }
+    }
+}
 
 impl Keychain for MacKeychain {
     fn saved_endpoint(&self) -> Result<Option<Endpoint>, ConnectionError> {
@@ -79,25 +128,35 @@ impl<K: Keychain> Credentials<K> {
         &self,
         endpoint: &Endpoint,
         provided: Option<Token>,
-    ) -> Result<Token, ConnectionError> {
-        let token = if let Some(token) = provided {
-            token
+        pin: Option<Pin>,
+    ) -> Result<(Token, Option<Pin>), ConnectionError> {
+        let mut saved = if self.saved_endpoint()?.as_ref() == Some(endpoint) {
+            self.0.get(endpoint)?
         } else {
-            if self.saved_endpoint()?.as_ref() != Some(endpoint) {
-                return Err(ConnectionError::TokenRequired);
-            }
-            self.0
-                .get(endpoint)?
-                .ok_or(ConnectionError::TokenRequired)?
+            None
         };
+        let mut saved_pin = None;
+        if let Some(bytes) = saved.as_mut()
+            && bytes.len() == 64 + 128
+        {
+            saved_pin = Some(
+                Pin::parse(
+                    std::str::from_utf8(&bytes[64..]).map_err(|_| ConnectionError::Keychain)?,
+                )
+                .map_err(|_| ConnectionError::Keychain)?,
+            );
+            bytes.truncate(64);
+        }
+        let token = provided.or(saved).ok_or(ConnectionError::TokenRequired)?;
         validate_token(&token)?;
-        Ok(token)
+        Ok((token, pin.or(saved_pin)))
     }
 
     pub(crate) fn save(
         &mut self,
         endpoint: &Endpoint,
         token: &Token,
+        pin: Option<Pin>,
     ) -> Result<(), ConnectionError> {
         if let Some(previous) = self.saved_endpoint()?
             && &previous != endpoint
@@ -105,7 +164,13 @@ impl<K: Keychain> Credentials<K> {
             // Remove the old item first so a failed replacement cannot leave two saved connections.
             self.0.delete(&previous)?;
         }
-        self.0.set(endpoint, token)
+        if let Some(pin) = pin {
+            let mut value = token.clone();
+            value.extend_from_slice(pin.hex().as_bytes());
+            self.0.set(endpoint, &value)
+        } else {
+            self.0.set(endpoint, token)
+        }
     }
 
     pub(crate) fn forget(&mut self) -> Result<(), ConnectionError> {

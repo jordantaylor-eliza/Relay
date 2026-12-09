@@ -4,7 +4,7 @@
 
 **Blocked by:** [28 (Desktop join approvals)](28-desktop-join-approvals.md), [34 (Bare workspaces)](34-bare-workspaces.md), [36 (CLI workspace onboarding)](36-cli-workspace-onboarding.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [Workspace onboarding](../docs/SPEC.md#workspace-onboarding), [Security](../docs/SPEC.md#security)
 

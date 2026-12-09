@@ -299,3 +299,19 @@ button:enabled:hover { background: var(--raised); }
 .switch-results { list-style: none; margin: 0.65rem 0; padding: 0; max-height: 45vh; overflow: auto; }
 .switch-results button { width: 100%; text-align: start; overflow-wrap: anywhere; }
 .project-review { padding: 0.7rem; border: 1px solid var(--line); border-radius: 5px; overflow: auto; }
+
+.setup-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 0.85rem;
+  margin-top: 0.9rem;
+}
+.setup-choices > div { border: 1px solid var(--line); padding: 0.85rem; }
+.setup-choices button { width: 100%; text-align: left; }
+.setup-choices p { color: var(--muted); margin-top: 0.55rem; }
+.agent-setup { overflow-wrap: anywhere; }
+.agent-setup dl { margin-block: 0.8rem; }
+.agent-setup dt { color: var(--muted); margin-top: 0.5rem; }
+.agent-setup dd { margin-inline-start: 0; }
+.agent-setup details { margin-top: 1rem; }
+.agent-setup pre { white-space: pre-wrap; }

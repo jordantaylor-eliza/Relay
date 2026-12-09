@@ -54,33 +54,36 @@ fn connection_credentials_are_scoped_and_redacted() {
     let provided = || Some(Zeroizing::new(TOKEN.as_bytes().to_vec()));
 
     assert_eq!(
-        credentials.resolve(&original, None).err(),
+        credentials.resolve(&original, None, None).err(),
         Some(ConnectionError::TokenRequired)
     );
-    let token = credentials.resolve(&original, provided()).unwrap();
+    let token = credentials.resolve(&original, provided(), None).unwrap().0;
     assert!(credentials.saved_endpoint().unwrap().is_none());
-    credentials.save(&original, &token).unwrap();
+    credentials.save(&original, &token, None).unwrap();
     assert_eq!(
-        credentials.resolve(&same, None).unwrap().as_slice(),
+        credentials.resolve(&same, None, None).unwrap().0.as_slice(),
         TOKEN.as_bytes()
     );
     for endpoint in [&different_path, &different_port] {
         assert_eq!(
-            credentials.resolve(endpoint, None).err(),
+            credentials.resolve(endpoint, None, None).err(),
             Some(ConnectionError::TokenRequired)
         );
     }
     let replacement = Zeroizing::new(REPLACEMENT.as_bytes().to_vec());
-    credentials.save(&different_path, &replacement).unwrap();
+    credentials
+        .save(&different_path, &replacement, None)
+        .unwrap();
     assert_eq!(
-        credentials.resolve(&original, None).err(),
+        credentials.resolve(&original, None, None).err(),
         Some(ConnectionError::TokenRequired)
     );
     assert!(!credentials.0.items.contains_key(original.as_str()));
     assert_eq!(
         credentials
-            .resolve(&different_path, None)
+            .resolve(&different_path, None, None)
             .unwrap()
+            .0
             .as_slice(),
         REPLACEMENT.as_bytes()
     );
@@ -88,6 +91,7 @@ fn connection_credentials_are_scoped_and_redacted() {
         .resolve(
             &different_path,
             Some(Zeroizing::new(format!("{TOKEN}\r\n").into_bytes())),
+            None,
         )
         .err()
         .unwrap();
@@ -102,7 +106,7 @@ fn connection_credentials_are_scoped_and_redacted() {
     credentials.forget().unwrap();
     assert!(credentials.0.items.is_empty());
     assert_eq!(
-        credentials.resolve(&different_path, None).err(),
+        credentials.resolve(&different_path, None, None).err(),
         Some(ConnectionError::TokenRequired)
     );
 }

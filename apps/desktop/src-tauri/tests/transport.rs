@@ -437,3 +437,13 @@ async fn relay_mcp_rejects_incompatible_peers_and_redacts_errors() {
         assert_eq!(result.err(), Some(expected));
     }
 }
+
+#[tokio::test]
+async fn relay_https_bootstrap_keeps_credentials_private() {
+    relay::relay_https_bootstrap_keeps_credentials_private().await;
+}
+
+#[tokio::test]
+async fn relay_https_bootstrap_pins_named_leaf_and_rotates() {
+    relay::relay_https_bootstrap_pins_named_leaf_and_rotates().await;
+}
