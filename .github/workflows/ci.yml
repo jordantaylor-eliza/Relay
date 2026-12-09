@@ -34,6 +34,26 @@ jobs:
       - name: Functional tests
         run: cargo test -p relay-cli --locked --test functional
 
+  hosted-linux:
+    name: Hosted Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the locked release binary
+        run: |
+          test "$(uname -m)" = x86_64
+          cargo --version
+          cargo build --release --locked -p relay-cli
+      - name: Streamable HTTP functional tests
+        run: |
+          set -o pipefail
+          cargo test -p relay-cli --locked --test functional http:: | tee "$RUNNER_TEMP/relay-http-tests.log"
+          grep -Eq '^running [1-9][0-9]* tests?$' "$RUNNER_TEMP/relay-http-tests.log"
+      - name: Hosted Linux container smoke
+        run: bash scripts/smoke-hosted-linux.sh
+
   desktop:
     runs-on: macos-latest
     steps:
