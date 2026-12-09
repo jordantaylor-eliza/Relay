@@ -3,6 +3,10 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "connect",
             "connection_status",
+            "owner_pending_counts",
+            "approve_project",
+            "project_join_targets",
+            "request_project_join",
             "disconnect",
             "forget_connection",
             "list_pods",

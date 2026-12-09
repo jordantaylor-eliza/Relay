@@ -6,6 +6,16 @@ use time::{UtcDateTime, format_description::well_known::Rfc3339};
 #[serde(try_from = "String")]
 pub struct PodId(String);
 
+impl PodId {
+    pub(crate) fn is_parent(&self) -> bool {
+        !self.0.contains('/')
+    }
+
+    pub(crate) fn is_child_of(&self, parent: &Self) -> bool {
+        self.0.split_once('/').is_some_and(|(id, _)| id == parent.0)
+    }
+}
+
 impl TryFrom<String> for PodId {
     type Error = &'static str;
 

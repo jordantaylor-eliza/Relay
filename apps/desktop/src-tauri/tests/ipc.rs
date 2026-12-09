@@ -35,7 +35,7 @@ fn invoke_with(
     )
 }
 
-// Tickets 15, 28 and 29 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
+// Tickets 15, 28, 29 and 32 AC 4, functional with Tauri's mock WebView runtime and compiled app ACL.
 #[test]
 fn production_ipc_is_main_webview_only() {
     let mut app = configure(mock_builder())
@@ -103,6 +103,43 @@ fn production_ipc_is_main_webview_only() {
             write(json!({"pod": "project/child", "id": id, "action": {"kind": "approve", "role": "worker", "actor": "owner"}}))).unwrap_err(),
         "invalidWrite"
     );
+    for (command, input) in [
+        ("owner_pending_counts", json!(null)),
+        ("project_join_targets", json!("project")),
+        (
+            "approve_project",
+            json!({"parent":"project","requests":[{"pod":"project/child","id":id}]}),
+        ),
+        (
+            "request_project_join",
+            json!({"parent":"project","request":{"pod":"project/child","id":id}}),
+        ),
+    ] {
+        assert_eq!(
+            invoke_with(&main, bundled, command, write(input)).unwrap_err(),
+            "disconnected"
+        );
+    }
+    for (command, input) in [
+        ("owner_pending_counts", json!({"actor":"owner"})),
+        (
+            "project_join_targets",
+            json!({"pod":"project","actor":"owner"}),
+        ),
+        (
+            "approve_project",
+            json!({"parent":"project","requests":[{"pod":"project/child","id":id,"role":"subpod_owner"}]}),
+        ),
+        (
+            "request_project_join",
+            json!({"parent":"project","request":{"pod":"project/child","id":id},"actor":"owner"}),
+        ),
+    ] {
+        assert_eq!(
+            invoke_with(&main, bundled, command, write(input)).unwrap_err(),
+            "invalidWrite"
+        );
+    }
     for (command, input) in [
         (
             "send",
@@ -186,6 +223,10 @@ fn production_ipc_is_main_webview_only() {
         "revoke_worker",
         "list_join_requests",
         "write_join_request",
+        "owner_pending_counts",
+        "approve_project",
+        "project_join_targets",
+        "request_project_join",
     ] {
         for (webview, url) in [(&other, bundled), (&main, remote)] {
             let error = invoke(webview, url, command).expect_err("IPC denied");
@@ -201,6 +242,7 @@ fn production_ipc_is_main_webview_only() {
         "plugin:window|close",
         "plugin:event|listen",
         "read_inbox",
+        "pod_inboxes",
         "generic_mcp",
         "get_token",
     ] {

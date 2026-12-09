@@ -13,7 +13,7 @@ function decision(write: JoinWrite) {
   return write.action.kind === "approve" || write.action.kind === "deny";
 }
 
-function refusal(failure: unknown) {
+export function joinRefusal(failure: unknown) {
   switch (failure) {
     case "accessDenied": return "You no longer have access to this action, or the channel is unavailable.";
     case "invalidWrite": return "Check the full channel ID and any denial reason (1–256 UTF-8 bytes without control characters).";
@@ -27,6 +27,19 @@ function refusal(failure: unknown) {
 export function canDelegateJoin(listing: PodList | null, pod: string) {
   const [parent, child] = pod.split("/");
   return Boolean(child && listing?.pods.some(({ id, role }) => id === parent && role === "owner"));
+}
+
+export function requestId(requestIds: Map<string, string>, pod: string) {
+  let id = requestIds.get(pod);
+  if (!id) {
+    id = messageId();
+    requestIds.set(pod, id);
+  }
+  return id;
+}
+
+export function settleRequestId(requestIds: Map<string, string>, pod: string, id: string) {
+  if (requestIds.get(pod) === id) requestIds.delete(pod);
 }
 
 export function useJoinWrites({ listing, requests, ready, sessionId, refresh, connectionLost, onSuccess, requestIds }: {
@@ -79,7 +92,7 @@ export function useJoinWrites({ listing, requests, ready, sessionId, refresh, co
       setRetry(null);
       refresh();
     } catch (failure: unknown) {
-      const reason = refusal(failure);
+      const reason = joinRefusal(failure);
       if (reason) settleRequest(write);
       if (active.current !== write) return;
       if (failure === "authentication" || failure === "disconnected") {
@@ -98,16 +111,11 @@ export function useJoinWrites({ listing, requests, ready, sessionId, refresh, co
   }
 
   function settleRequest({ pod, id, action }: JoinWrite) {
-    if (action.kind === "request" && requestIds.get(pod) === id) requestIds.delete(pod);
+    if (action.kind === "request") settleRequestId(requestIds, pod, id);
   }
 
   function request(pod: string) {
-    let id = requestIds.get(pod);
-    if (!id) {
-      id = messageId();
-      requestIds.set(pod, id);
-    }
-    return submit({ pod, id, action: { kind: "request" } });
+    return submit({ pod, id: requestId(requestIds, pod), action: { kind: "request" } });
   }
 
   return {

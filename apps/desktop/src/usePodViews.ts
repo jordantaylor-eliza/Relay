@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { activeWorkers, errorMessage, type JoinRequest, type PodList, type Roster, type ThreadMessage } from "./ipc";
+import { activeWorkers, errorMessage, projectOf, type JoinRequest, type PodList, type Roster, type ThreadMessage } from "./ipc";
 import type { ClaimReceipt } from "./usePodWrites";
 
 const pollInterval = 5_000;
@@ -26,6 +26,7 @@ export function usePodViews(
   const [listing, setListing] = useState<PodList | null>(initial);
   const [selected, setSelected] = useState<string | null>(null);
   const [details, setDetails] = useState<PodDetails | null>(null);
+  const [pendingCounts, setPendingCounts] = useState(new Map<string, number>());
   const [joinRequests, setJoinRequests] = useState(new Map<string | null, JoinRequest[]>());
   const [seen, setSeen] = useState(() => new Map(initial.pods.map(({ id, head }) => [id, head])));
   const [fresh, setFresh] = useState(false);
@@ -53,6 +54,7 @@ export function usePodViews(
     let requested = false;
     let pod: string | null = null;
     let reviewing = false;
+    let previousOwned = new Set(initial.pods.filter(({ role }) => role === "owner").map(({ id }) => id));
     let selection = 0;
     let thread: ThreadMessage[] = [];
     let hasDetails = false;
@@ -78,6 +80,7 @@ export function usePodViews(
         return current && { ...current, pods: current.pods.filter(({ id }) => id !== deniedPod) };
       });
       memberships.delete(deniedPod);
+      clearProjectCount(deniedPod);
       setJoinRequests((previous) => {
         const next = new Map(previous);
         next.delete(deniedPod);
@@ -93,6 +96,10 @@ export function usePodViews(
       interval = pollInterval;
     }
 
+    function clearProjectCount(scope: string) {
+      setPendingCounts((counts) => new Map([...counts].filter(([project]) => project !== projectOf(scope))));
+    }
+
     async function poll() {
       const target = pod;
       const version = selection;
@@ -105,6 +112,10 @@ export function usePodViews(
         const allowed = new Set(pods.map(({ id }) => id));
         const owned = new Set(pods.filter(({ role }) => role === "owner").map(({ id }) => id));
         setJoinRequests((previous) => new Map([...previous].filter(([scope]) => scope === null || owned.has(scope))));
+        for (const id of previousOwned) {
+          if (!owned.has(id)) clearProjectCount(id);
+        }
+        previousOwned = owned;
         for (const id of memberships.keys()) {
           if (!allowed.has(id)) memberships.delete(id);
         }
@@ -148,6 +159,7 @@ export function usePodViews(
         }
         const scopes = reviewing ? [null, ...owned] : target ? (owned.has(target) ? [null, target] : [null]) : [];
         const requests = new Map<string | null, JoinRequest[]>();
+        const deniedProjects = new Set<string>();
         for (const scope of scopes) {
           try {
             const records = await invoke<JoinRequest[]>("list_join_requests", { request: { sessionId, input: scope } });
@@ -156,8 +168,18 @@ export function usePodViews(
           } catch (failure: unknown) {
             if (failure !== "accessDenied" || scope === null) throw failure;
             if (!current() || !foreground()) return;
+            clearProjectCount(scope);
+            deniedProjects.add(projectOf(scope));
             setJoinRequests((previous) => new Map([...previous].filter(([id]) => id !== scope)));
           }
+        }
+        if (owned.size) {
+          const counts = await invoke<Record<string, number>>("owner_pending_counts", { request: { sessionId, input: null } });
+          if (!current() || !foreground()) return;
+          const projects = new Set([...owned].map(projectOf));
+          setPendingCounts(new Map(Object.entries(counts).filter(([project]) => projects.has(project) && !deniedProjects.has(project))));
+        } else {
+          setPendingCounts(new Map());
         }
         setJoinRequests(requests);
         interval = pollInterval;
@@ -171,6 +193,7 @@ export function usePodViews(
         }
         if (!current()) return;
         setJoinRequests(new Map());
+        setPendingCounts(new Map());
         setFresh(false);
         if (failure === "accessDenied" && target && latest) {
           dropAccess(target, "You no longer have access to this pod.", latest);
@@ -255,6 +278,7 @@ export function usePodViews(
       refreshRequests(deniedScope) {
         selection += 1;
         if (deniedScope) {
+          clearProjectCount(deniedScope);
           setJoinRequests((previous) => new Map([...previous].filter(([id]) => id !== deniedScope)));
         }
         setHealth("stale");
@@ -306,5 +330,5 @@ export function usePodViews(
   }, [initial, sessionId, inFlight, onConnectionLost]);
 
   const unread = new Set(listing?.pods.filter(({ id, head }) => advanced(head, seen.get(id))).map(({ id }) => id));
-  return { listing, selected, details, joinRequests, issue, fresh, health, actions, unread };
+  return { listing, selected, details, joinRequests, pendingCounts, issue, fresh, health, actions, unread };
 }

@@ -33,6 +33,7 @@ const REQUIRED_TOOLS: &[&str] = &[
     "pod_grant",
     "pod_revoke",
     "pod_join_list",
+    "pod_join_approve_project",
     "pod_join_request",
     "pod_join_withdraw",
     "pod_join_approve",
@@ -58,6 +59,8 @@ pub enum ConnectionError {
     ResponseTooLarge,
     Disconnected,
     AccessDenied,
+    ProjectAccessDenied,
+    ProjectChildUnavailable,
     InvalidWrite,
     RecipientsChanged,
     EmptyBroadcast,
@@ -350,8 +353,14 @@ impl RelayClient {
     }
 
     async fn post(&self, message: Value, id: Option<u64>) -> Result<Value, ConnectionError> {
+        // A reviewed batch can contain 100 maximum-length pod IDs.
+        let limit = if message["params"]["name"] == "pod_join_approve_project" {
+            32 * 1024
+        } else {
+            MAX_REQUEST_BYTES
+        };
         let body = serde_json::to_vec(&message).map_err(|_| ConnectionError::Protocol)?;
-        if body.len() > MAX_REQUEST_BYTES {
+        if body.len() > limit {
             return Err(ConnectionError::RequestTooLarge);
         }
         let mut response = self

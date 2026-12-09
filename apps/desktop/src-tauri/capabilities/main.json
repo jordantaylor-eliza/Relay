@@ -6,6 +6,10 @@
   "permissions": [
     "allow-connect",
     "allow-connection-status",
+    "allow-owner-pending-counts",
+    "allow-approve-project",
+    "allow-project-join-targets",
+    "allow-request-project-join",
     "allow-disconnect",
     "allow-forget-connection",
     "allow-list-pods",

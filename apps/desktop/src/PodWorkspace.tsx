@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { activeWorkers, type JoinRequest, type PodList, type ThreadMessage } from "./ipc";
+import { activeWorkers, projectOf, type JoinRequest, type PodList, type ThreadMessage } from "./ipc";
 import Requests, { JoinWriteFeedback } from "./Requests";
 import { commandHelp, parseInput } from "./ircInput";
+import { useProjectJoin } from "./projectJoin";
 import { useJoinWrites } from "./joinWrites";
 import { usePodViews, type PodDetails } from "./usePodViews";
 import { messageId, requiresOwner, usePodWrites, type ClaimReceipt, type PodWrite } from "./usePodWrites";
@@ -51,6 +52,23 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
   const requestIds = useRef(new Map<string, string>()).current;
   const [view, setCurrentView] = useState<View>("thread");
   const [collapsed, setCollapsed] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [switchQuery, setSwitchQuery] = useState("");
+  const switcher = useRef<HTMLDialogElement>(null);
+  function showSwitcher() {
+    setSwitchQuery("");
+    switcher.current?.showModal();
+  }
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || event.isComposing) return;
+      event.preventDefault();
+      showSwitcher();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+
   const [showRoster, setShowRoster] = useState(window.innerWidth >= 760);
   useEffect(() => {
     const wide = window.matchMedia?.("(min-width: 760px)");
@@ -58,7 +76,7 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
     wide?.addEventListener("change", resize);
     return () => wide?.removeEventListener("change", resize);
   }, []);
-  const { listing, selected, details, joinRequests, issue, fresh, health, actions, unread } =
+  const { listing, selected, details, joinRequests, pendingCounts, issue, fresh, health, actions, unread } =
     usePodViews(initial, sessionId, inFlight, onConnectionLost);
   function setView(next: View) {
     setCurrentView(next);
@@ -70,9 +88,18 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
   }
   const membership = listing?.pods.find((pod) => pod.id === selected);
   const { hostname, port } = new URL(endpoint);
+  function matches(id: string, query: string) {
+    return id.toLowerCase().includes(query.trim().toLowerCase().replace(/^#/, ""));
+  }
+  const switchResults = listing?.pods.filter(({ id }) => matches(id, switchQuery)) ?? [];
+  function switchTo(id: string) {
+    switcher.current?.close();
+    openChannel(id);
+  }
+
   const groups = new Map<string, PodList["pods"]>();
   for (const pod of listing?.pods ?? []) {
-    const parent = pod.id.split("/")[0];
+    const parent = projectOf(pod.id);
     const group = groups.get(parent) ?? [];
     if (pod.id === parent) group.unshift(pod);
     else group.push(pod);
@@ -82,6 +109,24 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
     : view === "requests" ? "Requests" : selected ? `#${selected}` : "Relay";
   return (
     <main className="workspace" data-collapsed={collapsed}>
+      <dialog ref={switcher} aria-labelledby="switch-heading" className="channel-switcher">
+        <h2 id="switch-heading">Switch channel</h2>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (switchResults[0]) switchTo(switchResults[0].id);
+        }}>
+          <label htmlFor="switch-query">Find a channel</label>
+          <input id="switch-query" autoFocus spellCheck={false} value={switchQuery}
+            onChange={(event) => setSwitchQuery(event.currentTarget.value)} />
+        </form>
+        {switchResults.length === 0 && <p className="muted">No matching channels.</p>}
+        <ul className="switch-results" aria-label="Matching channels">
+          {switchResults.map(({ id }) => <li key={id}>
+            <button type="button" onClick={() => switchTo(id)}>#{id}</button>
+          </li>)}
+        </ul>
+        <button type="button" onClick={() => switcher.current?.close()}>Cancel</button>
+      </dialog>
       <section className="sidebar" aria-labelledby="pods-heading">
         <h2 className="visually-hidden" id="pods-heading">Pods</h2>
         <header className="sidebar-header">
@@ -101,29 +146,41 @@ export default function PodWorkspace({ endpoint, settings, initial, sessionId, i
           </nav>
           <nav className="channels" aria-label="Channels">
             <h3>Channels</h3>
+            <button type="button" aria-keyshortcuts="Meta+K Control+K" onClick={showSwitcher}>Switch channel</button>
+            <input type="search" aria-label="Filter channels" placeholder="Filter channels" spellCheck={false} value={filter}
+              onChange={(event) => setFilter(event.currentTarget.value)} />
             <p className="network" title={`${hostname}:${port || "443"}`}>{hostname}:{port || "443"}</p>
             {!issue && listing?.pods.length === 0 && <p className="muted">This agent has no accessible pods.</p>}
-            {Array.from(groups, ([parent, pods]) => (
-              <ul className="channel-group" key={parent} role="list" aria-label={parent}>
-                {pods[0]?.id !== parent && <li className="group-label">#{parent}</li>}
-                {pods.map((pod) => {
-                  const lane = pod.id !== parent;
-                  const isUnread = unread.has(pod.id);
-                  const description = [isUnread && "Unread messages", `#${pod.id}`, pod.role, pod.purpose]
-                    .filter(Boolean).join(" · ");
-                  return (
-                    <li key={pod.id}>
-                      <button type="button" aria-pressed={selected === pod.id}
-                        aria-describedby={isUnread ? "unread-description" : undefined}
-                        className={lane ? "lane" : "parent-pod"}
-                        title={description}
-                        onClick={() => openChannel(pod.id)}><span className="channel-name">#{pod.id}</span>
-                        {isUnread && <span className="unread" aria-hidden="true">●</span>}</button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ))}
+            {Array.from(groups, ([parent, pods]) => {
+              const filtered = pods.filter(({ id }) => matches(id, filter));
+              if (!filtered.length) return null;
+              const unreadCount = pods.filter(({ id }) => unread.has(id)).length;
+              const pending = pendingCounts.get(parent);
+              return <details key={parent} className="project-group" open>
+                <summary><span>{parent}</span>
+                  <small>{unreadCount} unread{pending !== undefined && ` · ${pending} pending`}</small>
+                </summary>
+                <ul className="channel-group" role="list" aria-label={parent}>
+                  {filtered.map((pod) => {
+                    const lane = pod.id !== parent;
+                    const isUnread = unread.has(pod.id);
+                    const description = [isUnread && "Unread messages", `#${pod.id}`, pod.role, pod.purpose]
+                      .filter(Boolean).join(" · ");
+                    return (
+                      <li key={pod.id}>
+                        <button type="button" aria-label={`#${pod.id}`} aria-pressed={selected === pod.id}
+                          aria-describedby={isUnread ? "unread-description" : undefined}
+                          className={lane ? "lane" : "parent-pod"}
+                          title={description}
+                          onClick={() => openChannel(pod.id)}>
+                          <span className="channel-name">#{lane ? pod.id.slice(parent.length + 1) : pod.id}</span>
+                          {isUnread && <span className="unread" aria-hidden="true">●</span>}</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>;
+            })}
             <span id="unread-description" hidden>Unread messages</span>
           </nav>
           <footer className="sidebar-footer">
@@ -312,11 +369,15 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
       setFeedback({ kind: "notice", text: action.kind === "request" ? "Join request submitted. See Requests for its status." : "Request updated." });
     },
   });
+  const projectJoin = useProjectJoin({
+    listing, enabled: view === "thread", ready: fresh && listing !== null, sessionId,
+    requestIds, refresh: refreshRequests, connectionLost: onConnectionLost,
+  });
   if (pod && !details) return null;
 
   const roster = details?.roster;
   const owner = roster?.owner === actor || Boolean(roster?.delegated_owners.includes(actor));
-  const locked = !fresh || writes.busy || writes.retry !== null || joins.busy || joins.retry !== null;
+  const locked = !fresh || writes.busy || writes.retry !== null || joins.busy || joins.retry !== null || projectJoin.locked;
   const nicks = roster ? [
     { agent: roster.owner, marker: "~", role: "Parent owner" },
     ...roster.delegated_owners.map((agent) => ({ agent, marker: "@", role: "Delegated owner" })),
@@ -373,6 +434,11 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
       } else {
         void joins.request(input.pod);
       }
+      return;
+    }
+    if (input.kind === "joinProject") {
+      setBody("");
+      void projectJoin.preview(input.parent);
       return;
     }
     if (!pod) return refuse("Select a channel or enter /join #POD.");
@@ -498,6 +564,7 @@ function SelectedPod({ pod, sessionId, actor, view, showRoster, purpose, details
           {feedback && <p className={feedback.kind === "error" ? "error" : "command-feedback"}
             role={feedback.kind === "error" ? "alert" : "status"}>{feedback.text}</p>}
           <JoinWriteFeedback ready={fresh} writes={joins} />
+          {projectJoin.controls}
         </section>
         {details && <section className="roster" id="roster" aria-labelledby="roster-heading" hidden={!showRoster}>
           <h2 id="roster-heading"><span className="visually-hidden">Roster</span><span aria-hidden="true">Nicks</span></h2>

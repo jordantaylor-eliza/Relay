@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     time::Duration,
 };
 
@@ -61,6 +61,8 @@ struct JoinPage {
     next: Option<String>,
 }
 
+pub type ProjectCounts = BTreeMap<Identifier, usize>;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JoinWrite {
@@ -78,7 +80,154 @@ pub enum JoinAction {
     Deny { reason: Option<String> },
 }
 
+#[derive(Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct JoinSelection {
+    pub pod: PodId,
+    pub id: Uuid,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectApproval {
+    pub parent: PodId,
+    pub requests: Vec<JoinSelection>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectJoin {
+    pub parent: PodId,
+    pub request: JoinSelection,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct ApprovalResult {
+    pub pod: PodId,
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub outcome: ApprovalOutcome,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ApprovalOutcome {
+    Approved {
+        #[serde(skip_serializing)]
+        request: JoinRequest,
+    },
+    Stale,
+    Conflict,
+    Unauthorized,
+    Failed,
+}
+
 impl RelayClient {
+    pub async fn owner_pending_counts(&self) -> Result<ProjectCounts, ConnectionError> {
+        #[derive(Deserialize)]
+        struct OwnerPending {
+            project_counts: ProjectCounts,
+        }
+        let page: OwnerPending = self
+            .call_tool("pod_join_list", json!({"view": "owner_pending"}))
+            .await?;
+        Ok(page.project_counts)
+    }
+
+    pub async fn approve_project(
+        &self,
+        actor: &Identifier,
+        input: ProjectApproval,
+    ) -> Result<Vec<ApprovalResult>, ConnectionError> {
+        let mut seen = BTreeSet::new();
+        if !input.parent.is_parent()
+            || !(1..=100).contains(&input.requests.len())
+            || input.requests.iter().any(|item| {
+                item.id.is_nil()
+                    || !(item.pod == input.parent || item.pod.is_child_of(&input.parent))
+                    || !seen.insert(item)
+            })
+        {
+            return Err(ConnectionError::InvalidWrite);
+        }
+        let results: Vec<ApprovalResult> = self
+            .call_tool("pod_join_approve_project", json!(input))
+            .await?;
+        if results.len() != input.requests.len() {
+            return Err(ConnectionError::Protocol);
+        }
+        for (result, reviewed) in results.iter().zip(&input.requests) {
+            if result.pod != reviewed.pod || result.id != reviewed.id {
+                return Err(ConnectionError::Protocol);
+            }
+            if let ApprovalOutcome::Approved { request } = &result.outcome
+                && (request.pod != result.pod
+                    || request.id != result.id
+                    || !matches!(
+                        &request.state, JoinState::Approved { actor: approver, role: JoinRole::Worker, .. } if approver == actor
+                    ))
+            {
+                return Err(ConnectionError::Protocol);
+            }
+        }
+        Ok(results)
+    }
+
+    pub async fn project_join_targets(
+        &self,
+        parent: &PodId,
+    ) -> Result<Vec<PodId>, ConnectionError> {
+        if !parent.is_parent() {
+            return Err(ConnectionError::InvalidWrite);
+        }
+        #[derive(Deserialize)]
+        struct ProjectRoster {
+            id: PodId,
+            subpods: Vec<PodId>,
+        }
+        let roster: ProjectRoster = self.call_tool("pod_show", json!({"pod": parent})).await?;
+        if &roster.id != parent
+            || roster.subpods.iter().any(|id| !id.is_child_of(parent))
+            || roster.subpods.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(ConnectionError::Protocol);
+        }
+        Ok(roster.subpods)
+    }
+
+    pub async fn request_project_join(
+        &self,
+        actor: &Identifier,
+        input: ProjectJoin,
+    ) -> Result<(), ConnectionError> {
+        let ProjectJoin {
+            parent,
+            request: JoinSelection { pod, id },
+        } = input;
+        if id.is_nil() || !pod.is_child_of(&parent) {
+            return Err(ConnectionError::InvalidWrite);
+        }
+        let children = self
+            .project_join_targets(&parent)
+            .await
+            .map_err(|error| match error {
+                ConnectionError::AccessDenied => ConnectionError::ProjectAccessDenied,
+                other => other,
+            })?;
+        if !children.contains(&pod) {
+            return Err(ConnectionError::ProjectChildUnavailable);
+        }
+        self.write_join_request(
+            actor,
+            JoinWrite {
+                pod,
+                id,
+                action: JoinAction::Request {},
+            },
+        )
+        .await
+    }
+
     pub async fn list_join_requests(
         &self,
         actor: &Identifier,

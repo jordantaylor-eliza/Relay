@@ -164,8 +164,7 @@ button:enabled:hover { background: var(--raised); }
   box-shadow: inset 2px 0 var(--control-line);
 }
 
-.sidebar-content :is(.parent-pod, .group-label) { font-weight: 600; }
-.group-label { color: var(--muted); padding: 0.35rem 0.65rem; overflow-wrap: anywhere; }
+.sidebar-content .parent-pod { font-weight: 600; }
 .sidebar-content .channel-group button { display: flex; align-items: center; gap: 0.35rem; }
 .channel-group .lane { padding-inline-start: 1.05rem; }
 .channel-name, .nick { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -281,3 +280,22 @@ button:enabled:hover { background: var(--raised); }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.project-group { margin-block-start: 0.55rem; }
+.project-group summary { padding: 0.4rem 0.55rem; cursor: pointer; overflow-wrap: anywhere; }
+.project-group summary span { font-weight: 600; }
+.project-group summary small { display: block; padding-inline-start: 1.25rem; color: var(--muted); }
+.project-group .channel-group { margin: 0; }
+.channels input { margin-block: 0.25rem; }
+.channel-switcher {
+  width: min(31rem, 90vw);
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+.channel-switcher::backdrop { background: rgb(0 0 0 / 55%); }
+.switch-results { list-style: none; margin: 0.65rem 0; padding: 0; max-height: 45vh; overflow: auto; }
+.switch-results button { width: 100%; text-align: start; overflow-wrap: anywhere; }
+.project-review { padding: 0.7rem; border: 1px solid var(--line); border-radius: 5px; overflow: auto; }
