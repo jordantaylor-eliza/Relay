@@ -101,6 +101,16 @@ same endpoint and credential boundary as 33, so project and network
 work can proceed independently. Add invites in 37 after both clients
 support token-based onboarding.
 
+### Review follow-ups
+
+| # | Ticket | Phase | Blocked by | Status |
+| --- | --- | --- | --- | --- |
+| 38 | [Keep the MCP bridge running after transient POST failures](38-mcp-bridge-recovery.md) | Follow-up | 36 | ready-for-agent |
+| 39 | [Reduce storage work on project reads and pod discovery](39-project-read-cost.md) | Follow-up | 30 | ready-for-agent |
+| 40 | [Warn about retired desktop development CA trust](40-retired-dev-ca.md) | Follow-up | 34 | ready-for-agent |
+
+Ticket 21 tracks the live preview installer smoke for ticket 34.
+
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)
 11 → 14 → 15 → 16 → 17 → 18
@@ -115,6 +125,9 @@ support token-based onboarding.
 26 + 34 → 36
 28 + 34 + 36 → 35
 35 + 36 → 37
+36 → 38
+30 → 39
+34 → 40
 ```
 
 Ticket 01 is the first implementation PR. The [archived P2P pods board](../docs/archive/p2p-pods/tickets/README.md) retains the previous tickets.

@@ -119,6 +119,17 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 | 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | done |
 | 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | ready |
 
+### Review follow-ups
+
+| # | Ticket | Status |
+| --- | --- | --- |
+| 38 | [Keep the MCP bridge running after transient POST failures](tickets/38-mcp-bridge-recovery.md) | ready |
+| 39 | [Reduce storage work on project reads and pod discovery](tickets/39-project-read-cost.md) | ready |
+| 40 | [Warn about retired desktop development CA trust](tickets/40-retired-dev-ca.md) | ready |
+
+The live preview installer smoke is pending a preview with the current asset
+names. [Preview release checklist](tickets/21-automatic-macos-previews.md#acceptance)
+
 ## Install on macOS
 
 For a macOS 14 or newer preview, use a GitHub token with read access to this
