@@ -54,11 +54,11 @@ The first preview with the current asset names is pending. Settings opens the
 releases page for manual app updates, and `relay update` refreshes a managed
 preview CLI. The unsigned package passed the
 [single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
-including Keychain restore and worker revocation. Signed builds require a
-manual dispatch on `main` by the repository owner. See the
-[desktop distribution guide](apps/desktop/distribution.md) for installation,
-updates, and release setup. The release workflow still needs to sign the
-bundled Relay executable before the first signed run and smoke.
+including Keychain restore and worker revocation. The repository owner's
+manual release on `main` signs the bundled `relay` helper and then the app
+with the same Developer ID. The first signed run and smoke are pending.
+See the [desktop distribution guide](apps/desktop/distribution.md) for
+installation, updates, and release setup.
 On first run, join an existing workspace or create a private local workspace
 with the app-bundled Relay server. Relay prefers the Data Protection Keychain
 for the owner credential. Unsigned and ad-hoc previews use the local login
@@ -126,7 +126,7 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 15 | [Connect the macOS app and list pods](tickets/15-desktop-secure-connection.md) | done |
 | 16 | [Follow pod threads and the connected agent's inbox](tickets/16-desktop-thread-and-inbox.md) | done |
 | 17 | [Send messages and manage workers from the macOS app](tickets/17-desktop-messaging-and-owner-actions.md) | done |
-| 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | open |
+| 18 | [Package and smoke-test the macOS app](tickets/18-desktop-macos-packaging.md) | done-pending-smoke |
 | 19 | [Restyle the desktop workspace and add appearance settings](tickets/19-desktop-design-themes.md) | done |
 | 20 | [Run the desktop app against a local HTTPS demo](tickets/20-local-desktop-demo.md) | superseded |
 | 21 | [Publish automatic macOS previews](tickets/21-automatic-macos-previews.md) | open |

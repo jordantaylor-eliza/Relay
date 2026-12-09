@@ -85,8 +85,10 @@ jobs:
           fi
 
           app=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Relay.app
-          codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$app"
-          codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$app"
+          bash scripts/sign-desktop-app.sh "$app" "$identity" "$keychain"
+          codesign --verify --strict --deep --all-architectures \
+            -R="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" \
+            "$app/Contents/MacOS/relay" "$app"
           mkdir -m 755 "$work/image"
           ditto "$app" "$work/image/Relay.app"
           ln -s /Applications "$work/image/Applications"
@@ -124,12 +126,13 @@ jobs:
           hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
           app="$mount/Relay.app"
-          binary="$app/Contents/MacOS/relay-desktop"
-          archs=$(lipo -archs "$binary")
-          echo "$archs"
-          [[ "$archs" == "x86_64 arm64" || "$archs" == "arm64 x86_64" ]]
-          codesign --verify --deep --strict --all-architectures "$app"
-          codesign --display --verbose=4 "$app" 2>&1 | grep 'flags=.*(runtime)' >/dev/null
+          for binary in "$app/Contents/MacOS/relay-desktop" "$app/Contents/MacOS/relay"; do
+            archs=$(lipo -archs "$binary")
+            echo "$(basename "$binary"): $archs"
+            [[ "$archs" == "x86_64 arm64" || "$archs" == "arm64 x86_64" ]]
+            codesign --display --verbose=4 "$binary" 2>&1 | grep 'flags=.*(runtime)' >/dev/null
+          done
+          codesign --verify --strict --deep --all-architectures "$app"
           spctl --assess --type execute --verbose=2 "$app"
       - name: Upload verified macOS DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

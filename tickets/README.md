@@ -61,7 +61,7 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 15 | [Connect the macOS app and list pods](15-desktop-secure-connection.md) | Desktop | 14 | done |
 | 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | done |
 | 17 | [Send messages and manage workers from the macOS app](17-desktop-messaging-and-owner-actions.md) | Desktop | 16 | done |
-| 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | open |
+| 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | done-pending-smoke |
 | 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | done |
 | 20 | [Run the desktop app against a local HTTPS demo](20-local-desktop-demo.md) | Desktop | 17 | superseded |
 | 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) | Follow-up | 18 | open |
