@@ -429,6 +429,7 @@ fn http_initializes_lists_tools_sends_and_claims() {
             "pod_grant",
             "pod_inboxes",
             "pod_join_approve",
+            "pod_join_approve_project",
             "pod_join_deny",
             "pod_join_list",
             "pod_join_request",
@@ -928,4 +929,99 @@ fn pod_join_https_rejects_spoofing_and_redacts_errors() {
         server.stderr.try_recv(),
         Err(mpsc::TryRecvError::Empty)
     ));
+}
+
+// Ticket 31 AC 1, functional
+#[test]
+fn project_owner_queue_cli_and_mcp_use_authenticated_owner() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for pod in ["work", "work/child", "other"] {
+        output(&mut at(root), &["--agent", "alice", "pod", "create", pod]);
+    }
+    output(
+        &mut at(root),
+        &[
+            "--agent",
+            "bob",
+            "--pod",
+            "work/child",
+            "pod",
+            "join",
+            "request",
+            "--id",
+            ID,
+        ],
+    );
+    output(
+        &mut at(root),
+        &[
+            "--agent",
+            "alice",
+            "--pod",
+            "work/child",
+            "pod",
+            "join",
+            "approve",
+            ID,
+            "--role",
+            "subpod_owner",
+        ],
+    );
+    for pod in ["work", "work/child", "other"] {
+        output(
+            &mut at(root),
+            &[
+                "--agent",
+                "guest",
+                "--pod",
+                pod,
+                "pod",
+                "join",
+                "request",
+                "--id",
+                super::SECOND_ID,
+            ],
+        );
+    }
+
+    let creds = tempdir().unwrap();
+    let server = Server::start(root, &mapping(creds.path()), &[]);
+    let client = client();
+    let queue = |token, args| call(&client, &server.url, token, "pod_join_list", args);
+    let args = json!({"view": "owner_pending", "scope": "work/*"});
+    let list = &[
+        "pod",
+        "join",
+        "list",
+        "--owner-pending",
+        "--scope",
+        "work/*",
+    ];
+    fails(&mut at(root), list, 2, "pin an identity");
+    for (actor, token, count) in [("alice", ALICE, 2), ("bob", BOB, 1)] {
+        let cli = output(at(root).args(["--agent", actor]), list);
+        assert_eq!(tool_output(queue(token, args.clone())), cli);
+        assert_eq!(cli["project_counts"], json!({"work": count}));
+        let requests = cli["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), count);
+        assert_eq!(requests.last().unwrap()["pod"], "work/child");
+        assert_eq!(requests.last().unwrap()["requester"], "guest");
+    }
+    for invalid in [
+        json!({"view":"owner_pending","scope":"work/*","actor":"alice"}),
+        json!({"view":"owner_pending","pod":"work"}),
+        json!({"scope":"work/*"}),
+        json!({"view":"owner_pending","scope":"work/child/*"}),
+        json!({"view":null}),
+    ] {
+        assert_eq!(queue(BOB, invalid)["isError"], true);
+    }
+    assert_eq!(
+        tool_output(queue(
+            BOB,
+            json!({"view": "owner_pending", "scope": "other/*"})
+        )),
+        json!({"requests": [], "project_counts": {}, "next": null})
+    );
 }

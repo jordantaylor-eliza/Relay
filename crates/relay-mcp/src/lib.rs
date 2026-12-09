@@ -7,7 +7,9 @@ pub use http::HttpServer;
 
 use std::sync::Arc;
 
-use relay_core::{Error as CoreError, OutgoingMessage, PodJoinDecision, Relay, WorkerState};
+use relay_core::{
+    Error as CoreError, OutgoingMessage, PodJoinDecision, PodJoinSelection, Relay, WorkerState,
+};
 use relay_schema::{ClaimResult, Identifier, Lease};
 use relay_storage::LocalDirStorage;
 use rmcp::{
@@ -25,8 +27,8 @@ use uuid::Uuid;
 
 use input::{
     ClaimInput, HandoffInput, InboxInput, PodAgentInput, PodInboxesInput, PodInput,
-    PodJoinApproveInput, PodJoinDenyInput, PodJoinInput, PodJoinListInput, PodListInput,
-    ReplyInput, SendInput, SteerInput, ThreadInput,
+    PodJoinApproveInput, PodJoinApproveProjectInput, PodJoinDenyInput, PodJoinInput,
+    PodJoinListInput, PodListInput, ReplyInput, SendInput, SteerInput, ThreadInput,
 };
 
 /// A Relay MCP server with an optional pinned identity.
@@ -367,16 +369,40 @@ impl RelayMcp {
     }
 
     #[tool(
-        description = "List your own requests across pods, or audit the selected pod as its owner. Returns up to 100 records.",
+        description = "List your own requests, audit an owned pod, or use owner_pending to get pending requests and counts for owned scopes. Returns up to 100 records.",
         input_schema = schema_for_input::<PodJoinListInput>().expect("pod_join_list has an object schema")
     )]
     async fn pod_join_list(&self, args: JsonObject) -> CallToolResult {
         self.run(args, |relay, input: PodJoinListInput, pin| {
-            Ok(relay.list_pod_joins(
-                input.pod.as_ref(),
-                pin.ok_or(CoreError::PodPinRequired)?,
-                input.cursor.as_ref(),
-            )?)
+            let actor = pin.ok_or(CoreError::PodPinRequired)?;
+            let cursor = input.cursor.as_ref();
+            match (input.view, input.pod.as_ref(), input.scope.as_ref()) {
+                (Some(_), None, scope) => Ok(relay.list_owner_pending_joins(actor, scope, cursor)?),
+                (None, pod, None) => Ok(relay.list_pod_joins(pod, actor, cursor)?),
+                _ => Err(ToolError(
+                    "use scope only with owner_pending and omit pod for that view".into(),
+                )),
+            }
+        })
+        .await
+    }
+
+    #[tool(
+        description = "As parent owner, approve the exact reviewed requests in one project as workers.",
+        input_schema = schema_for_input::<PodJoinApproveProjectInput>().expect("pod_join_approve_project has an object schema")
+    )]
+    async fn pod_join_approve_project(&self, args: JsonObject) -> CallToolResult {
+        self.run(args, |relay, input: PodJoinApproveProjectInput, pin| {
+            let actor = pin.ok_or(CoreError::PodPinRequired)?;
+            let requests: Vec<_> = input
+                .requests
+                .into_iter()
+                .map(|item| PodJoinSelection {
+                    pod: item.pod,
+                    id: item.id,
+                })
+                .collect();
+            Ok(relay.approve_project_joins(&input.parent, actor, &requests)?)
         })
         .await
     }

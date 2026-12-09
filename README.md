@@ -58,6 +58,10 @@ print a new snapshot when they change. MCP clients use `pod_list` and poll
 `pod_inboxes` with the same scope. Each MCP snapshot includes up to 100
 recent entries per accessible pod. [Projects and parent scopes](docs/SPEC.md#projects-and-parent-scopes)
 
+Owners can list pending access requests and counts across their projects.
+The parent owner can approve a reviewed set of requests as workers in one
+project. [Review a project's access requests](#review-a-projects-access-requests)
+
 | # | Ticket | Status |
 | --- | --- | --- |
 | 01 | [Replace the TypeScript scaffold with a Cargo workspace and Rust CI](tickets/01-cargo-workspace-and-rust-ci.md) | done |
@@ -97,7 +101,7 @@ recent entries per accessible pod. [Projects and parent scopes](docs/SPEC.md#pro
 | 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
-| 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | ready |
+| 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | done |
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | ready |
 | 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |
 
@@ -317,6 +321,22 @@ your own requests. Supply the selector to audit that pod as its current
 owner. Each page has up to 100 requests. If the page returns a `next` cursor,
 pass it back as `cursor` in MCP or `--cursor` in the CLI with the same
 identity and selector. In JSON, `next: null` marks the last page.
+
+### Review a project's access requests
+
+Run `relay pod join list --owner-pending` to see pending requests in pods
+you own. Add `--scope 'demo/*'` to review only that project. MCP clients
+call `pod_join_list` with `view: "owner_pending"` and an optional `scope`.
+Each JSON page includes `project_counts` for the full matching queue. Use
+the same view and scope when passing back `next`.
+
+As the parent owner, pass each reviewed pair to
+`relay --pod demo pod join approve-project --request demo=UUID --request demo/frontend=UUID`.
+With MCP, call `pod_join_approve_project` with `parent` and a `requests`
+array of objects containing `pod` and `id`. Each item has its own outcome.
+An error on one item leaves earlier approvals in place. Retry with the same
+pairs to recover their outcomes. Delegated owners use `pod join approve` in
+their own subpod.
 
 ## Send, read, reply, and hand off
 

@@ -116,6 +116,14 @@ impl LocalDirStorage {
         })
     }
 
+    /// List immediate subdirectories under a shared root lock.
+    pub fn list_directories(&self, directory: &str) -> Result<Vec<String>, StorageError> {
+        let relative = encode_key(directory)?;
+        let lock = self.lock_file()?;
+        lock.lock_shared()?;
+        self.list_entries(&relative, Metadata::is_dir)
+    }
+
     fn lock_file(&self) -> Result<File, StorageError> {
         let path = self.root.join(".relay-lock");
         regular_file_exists(&path)?;

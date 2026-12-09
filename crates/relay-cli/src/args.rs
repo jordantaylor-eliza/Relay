@@ -3,7 +3,7 @@ use std::{ffi::OsString, net::IpAddr, num::NonZeroU64, path::PathBuf, str::FromS
 use clap::{Args, Parser, Subcommand, value_parser};
 use relay_core::{
     DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES, PodId, PodJoinCursor, PodJoinDenialReason,
-    PodJoinRole, PodPurpose, ProjectScope,
+    PodJoinRole, PodJoinSelection, PodPurpose, ProjectScope,
 };
 use relay_schema::{Identifier, ValidationError};
 use uuid::Uuid;
@@ -187,6 +187,12 @@ pub(crate) enum PodJoinAction {
         #[arg(long, value_name = "worker|subpod_owner")]
         role: Option<PodJoinRole>,
     },
+    /// Approve reviewed requests as workers in the selected project. Parent owner only.
+    ApproveProject {
+        /// Reviewed pod and request UUID. Repeat for each approval.
+        #[arg(long = "request", required = true, value_name = "POD=UUID")]
+        requests: Vec<PodJoinSelection>,
+    },
     /// Deny a request in the selected pod. Owners only.
     Deny {
         id: Uuid,
@@ -194,11 +200,17 @@ pub(crate) enum PodJoinAction {
         #[arg(long, value_name = "TEXT")]
         reason: Option<PodJoinDenialReason>,
     },
-    /// List your requests, or audit the selected pod as its owner.
+    /// List your requests, a pod's audit, or pending requests you can review.
     List {
         /// Continue from the previous page's next cursor.
         #[arg(long)]
         cursor: Option<PodJoinCursor>,
+        /// List pending requests in all pods you currently own.
+        #[arg(long)]
+        owner_pending: bool,
+        /// Limit the owner queue to one project.
+        #[arg(long, requires = "owner_pending", value_name = "PARENT/*")]
+        scope: Option<ProjectScope>,
     },
 }
 

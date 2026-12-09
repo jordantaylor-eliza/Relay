@@ -230,10 +230,31 @@ fn manage_pod(config: &Config, pod: Option<&PodId>, action: PodAction) -> Result
                 PodJoinAction::Approve { id, role } => {
                     relay.decide_pod_join(selected()?, actor, id, PodJoinDecision::Approve(role))?
                 }
+                PodJoinAction::ApproveProject { requests } => {
+                    return Ok(Output::ProjectJoinResults(relay.approve_project_joins(
+                        selected()?,
+                        actor,
+                        &requests,
+                    )?));
+                }
                 PodJoinAction::Deny { id, reason } => {
                     relay.decide_pod_join(selected()?, actor, id, PodJoinDecision::Deny(reason))?
                 }
-                PodJoinAction::List { cursor } => {
+                PodJoinAction::List {
+                    cursor,
+                    owner_pending: true,
+                    scope,
+                } => {
+                    if pod.is_some() {
+                        return Err(Failure::usage("use --scope with --owner-pending"));
+                    }
+                    return Ok(Output::PodJoins(relay.list_owner_pending_joins(
+                        actor,
+                        scope.as_ref(),
+                        cursor.as_ref(),
+                    )?));
+                }
+                PodJoinAction::List { cursor, .. } => {
                     return Ok(Output::PodJoins(relay.list_pod_joins(
                         pod,
                         actor,
@@ -540,6 +561,7 @@ impl From<CoreError> for Failure {
             CoreError::Validation(_)
             | CoreError::InvalidLeaseTtl
             | CoreError::PodJoinInvalidId
+            | CoreError::InvalidProjectApprovalSelection
             | CoreError::PodJoinInvalidCursor => Self::usage(error.to_string()),
             CoreError::PodPinRequired => Self::usage("pin an identity with --agent or RELAY_AGENT"),
             CoreError::PodRequired => Self::usage("this operation requires --pod"),
