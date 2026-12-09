@@ -60,11 +60,10 @@ can restart the app and select **Resume setup** after an interruption or
 **Reconnect** when the workspace is ready.
 
 Relay first probes the Data Protection Keychain for a non-synchronizing,
-device-only owner credential. To enable this store in a signed build, sign the
-app for the Relay bundle identifier and embed a provisioning profile that
-authorizes its `com.apple.application-identifier` in
-`Contents/embedded.provisionprofile`. Sign `Contents/MacOS/relay` before the app.
-Keep the same signing team for later builds to preserve protected Keychain access.
+device-only owner credential. The signed release enables this store with the
+app's Keychain Sharing entitlements and `Contents/embedded.provisionprofile`.
+Keep the same signing team for later builds to preserve protected Keychain
+access. [Signed release setup](#enable-signed-releases)
 [Apple provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
 
 Unsigned or ad-hoc builds can create the credential in the login Keychain
@@ -105,6 +104,14 @@ confirm the generic password with service
 Leave **Show password** off. Quit and reopen the same app, reconnect, and
 confirm the same pod opens. Rotate the certificate in Settings, remove the
 workspace, and confirm the Keychain entry disappears.
+
+### Packaged signed Keychain smoke
+
+From the signed DMG, install Relay and create a disposable local workspace.
+Confirm that its owner can reconnect after restarting the app. On a test
+account with a local workspace created by the unsigned preview, upgrade to
+the signed app and choose **Reconnect** with a blank token. Confirm that the
+owner reconnects and the matching login Keychain item disappears.
 
 ## Run the desktop app locally
 
@@ -338,7 +345,7 @@ need GitHub Pro, Team, or Enterprise for deployment branch rules and
 environment secrets.
 [GitHub environment setup](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 
-Use **Add secret** under **Environment secrets** to add these six values.
+Use **Add secret** under **Environment secrets** to add these seven values.
 Store them only in `release`.
 
 | Secret | How to create it |
@@ -346,9 +353,25 @@ Store them only in `release`.
 | `APPLE_CERTIFICATE` | Create a **Developer ID Application** certificate using the Apple Developer account and a Mac that holds the matching private key. Import the certificate into Keychain Access, select the identity under **My Certificates**, and export the certificate and private key as a password-protected `.p12`. Store the Base64-encoded file by running `base64 -i DeveloperIDApplication.p12 \| gh secret set APPLE_CERTIFICATE --env release -R jordantaylor-eliza/Relay`. [Create a Developer ID certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) |
 | `APPLE_CERTIFICATE_PASSWORD` | Use the password chosen when exporting the `.p12`. |
 | `APPLE_TEAM_ID` | Copy the ten-character **Team ID** from **Membership details** in the Apple Developer account. [Find the Team ID](https://developer.apple.com/help/account/manage-your-team/locate-your-team-id/) |
+| `APPLE_PROVISIONING_PROFILE` | Base64-encode the **Developer ID** provisioning profile for `com.jordantaylor-eliza.relay`. Follow the steps below. |
 | `APPLE_API_KEY` | In App Store Connect **Users and Access → Integrations → App Store Connect API**, create a **Team Key** with the Developer role and copy its Key ID. [Apple team API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api) |
 | `APPLE_API_ISSUER` | Copy the Issuer ID above the App Store Connect team keys table. |
 | `APPLE_API_KEY_P8` | Download the team API key once and store the full `.p8` file contents, including the header and footer. To upload the file directly, run `gh secret set APPLE_API_KEY_P8 --env release -R jordantaylor-eliza/Relay < AuthKey_KEY_ID.p8`, substituting your downloaded filename. |
+
+1. In Apple Developer **Certificates, Identifiers & Profiles → Identifiers**,
+   register or select the explicit App ID `com.jordantaylor-eliza.relay` on the
+   same team as the signing certificate. Apple grants Keychain Access to every
+   App ID. The release workflow sets the Keychain Sharing group to
+   `TEAMID.com.jordantaylor-eliza.relay`. [Apple Keychain Sharing guidance](https://developer.apple.com/forums/thread/782084)
+2. In **Profiles**, choose **+**, then **Developer ID** under **Distribution**.
+   Select the Relay App ID and the Developer ID Application certificate you
+   exported for `APPLE_CERTIFICATE`. Generate and download the profile.
+3. From the download directory, upload the profile without printing it.
+   Substitute the downloaded filename for `Relay.provisionprofile`.
+
+   ```sh
+   base64 -i Relay.provisionprofile | gh secret set APPLE_PROVISIONING_PROFILE --env release -R jordantaylor-eliza/Relay
+   ```
 
 After the workflow reaches `main`, sign in as `jordantaylor-eliza` and choose
 **Actions → macOS release → Run workflow** with `main` selected. The workflow
@@ -362,9 +385,9 @@ gh workflow run macos-release.yml -R jordantaylor-eliza/Relay --ref main
 
 A successful run uploads `relay-macos-universal-signed` containing
 `Relay-macos-universal.dmg`, a signed, notarized, and stapled universal DMG.
-The job verifies the Apple Silicon and Intel slices, hardened runtime, code
-signatures, Gatekeeper assessments, and staple before upload. Download the
-artifact and run the packaged smoke before distributing it to the team. If
+The job verifies both slices, hardened runtime, code signatures, the match
+between app entitlements and the profile, Gatekeeper, and the staple. Download
+the artifact and run the packaged smoke before distributing it to the team. If
 Apple rejects the submission, inspect the notarization history and submission
 log with `xcrun notarytool history` and `xcrun notarytool log` using your team
 credentials. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)

@@ -17,18 +17,19 @@
 
 | Acceptance criterion | Layer | CI command and test |
 | --- | --- | --- |
-| Only the owner's dispatch or rerun on `main` can reach signing. Signing requires all six environment secrets. | — | Local `actionlint` and **Release scope review** verify manual dispatch, the `main` ref, pinned actions, read-only contents access, and a single job referencing `release`. **Owner gate matrix** runs **Require repository owner** with matching, mismatched, and missing identities. **Release secret preflight** runs **Require release secrets** with all six dummy values, each value missing in turn, and none of the values. Failure output lists only the missing secret names. |
-| The artifact has both architectures, release signing, notarization, and a valid staple. | — | macOS desktop **Universal DMG** runs `npm --prefix apps/desktop run tauri -- build --ci --target universal-apple-darwin --bundles dmg --no-sign -- --locked` and checks the mounted app's slices with `lipo -archs`. The local **Signing dry run** runs `bash scripts/sign-desktop-app.sh "$app" - /dev/null` on a disposable universal app and checks hardened runtime on both slices of each executable. It confirms deep verification rejects a missing helper. Owner-dispatched **Sign app and disk image** checks both Developer ID signatures with `codesign --verify --strict --deep --all-architectures` before **Notarize and staple the DMG**. **Verify macOS distribution** checks both executables for both slices and hardened runtime, checks the app with deep verification and `spctl --assess --type execute`, and checks the DMG with `spctl --assess --type open` and `xcrun stapler validate`. |
-| The packaged app connects, restores, and forgets credentials on macOS. | — | Manual [**Packaged macOS smoke**](../apps/desktop/distribution.md#packaged-macos-smoke), **Connect and restore** and **Forget**. Use an unsigned build while signing setup is pending and a signed DMG before distribution. |
+| Only the owner's dispatch or rerun on `main` can reach signing. Signing requires all seven environment secrets. | — | Local `actionlint` and **Release scope review** verify manual dispatch, the `main` ref, pinned actions, read-only contents access, and a single job referencing `release`. **Owner gate matrix** runs **Require repository owner** with matching, mismatched, and missing identities. **Release secret preflight** runs **Require release secrets** with all seven dummy values, each value missing in turn, and none of the values. Failure output lists only the missing secret names. |
+| The artifact has both architectures, release signing, Keychain Sharing entitlements, notarization, and a valid staple. | — | macOS desktop **Universal DMG** runs `npm --prefix apps/desktop run tauri -- build --ci --target universal-apple-darwin --bundles dmg --no-sign -- --locked` and checks the mounted app's slices with `lipo -archs`. The local **Signing dry run** signs a disposable universal app and helper with a temporary identity. It checks hardened runtime, app entitlements, a helper without entitlements, and the embedded profile's team, app ID, and Keychain access group. Owner-dispatched **Sign app and disk image** checks both Developer ID signatures with `codesign --verify --strict --deep --all-architectures` before **Notarize and staple the DMG**. **Verify macOS distribution** checks both slices, hardened runtime, deep signatures, app entitlements and profile, `spctl` on the app and DMG, and `xcrun stapler validate`. |
+| The packaged app connects, restores, and forgets credentials on macOS. | — | Manual [**Packaged macOS smoke**](../apps/desktop/distribution.md#packaged-macos-smoke), **Connect and restore** and **Forget**. Before distribution, also run [**Packaged signed Keychain smoke**](../apps/desktop/distribution.md#packaged-signed-keychain-smoke) for Create, reconnect, and migration from the preview. |
 | The packaged app supports the planned member and owner workflows and reflects revocation. | — | Manual [**Packaged macOS smoke**](../apps/desktop/distribution.md#packaged-macos-smoke), **Worker reads and writes**, **Owner reads and writes**, and **Worker loses access**. Seed the pod and subpod with the CLI. Confirm Tasks is absent, and use the original worker token after revocation. |
 
 ### Local signing dry run
 
 On macOS 26.6, `actionlint`, the Release scope review, all nine Owner gate
-matrix cases, and all eight Release secret preflight cases passed. A disposable
-universal app and its helper passed strict deep verification with ad-hoc
-signatures and hardened runtime. Removing the helper failed both verification
-and signing. Gatekeeper rejected the ad-hoc fixture as expected.
+matrix cases, and all nine Release secret preflight cases passed. The universal
+app and its helper passed strict deep verification and hardened runtime checks
+with ad-hoc and throwaway signatures. Only the app had Keychain entitlements.
+The profile checks rejected a wrong team, app ID, and Keychain group. The
+throwaway identity and keychain were deleted after the run.
 
 ### Unsigned packaged smoke result
 
@@ -49,6 +50,9 @@ also built and verified both slices of its unsigned artifact.
 | Owner reads and writes | Pass. The owner saw both worker entries, posted a steer, granted a test observer, and confirmed the worker's lane revocation. The roster showed the observer as active and the worker as revoked. |
 | Worker loses access | Pass. The original worker token still opened the parent. After **Refresh**, the lane and its thread, inbox, and write controls were absent. |
 
-The owner configures the six release secrets and dispatches the workflow from
-`main` once Actions can run. Verify both slices, Gatekeeper acceptance, and
-the notarization staple, then run **Packaged macOS smoke** on the signed DMG.
+The owner configures seven release secrets, including the Base64
+`APPLE_PROVISIONING_PROFILE`. Generate it in the Apple Developer portal as a
+Developer ID profile for the explicit App ID `com.jordantaylor-eliza.relay`
+and the release signing certificate. The app claims its own Keychain Sharing
+group. Dispatch from `main` once Actions can run, then run **Packaged macOS
+smoke** on the signed DMG. [Release setup](../apps/desktop/distribution.md#enable-signed-releases)

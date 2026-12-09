@@ -56,7 +56,8 @@ preview CLI. The unsigned package passed the
 [single-Mac HTTPS smoke](tickets/18-desktop-macos-packaging.md#unsigned-packaged-smoke-result),
 including Keychain restore and worker revocation. The repository owner's
 manual release on `main` signs the bundled `relay` helper and then the app
-with the same Developer ID. The first signed run and smoke are pending.
+with the same Developer ID and provisions the app's Data Protection Keychain
+access. The first signed run and smoke are pending.
 See the [desktop distribution guide](apps/desktop/distribution.md) for
 installation, updates, and release setup.
 On first run, join an existing workspace or create a private local workspace

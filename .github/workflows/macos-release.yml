@@ -34,12 +34,13 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
           missing=()
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8; do
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_PROVISIONING_PROFILE APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8; do
             if [[ -z "${!name}" ]]; then
               missing+=("$name")
             fi
@@ -65,6 +66,7 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
         run: |
           umask 077
           work=$(mktemp -d)
@@ -85,7 +87,10 @@ jobs:
           fi
 
           app=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Relay.app
-          bash scripts/sign-desktop-app.sh "$app" "$identity" "$keychain"
+          printf '%s' "$APPLE_PROVISIONING_PROFILE" | base64 -D > "$work/Relay.provisionprofile"
+          install -m 644 "$work/Relay.provisionprofile" "$app/Contents/embedded.provisionprofile"
+          sed "s/@TEAM_ID@/$APPLE_TEAM_ID/g" apps/desktop/src-tauri/Entitlements.plist > "$work/entitlements.plist"
+          bash scripts/sign-desktop-app.sh "$app" "$identity" "$keychain" "$work/entitlements.plist"
           codesign --verify --strict --deep --all-architectures \
             -R="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" \
             "$app/Contents/MacOS/relay" "$app"
@@ -117,22 +122,47 @@ jobs:
           fi
           xcrun stapler staple "$dmg"
       - name: Verify macOS distribution
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           dmg="$RUNNER_TEMP/Relay-macos-universal.dmg"
           xcrun stapler validate "$dmg"
           codesign --verify --strict "$dmg"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
           mount=$(mktemp -d)
+          profile=$(mktemp)
           hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          trap 'unlink "$profile"; hdiutil detach "$mount"; rmdir "$mount"' EXIT
           app="$mount/Relay.app"
           for binary in "$app/Contents/MacOS/relay-desktop" "$app/Contents/MacOS/relay"; do
             archs=$(lipo -archs "$binary")
             echo "$(basename "$binary"): $archs"
-            [[ "$archs" == "x86_64 arm64" || "$archs" == "arm64 x86_64" ]]
+            if [[ "$archs" != "x86_64 arm64" && "$archs" != "arm64 x86_64" ]]; then
+              exit 1
+            fi
             codesign --display --verbose=4 "$binary" 2>&1 | grep 'flags=.*(runtime)' >/dev/null
           done
           codesign --verify --strict --deep --all-architectures "$app"
+
+          app_id="$APPLE_TEAM_ID.com.jordantaylor-eliza.relay"
+          if ! codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - -- - |
+            jq -e --arg app_id "$app_id" --arg team "$APPLE_TEAM_ID" '
+              .["com.apple.application-identifier"] == $app_id and
+              .["com.apple.developer.team-identifier"] == $team and
+              .["keychain-access-groups"] == [$app_id]
+            ' >/dev/null; then
+            echo "::error::The signed app is missing its release Keychain entitlements."
+            exit 1
+          fi
+          if ! security cms -D -i "$app/Contents/embedded.provisionprofile" -o "$profile" 2>/dev/null ||
+             [[ "$(plutil -extract TeamIdentifier.0 raw -expect string -o - "$profile" 2>/dev/null)" != "$APPLE_TEAM_ID" ]] ||
+             [[ "$(plutil -extract 'Entitlements.com\.apple\.application-identifier' raw -expect string -o - "$profile" 2>/dev/null)" != "$app_id" ]] ||
+             ! plutil -extract Entitlements.keychain-access-groups json -expect array -o - "$profile" 2>/dev/null |
+               jq -e --arg app_id "$app_id" --arg team "$APPLE_TEAM_ID" 'any(.[]; . == $app_id or . == ($team + ".*"))' >/dev/null; then
+            echo "::error::The embedded profile must match the release team and app ID and authorize the app's Keychain group."
+            exit 1
+          fi
+
           spctl --assess --type execute --verbose=2 "$app"
       - name: Upload verified macOS DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
