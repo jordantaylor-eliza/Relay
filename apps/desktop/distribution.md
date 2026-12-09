@@ -61,8 +61,10 @@ its `com.apple.application-identifier` for the Data Protection Keychain.
 Sign the app for the Relay bundle identifier and include the profile in
 `Contents/embedded.provisionprofile`. Sign the bundled `Contents/MacOS/relay`
 binary before signing the app for distribution. Use the same signing team for later
-builds to preserve access to the device-only credential. The unsigned preview
-can join or reconnect to an existing Relay HTTPS host.
+builds to preserve access to the device-only credential. Unsigned and ad-hoc
+previews can join or reconnect to an existing Relay HTTPS host. Relay disables
+Create when it cannot write to the Data Protection Keychain. Use **Abandon setup**
+to remove an unfinished workspace.
 [Apple provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
 
 Use **Settings → Connect a local agent** for the endpoint, certificate pin,

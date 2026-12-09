@@ -59,7 +59,7 @@ export function errorMessage(error: unknown): string {
     case "invalidPin": return "Enter the 128-digit SHA-512 SPKI pin from the workspace owner.";
     case "ownerKeychain": return "Could not access the device-only credential in macOS Keychain. Local workspace creation requires an app signed for Keychain access.";
     case "workspace": return "Could not open the local workspace or start its Relay server.";
-    case "workspaceSignature": return "Creating a workspace requires a signed Relay app with its bundled server.";
+    case "workspaceSignature": return "Creating a workspace requires a signed Relay app with Data Protection Keychain access.";
     case "invalidWorkspace": return "Check the parent pod name, purpose, or agent ID.";
     case "workspaceExists": return "A workspace or saved connection already exists.";
     case "agentCredentialConflict": return "Use an unused agent ID and bearer.";

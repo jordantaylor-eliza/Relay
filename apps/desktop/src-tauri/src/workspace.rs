@@ -192,6 +192,29 @@ impl Workspace {
         endpoint(port)
     }
 
+    pub async fn create_and_start(
+        &mut self,
+        parent: ParentPod,
+        owner_token: impl FnOnce(&Endpoint) -> Result<Zeroizing<Vec<u8>>, ConnectionError>,
+        delete_owner: impl FnOnce(&Endpoint) -> Result<(), ConnectionError>,
+    ) -> Result<(RelayClient, PodList, AgentSetup), ConnectionError> {
+        self.lock()?;
+        if self.saved()?.is_some() {
+            return Err(ConnectionError::WorkspaceExists);
+        }
+        let endpoint = self.create(parent).await?;
+        let result = match owner_token(&endpoint) {
+            Ok(token) => self.start(&token, false).await,
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            let credential_cleanup = delete_owner(&endpoint);
+            self.remove().await?;
+            credential_cleanup?;
+        }
+        result
+    }
+
     pub fn needs_owner(&self) -> Result<bool, ConnectionError> {
         let manifest = self.manifest()?.ok_or(FAILED)?;
         match private_metadata(&self.directory().join(TOKENS), false) {
@@ -357,6 +380,7 @@ impl Workspace {
         if self.manifest()?.is_some() {
             fs::remove_dir_all(self.directory()).map_err(|_| FAILED)?;
         }
+        self.lock = None;
         Ok(())
     }
 

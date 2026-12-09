@@ -37,6 +37,41 @@ fn as_agent(setup: &AgentSetup, token: &str) -> RelayClient {
     .unwrap()
 }
 
+// Ticket 35 AC 2 and 5, integration
+pub async fn relay_https_failed_owner_save_allows_connect_and_remove() {
+    let (dir, mut workspace) = workspace();
+    let parent = ParentPod::new("project".into(), "First channel".into()).unwrap();
+    let mut removed = false;
+    let result = workspace
+        .create_and_start(
+            parent,
+            |_| {
+                assert!(dir.path().join("app/managed-workspace").exists());
+                Err(ConnectionError::OwnerKeychain)
+            },
+            |_| {
+                removed = true;
+                Ok(())
+            },
+        )
+        .await;
+    assert!(matches!(result, Err(ConnectionError::OwnerKeychain)));
+    assert!(workspace.saved().unwrap().is_none());
+    assert!(!dir.path().join("app/managed-workspace").exists());
+    assert!(removed);
+    workspace.remove().await.unwrap();
+    create(&mut workspace).await;
+    workspace.remove().await.unwrap();
+    assert!(workspace.saved().unwrap().is_none());
+
+    let remote = dir.path().join("remote");
+    create_pods(&remote).await;
+    let client = serve(&remote).await;
+    let remote = client.connect_as(TOKEN);
+    remote.initialize().await.unwrap();
+    assert_eq!(remote.list_pods().await.unwrap().actor.as_str(), "worker-1");
+}
+
 // Ticket 35 AC 2, integration
 pub async fn relay_https_bootstrap_creates_one_parent_and_resumes() {
     let (dir, mut original) = workspace();

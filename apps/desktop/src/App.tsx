@@ -5,7 +5,7 @@ import AgentSetup from "./AgentSetup";
 import PodWorkspace from "./PodWorkspace";
 
 type ConnectionStatus =
-  | { kind: "disconnected"; endpoint: string | null; workspaceReady?: boolean }
+  | { kind: "disconnected"; endpoint: string | null; workspaceReady?: boolean; createError?: string }
   | { kind: "connected"; endpoint: string; listing: PodList; sessionId: string; setup?: AgentInstructions };
 
 const emptyStatus: ConnectionStatus = { kind: "disconnected", endpoint: null };
@@ -137,7 +137,7 @@ export default function App() {
     setPath("choices");
     void run("Forgetting connection…", async () => {
       await invoke("forget_connection");
-      return emptyStatus;
+      return invoke<ConnectionStatus>("connection_status");
     });
   }
 
@@ -145,17 +145,19 @@ export default function App() {
   const savedEndpoint = endpoint === status.endpoint;
   const managed = status.kind === "connected" ? status.setup !== undefined : status.workspaceReady !== undefined;
   const fresh = status.kind === "disconnected" && !status.endpoint && !setupUnavailable;
+  const createIssue = status.kind === "disconnected" && status.createError ? errorMessage(status.createError) : null;
   const showConnection = connected || managed || status.endpoint || (fresh && path === "join");
 
   const settings = (
     <div className="settings">
-      {fresh && path === "choices" && !pending && (
+      {fresh && (path === "choices" || (path === "create" && createIssue)) && !pending && (
         <section className="panel" aria-labelledby="setup-heading">
           <h2 id="setup-heading">Set up Relay</h2>
           <div className="setup-choices">
             <div>
-              <button type="button" onClick={() => setPath("create")}>Create a new workspace</button>
-              <p>Host a private workspace on this Mac and open your first channel.</p>
+              <button type="button" disabled={createIssue !== null} aria-describedby="create-description"
+                onClick={() => setPath("create")}>Create a new workspace</button>
+              <p id="create-description">{createIssue ?? "Host a private workspace on this Mac and open your first channel."}</p>
             </div>
             <div>
               <button type="button" onClick={() => setPath("join")}>Join an existing workspace</button>
@@ -164,7 +166,7 @@ export default function App() {
           </div>
         </section>
       )}
-      {fresh && path === "create" && (
+      {fresh && path === "create" && !createIssue && (
         <section className="panel" aria-labelledby="create-heading">
           <h2 id="create-heading">Create a new workspace</h2>
           <form onSubmit={(event) => {
@@ -209,7 +211,7 @@ export default function App() {
               setPath("choices");
               void run("Removing workspace…", async () => {
                 await invoke("remove_workspace");
-                return emptyStatus;
+                return invoke<ConnectionStatus>("connection_status");
               }, true);
             }}>Delete workspace</button>
           </div>}
@@ -237,7 +239,7 @@ export default function App() {
           </form>
         </>}
       </section>}
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && error !== createIssue && <p className="error" role="alert">{error}</p>}
       {connected && status.setup && <AgentSetup setup={status.setup} pending={pending !== null}
         provision={(agent, token) => {
           setAgentStatus(false);

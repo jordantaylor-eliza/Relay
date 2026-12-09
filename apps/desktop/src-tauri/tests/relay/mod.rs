@@ -1084,6 +1084,11 @@ async fn relay_https_bootstrap_creates_one_parent_and_resumes() {
 }
 
 #[tokio::test]
+async fn relay_https_failed_owner_save_allows_connect_and_remove() {
+    onboarding::relay_https_failed_owner_save_allows_connect_and_remove().await;
+}
+
+#[tokio::test]
 async fn relay_https_bootstrap_bounds_listener_headers_and_files() {
     onboarding::relay_https_bootstrap_bounds_listener_headers_and_files().await;
 }

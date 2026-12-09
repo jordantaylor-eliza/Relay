@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 use transport::{ConnectionError, Endpoint, PodList, RelayClient};
 use uuid::Uuid;
 use views::{PodId, Roster, ThreadCursor, ThreadMessage};
-use workspace::{AgentSetup, ParentPod, Workspace, generate_owner_bearer};
+use workspace::{AgentSetup, ParentPod, Workspace};
 use zeroize::Zeroizing;
 
 struct Connection {
@@ -80,24 +80,28 @@ impl Connection {
         verify_relay_bundle().await?;
         let token = match self.credentials.0.owner(&endpoint)? {
             Some(token) => token,
-            None if self.workspace.needs_owner()? => {
-                let token = generate_owner_bearer()?;
-                self.credentials.0.save_owner(&endpoint, &token)?;
-                token
-            }
+            None if self.workspace.needs_owner()? => self.credentials.0.create_owner(&endpoint)?,
             None => return Err(ConnectionError::OwnerKeychain),
         };
-        let (client, listing, setup) = self.workspace.start(&token, rotate).await?;
+        let managed = self.workspace.start(&token, rotate).await?;
+        Ok(self.remember_managed(id, managed))
+    }
+
+    fn remember_managed(
+        &mut self,
+        id: Uuid,
+        (client, listing, setup): (RelayClient, PodList, AgentSetup),
+    ) -> ConnectionStatus {
         let session = Session {
             id,
-            endpoint,
+            endpoint: setup.endpoint.clone(),
             client,
             listing,
             setup: Some(setup),
         };
         let status = session.status();
         self.session = Some(session);
-        Ok(status)
+        status
     }
 
     fn require_workspace_session(&self, id: Uuid) -> Result<(), ConnectionError> {
@@ -193,6 +197,8 @@ enum ConnectionStatus {
         endpoint: Option<Endpoint>,
         #[serde(skip_serializing_if = "Option::is_none")]
         workspace_ready: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        create_error: Option<ConnectionError>,
     },
     #[serde(rename_all = "camelCase")]
     Connected {
@@ -312,15 +318,23 @@ async fn connection_status(
         return Ok(ConnectionStatus::Disconnected {
             endpoint: Some(endpoint),
             workspace_ready: Some(ready),
+            create_error: None,
         });
     }
+    let endpoint = match &state.demo {
+        Some(demo) if demo.token.is_some() => Some(Endpoint::parse(DEMO_ENDPOINT)?),
+        Some(_) => None,
+        None => state.credentials.saved_endpoint()?,
+    };
+    let create_error = if endpoint.is_none() && state.demo.is_none() {
+        state.credentials.0.probe_owner_access().err()
+    } else {
+        None
+    };
     Ok(ConnectionStatus::Disconnected {
-        endpoint: match &state.demo {
-            Some(demo) if demo.token.is_some() => Some(Endpoint::parse(DEMO_ENDPOINT)?),
-            Some(_) => None,
-            None => state.credentials.saved_endpoint()?,
-        },
+        endpoint,
         workspace_ready: None,
+        create_error,
     })
 }
 
@@ -354,16 +368,25 @@ async fn create_workspace(
     purpose: String,
 ) -> Result<ConnectionStatus, ConnectionError> {
     let parent = ParentPod::new(name, purpose)?;
-    let mut state = state.lock().await;
+    let state = &mut *state.lock().await;
     if state.demo.is_some()
         || state.session.is_some()
         || state.credentials.saved_endpoint()?.is_some()
     {
         return Err(ConnectionError::WorkspaceExists);
     }
+    let keychain = &state.credentials.0;
+    keychain.probe_owner_access()?;
     verify_relay_bundle().await?;
-    state.workspace.create(parent).await?;
-    state.managed_session(false).await
+    let managed = state
+        .workspace
+        .create_and_start(
+            parent,
+            |endpoint| keychain.create_owner(endpoint),
+            |endpoint| keychain.delete_owner(endpoint),
+        )
+        .await?;
+    Ok(state.remember_managed(Uuid::new_v4(), managed))
 }
 
 #[tauri::command]
@@ -394,10 +417,11 @@ async fn provision_workspace_agent(
 async fn remove_workspace(state: State<'_, Mutex<Connection>>) -> Result<(), ConnectionError> {
     let mut state = state.lock().await;
     state.workspace.lock()?;
-    let (endpoint, _) = state.workspace.saved()?.ok_or(ConnectionError::Workspace)?;
-    state.session = None;
-    state.workspace.stop().await;
-    state.credentials.0.delete_owner(&endpoint)?;
+    if let Some((endpoint, _)) = state.workspace.saved()? {
+        state.session = None;
+        state.workspace.stop().await;
+        state.credentials.0.delete_owner(&endpoint)?;
+    }
     state.workspace.remove().await
 }
 

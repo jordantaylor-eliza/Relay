@@ -73,6 +73,7 @@ describe("Connection and pod list", () => {
   test("displays the actor with no memberships and can forget the saved endpoint", async () => {
     ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
     ipc.mockResolvedValueOnce(undefined);
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
     render(<App />);
     expect(await screen.findByText("This agent has no accessible pods.")).toBeTruthy();
     expect(screen.getByText("worker-1")).toBeTruthy();
@@ -86,9 +87,19 @@ describe("Connection and pod list", () => {
 
 // Ticket 34 AC 3, UI
 test("Setup and empty membership show the next action", async () => {
-  ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
-  ipc.mockResolvedValueOnce({ ...session, listing: { actor: "worker-1", pods: [] } });
-  ipc.mockRejectedValue("unreachable");
+  const empty = { ...session, listing: { actor: "worker-1", pods: [] } };
+  let offline = false;
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "connection_status": return { kind: "disconnected", endpoint: null };
+      case "connect": return empty;
+      case "list_pods":
+        if (offline) throw "unreachable";
+        return empty.listing;
+      case "list_join_requests": return [];
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
   render(<App />);
 
   fireEvent.click(await screen.findByRole("button", { name: "Join an existing workspace" }));
@@ -101,6 +112,7 @@ test("Setup and empty membership show the next action", async () => {
     .toMatch(/Create the first parent pod on your host.*ask the owner for the exact pod ID/);
   expect(screen.queryByRole("list", { name: "root" })).toBeNull();
 
+  offline = true;
   fireEvent.focus(window);
   expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Relay.");
   expect(screen.queryByText("This agent has no accessible pods.")).toBeNull();
@@ -191,16 +203,59 @@ test("First-run choices preserve saved connections", async () => {
   expect(await screen.findByRole("button", { name: "#project" })).toBeTruthy();
 });
 
+// Ticket 35 AC 1 and 5, UI
+test.each(["first run", "abandoned setup", "failed owner save"])("Unsigned build can join after %s", async (scenario) => {
+  const fresh = { kind: "disconnected", endpoint: null, createError: "workspaceSignature" };
+  if (scenario === "abandoned setup") {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: "https://127.0.0.1:50443/mcp", workspaceReady: false });
+    ipc.mockResolvedValueOnce(undefined).mockResolvedValueOnce(fresh);
+  } else if (scenario === "failed owner save") {
+    ipc.mockResolvedValueOnce({ kind: "disconnected", endpoint: null });
+    ipc.mockRejectedValueOnce("workspaceSignature").mockResolvedValueOnce(fresh);
+  } else {
+    ipc.mockResolvedValueOnce(fresh);
+  }
+  ipc.mockResolvedValueOnce(session);
+  render(<App />);
+  if (scenario === "abandoned setup") {
+    fireEvent.click(await screen.findByRole("button", { name: "Abandon setup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete workspace" }));
+    expect(ipc).toHaveBeenCalledWith("remove_workspace");
+  } else if (scenario === "failed owner save") {
+    fireEvent.click(await screen.findByRole("button", { name: "Create a new workspace" }));
+    fireEvent.change(screen.getByLabelText("Parent pod name"), { target: { value: "project" } });
+    fireEvent.change(screen.getByLabelText("Purpose"), { target: { value: "First channel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+  }
+  const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create a new workspace" });
+  expect(create.disabled).toBe(true);
+  expect(screen.getByText(/requires a signed Relay app/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Join an existing workspace" }));
+  fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(await screen.findByRole("button", { name: "#root/child" })).toBeTruthy();
+});
+
 // Ticket 35 AC 6, UI
 test("Agent setup omits the root path and owner pin", async () => {
   const setup = { endpoint: "https://127.0.0.1:51230/mcp", spkiSha512: "a9".repeat(64), pod: "project" };
   const managed = {
     ...session, endpoint: setup.endpoint, sessionId: "workspace",
-    listing: { actor: "relay-desktop-owner", pods: [] },
+    listing: { actor: "relay-desktop-owner", pods: [{ id: "project", role: "owner", purpose: null }] },
     setup: { ...setup, root: "/hidden/root", ownerPin: "private-owner-pin", ownerBearer: "private-owner-bearer" },
   };
-  ipc.mockResolvedValueOnce(managed);
-  ipc.mockResolvedValueOnce(managed);
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "connection_status":
+      case "provision_workspace_agent": return managed;
+      case "list_pods": return managed.listing;
+      case "read_pod": return { id: "project", owner: "relay-desktop-owner", workers: [], delegated_owners: [] };
+      case "read_thread":
+      case "list_join_requests": return [];
+      case "owner_pending_counts": return {};
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
   const instructions = within(screen.getByRole("region", { name: "Connect a local agent" }));

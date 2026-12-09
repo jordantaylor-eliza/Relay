@@ -1,5 +1,6 @@
 use security_framework::{
     access_control::{ProtectionMode, SecAccessControl},
+    base::Error,
     item::{ItemClass, ItemSearchOptions},
     passwords::{
         PasswordOptions, delete_generic_password, delete_generic_password_options,
@@ -12,10 +13,12 @@ use zeroize::Zeroizing;
 use crate::{
     pin::Pin,
     transport::{ConnectionError, Endpoint, validate_token},
+    workspace::generate_owner_bearer,
 };
 
 const SERVICE: &str = "com.jordantaylor-eliza.relay";
 const OWNER_SERVICE: &str = "com.jordantaylor-eliza.relay.workspace-owner";
+const ERR_SEC_MISSING_ENTITLEMENT: i32 = -34018;
 
 pub(crate) type Token = Zeroizing<Vec<u8>>;
 
@@ -29,27 +32,36 @@ pub(crate) trait Keychain {
 pub(crate) struct MacKeychain;
 
 impl MacKeychain {
-    fn owner_options(endpoint: &Endpoint) -> PasswordOptions {
-        let mut options = PasswordOptions::new_generic_password(OWNER_SERVICE, endpoint.as_str());
+    fn owner_options(account: &str) -> PasswordOptions {
+        let mut options = PasswordOptions::new_generic_password(OWNER_SERVICE, account);
         options.use_protected_keychain();
         options.set_access_synchronized(Some(false));
         options
     }
 
+    pub(crate) fn probe_owner_access(&self) -> Result<(), ConnectionError> {
+        // A read can report item not found even when the caller cannot write.
+        let account = format!("probe:{}", uuid::Uuid::new_v4());
+        Self::save_owner_password(&account, &[0])?;
+        delete_generic_password_options(Self::owner_options(&account)).map_err(owner_error)
+    }
+
     pub(crate) fn owner(&self, endpoint: &Endpoint) -> Result<Option<Token>, ConnectionError> {
-        match generic_password(Self::owner_options(endpoint)) {
+        match generic_password(Self::owner_options(endpoint.as_str())) {
             Ok(token) => Ok(Some(Zeroizing::new(token))),
             Err(error) if error.code() == errSecItemNotFound => Ok(None),
-            Err(_) => Err(ConnectionError::OwnerKeychain),
+            Err(error) => Err(owner_error(error)),
         }
     }
 
-    pub(crate) fn save_owner(
-        &self,
-        endpoint: &Endpoint,
-        token: &Token,
-    ) -> Result<(), ConnectionError> {
-        let mut options = Self::owner_options(endpoint);
+    pub(crate) fn create_owner(&self, endpoint: &Endpoint) -> Result<Token, ConnectionError> {
+        let token = generate_owner_bearer()?;
+        Self::save_owner_password(endpoint.as_str(), &token)?;
+        Ok(token)
+    }
+
+    fn save_owner_password(account: &str, token: &[u8]) -> Result<(), ConnectionError> {
+        let mut options = Self::owner_options(account);
         options.set_access_control(
             SecAccessControl::create_with_protection(
                 Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
@@ -57,15 +69,28 @@ impl MacKeychain {
             )
             .map_err(|_| ConnectionError::OwnerKeychain)?,
         );
-        set_generic_password_options(token, options).map_err(|_| ConnectionError::OwnerKeychain)
+        set_generic_password_options(token, options).map_err(owner_error)
     }
 
     pub(crate) fn delete_owner(&self, endpoint: &Endpoint) -> Result<(), ConnectionError> {
-        match delete_generic_password_options(Self::owner_options(endpoint)) {
+        match delete_generic_password_options(Self::owner_options(endpoint.as_str())) {
             Ok(()) => Ok(()),
-            Err(error) if error.code() == errSecItemNotFound => Ok(()),
-            Err(_) => Err(ConnectionError::OwnerKeychain),
+            Err(error)
+                if error.code() == errSecItemNotFound
+                    || error.code() == ERR_SEC_MISSING_ENTITLEMENT =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(owner_error(error)),
         }
+    }
+}
+
+fn owner_error(error: Error) -> ConnectionError {
+    if error.code() == ERR_SEC_MISSING_ENTITLEMENT {
+        ConnectionError::WorkspaceSignature
+    } else {
+        ConnectionError::OwnerKeychain
     }
 }
 
