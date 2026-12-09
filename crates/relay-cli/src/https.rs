@@ -290,20 +290,29 @@ fn endpoint(input: &str) -> Result<Url, Failure> {
 
 impl SpkiPin {
     fn load(&self) -> Result<Option<[u8; 64]>, Failure> {
+        let invalid_pin = || Failure::usage("SPKI pin must contain 128 hexadecimal digits");
         let file;
         let hex = if let Some(hex) = &self.spki_sha512 {
             hex
         } else if let Some(path) = &self.spki_sha512_file {
-            file = read_owned_file(path, 130, |mode| mode & 0o7022 == 0)
-                .map_err(|_| Failure::usage("could not read a trusted SPKI pin file"))?;
+            file =
+                read_owned_file(path, 130, |mode| mode & 0o7022 == 0).map_err(
+                    |error| match error.kind() {
+                        io::ErrorKind::InvalidData => invalid_pin(),
+                        _ => Failure::usage("could not read a trusted SPKI pin file"),
+                    },
+                )?;
             std::str::from_utf8(&file).unwrap_or_default().trim()
         } else {
             return Ok(None);
         };
         let mut digest = [0; 64];
+        if hex.len() != 2 * digest.len() {
+            return Err(invalid_pin());
+        }
         HEXLOWER_PERMISSIVE
             .decode_mut(hex.as_bytes(), &mut digest)
-            .map_err(|_| Failure::usage("SPKI pin must contain 128 hexadecimal digits"))?;
+            .map_err(|_| invalid_pin())?;
         Ok(Some(digest))
     }
 }

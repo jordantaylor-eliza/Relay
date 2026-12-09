@@ -438,6 +438,36 @@ fn mcp_bridge_rejects_wrong_pin_and_name() {
     });
 }
 
+// Ticket 36 AC 4, functional
+#[test]
+fn https_clients_reject_malformed_spki_pins() {
+    let fixture = Workspace::start();
+    let endpoint = &fixture.server.url;
+    let pin_file = fixture.temp.path().join("endpoint.pin");
+    let message = "SPKI pin must contain 128 hexadecimal digits";
+    for pin in ["a".repeat(64), "a".repeat(127), "a".repeat(128) + "xx"] {
+        fs::write(&pin_file, format!("{pin}\n")).unwrap();
+        for args in [
+            &join_args(endpoint)[..],
+            &[
+                "mcp",
+                "--connect",
+                endpoint,
+                "--bearer-file",
+                fixture.bearer_file.to_str().unwrap(),
+            ],
+        ] {
+            fails(relay().args(args), &["--spki-sha512", &pin], 2, message);
+            fails(
+                relay().args(args).arg("--spki-sha512-file").arg(&pin_file),
+                &[],
+                2,
+                message,
+            );
+        }
+    }
+}
+
 // Ticket 36 AC 5, functional
 #[test]
 fn mcp_bridge_round_trips_stdio_to_pinned_https() {

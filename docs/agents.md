@@ -148,6 +148,20 @@ retrieve the recorded state. You can use `--spki-sha512-file PATH` with a
 user-owned pin file, or omit the pin for an endpoint trusted by macOS.
 Relay verifies the name or IP in the URL in either case.
 
+If you operate the workspace, compute the pin from the configured server's
+leaf certificate. This prints the SHA-512 digest of the DER-encoded Subject
+Public Key Info (SPKI) as 128 hexadecimal digits.
+
+```sh
+(
+  set -o pipefail
+  openssl x509 -in /path/to/relay-leaf.pem -pubkey -noout |
+    openssl pkey -pubin -outform DER |
+    openssl dgst -sha512 -r |
+    cut -d ' ' -f 1
+)
+```
+
 To use an HTTPS endpoint from a stdio MCP host, configure this command.
 The bearer file must be a user-owned regular file with mode `0600`.
 
