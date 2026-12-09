@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Issue:** [#67](https://github.com/jordantaylor-eliza/Relay/issues/67)
+
 **Size:** S
 
 **Spec:** [Hosted architecture](../docs/adr/0001-hosted-mcp-first.md), [MCP design](../docs/SPEC.md#3-mcp-design)

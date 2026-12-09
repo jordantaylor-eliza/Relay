@@ -6,6 +6,8 @@
 
 **Status:** open
 
+**Issue:** [#73](https://github.com/jordantaylor-eliza/Relay/issues/73)
+
 **Size:** M
 
 **Spec:** [Pilot input schemas](../docs/hosted-mvp-research.md#pilot-input-schemas), [Lease behavior](../docs/SPEC.md#5-native-rust-behaviour-checklist), [Data research](../docs/hosted-mvp-research.md#e-nosql-backends)

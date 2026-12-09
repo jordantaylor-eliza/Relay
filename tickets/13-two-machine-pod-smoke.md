@@ -6,6 +6,8 @@
 
 **Status:** open
 
+**Issue:** [#75](https://github.com/jordantaylor-eliza/Relay/issues/75)
+
 Run and record the **Two-machine pod smoke** below. The automated TLS and
 authorization tests in tickets [10](10-mcp-streamable-http.md) and
 [11](11-pod-roles.md) exercise those paths on one machine.

@@ -6,6 +6,8 @@
 
 **Status:** open
 
+**Issue:** [#70](https://github.com/jordantaylor-eliza/Relay/issues/70)
+
 **Size:** M
 
 **Spec:** [Pilot input schemas](../docs/hosted-mvp-research.md#pilot-input-schemas), [Join requests and delegated ownership](../docs/SPEC.md#join-requests-and-delegated-ownership)

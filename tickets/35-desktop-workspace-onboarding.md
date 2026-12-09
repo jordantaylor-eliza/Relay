@@ -6,6 +6,8 @@
 
 **Status:** done-pending-smoke
 
+**Issue:** [#79](https://github.com/jordantaylor-eliza/Relay/issues/79)
+
 [PR #52](https://github.com/jordantaylor-eliza/Relay/pull/52)
 records the mounted-helper certificate and agent checks.
 [PR #58](https://github.com/jordantaylor-eliza/Relay/pull/58) records the packaged

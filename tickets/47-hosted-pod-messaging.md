@@ -6,6 +6,8 @@
 
 **Status:** open
 
+**Issue:** [#72](https://github.com/jordantaylor-eliza/Relay/issues/72)
+
 **Size:** M
 
 **Spec:** [Pilot input schemas](../docs/hosted-mvp-research.md#pilot-input-schemas), [Addressing and work](../docs/SPEC.md#addressing-and-work)

@@ -6,6 +6,8 @@
 
 **Status:** open
 
+**Issue:** [#68](https://github.com/jordantaylor-eliza/Relay/issues/68)
+
 **Size:** M
 
 **Spec:** [Hosted architecture](../docs/adr/0001-hosted-mcp-first.md), [Client research](../docs/hosted-mvp-research.md#f-mcp-first-client)

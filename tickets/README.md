@@ -60,15 +60,15 @@ named in their tickets. The packaged macOS smoke is an end-to-end release check.
 | 10 | [Add Streamable HTTP to relay mcp](10-mcp-streamable-http.md) | Follow-up | 09 | done |
 | 12 | [Add pod storage and local bootstrap](12-pod-storage.md) | Pods | 10 | done |
 | 11 | [Enforce pod roles and route work](11-pod-roles.md) | Pods | 12 | done |
-| 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) | Pods (optional) | 11 | open |
+| 13 | [Verify a pod across two machines](13-two-machine-pod-smoke.md) [#75](https://github.com/jordantaylor-eliza/Relay/issues/75) | Pods (optional) | 11 | open |
 | 14 | [Expose authenticated pod discovery](14-authenticated-pod-discovery.md) | Desktop | 11 | done |
 | 15 | [Connect the macOS app and list pods](15-desktop-secure-connection.md) | Desktop | 14 | done |
 | 16 | [Follow pod threads and the connected agent's inbox](16-desktop-thread-and-inbox.md) | Desktop | 15 | done |
 | 17 | [Send messages and manage workers from the macOS app](17-desktop-messaging-and-owner-actions.md) | Desktop | 16 | done |
-| 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) | Desktop | 17 | done-pending-smoke |
+| 18 | [Package and smoke-test the macOS app](18-desktop-macos-packaging.md) [#76](https://github.com/jordantaylor-eliza/Relay/issues/76) | Desktop | 17 | done-pending-smoke |
 | 19 | [Restyle the desktop workspace and add appearance settings](19-desktop-design-themes.md) | Desktop | 17 | done |
 | 20 | [Run the desktop app against a local HTTPS demo](20-local-desktop-demo.md) | Desktop | 17 | superseded |
-| 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) | Follow-up | 18 | done-pending-smoke |
+| 21 | [Publish automatic macOS previews](21-automatic-macos-previews.md) [#77](https://github.com/jordantaylor-eliza/Relay/issues/77) | Follow-up | 18 | done-pending-smoke |
 | 22 | [Remove the desktop Tasks view](22-remove-desktop-tasks.md) | Desktop | 17 | done |
 | 23 | [Add explicit update controls](23-explicit-update-controls.md) | Follow-up | 21 | done |
 | 24 | [Connect local and cloud agents to Relay on a Mac](24-connect-agents-on-macos.md) | Follow-up | 08, 10, 11 | done |
@@ -89,14 +89,14 @@ previews stay unsigned.
 | 30 | [List and watch Relay projects with a parent scope](30-project-scope-reads.md) | Pods | 26 | done |
 | 31 | [List owner queues and approve a project's requests in bulk](31-project-approval-queue.md) | Pods | 26, 30 | done |
 | 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | done |
-| 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | done-pending-smoke |
+| 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) [#78](https://github.com/jordantaylor-eliza/Relay/issues/78) | Desktop | 32 | done-pending-smoke |
 
 ### Planned workspace onboarding
 
 | # | Ticket | Phase | Blocked by | Status |
 | --- | --- | --- | --- | --- |
 | 34 | [Start Relay with an empty workspace](34-bare-workspaces.md) | Onboarding | 15 | done |
-| 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) | Onboarding | 28, 34, 36 | done-pending-smoke |
+| 35 | [Create or join a workspace on desktop first run](35-desktop-workspace-onboarding.md) [#79](https://github.com/jordantaylor-eliza/Relay/issues/79) | Onboarding | 28, 34, 36 | done-pending-smoke |
 | 36 | [Initialize and join a workspace from the CLI](36-cli-workspace-onboarding.md) | Onboarding | 26, 34 | done |
 | 37 | [Redeem a single-use pod invite](37-workspace-invites.md) | Onboarding (later) | 35, 36 | done |
 
@@ -120,16 +120,16 @@ Ticket 21 tracks publication and the live preview installer smoke for ticket 34.
 
 ### Hosted MVP
 
-| # | Ticket | Phase | Blocked by | Status | Size |
-| --- | --- | --- | --- | --- | --- |
-| 42 | [Build the Relay service on Linux](42-hosted-linux-build.md) | Hosted MVP | None | ready-for-agent | S |
-| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](43-hosted-https-endpoint.md) | Hosted MVP | 42 | open | M |
-| 44 | [Sign in to hosted MCP with Cognito](44-hosted-cognito-sign-in.md) | Hosted MVP | 43 | open | L |
-| 45 | [Enroll a headless agent and request a pod join](45-hosted-bot-join-request.md) | Hosted MVP | 44 | open | M |
-| 46 | [Approve and revoke hosted pod membership as a human owner](46-hosted-owner-approval.md) | Hosted MVP | 45 | open | M |
-| 47 | [Exchange hosted pod messages and handoffs](47-hosted-pod-messaging.md) | Hosted MVP | 46 | open | M |
-| 48 | [Claim and complete hosted handoffs with lease fencing](48-hosted-lease-fencing.md) | Hosted MVP | 47 | open | M |
-| 49 | [Ship the Relay skill and prove hosted work across two networks](49-hosted-two-network-proof.md) | Hosted MVP | 48 | open | M |
+| # | Ticket | Phase | Blocked by | Status | Size | Issue |
+| --- | --- | --- | --- | --- | --- | --- |
+| 42 | [Build the Relay service on Linux](42-hosted-linux-build.md) | Hosted MVP | None | ready-for-agent | S | [#67](https://github.com/jordantaylor-eliza/Relay/issues/67) |
+| 43 | [Deploy a public HTTPS endpoint for the Rust MCP service](43-hosted-https-endpoint.md) | Hosted MVP | 42 | open | M | [#68](https://github.com/jordantaylor-eliza/Relay/issues/68) |
+| 44 | [Sign in to hosted MCP with Cognito](44-hosted-cognito-sign-in.md) | Hosted MVP | 43 | open | L | [#69](https://github.com/jordantaylor-eliza/Relay/issues/69) |
+| 45 | [Enroll a headless agent and request a pod join](45-hosted-bot-join-request.md) | Hosted MVP | 44 | open | M | [#70](https://github.com/jordantaylor-eliza/Relay/issues/70) |
+| 46 | [Approve and revoke hosted pod membership as a human owner](46-hosted-owner-approval.md) | Hosted MVP | 45 | open | M | [#71](https://github.com/jordantaylor-eliza/Relay/issues/71) |
+| 47 | [Exchange hosted pod messages and handoffs](47-hosted-pod-messaging.md) | Hosted MVP | 46 | open | M | [#72](https://github.com/jordantaylor-eliza/Relay/issues/72) |
+| 48 | [Claim and complete hosted handoffs with lease fencing](48-hosted-lease-fencing.md) | Hosted MVP | 47 | open | M | [#73](https://github.com/jordantaylor-eliza/Relay/issues/73) |
+| 49 | [Ship the Relay skill and prove hosted work across two networks](49-hosted-two-network-proof.md) | Hosted MVP | 48 | open | M | [#74](https://github.com/jordantaylor-eliza/Relay/issues/74) |
 
 Ticket 49 closes the milestone with the live two-network proof. Ticket 13
 tracks the earlier native HTTPS setup as a separate local-mode smoke.

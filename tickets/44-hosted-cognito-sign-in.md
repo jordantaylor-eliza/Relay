@@ -6,12 +6,14 @@
 
 **Status:** open
 
+**Issue:** [#69](https://github.com/jordantaylor-eliza/Relay/issues/69)
+
 **Size:** L
 
 **Spec:** [Hosted architecture](../docs/adr/0001-hosted-mcp-first.md), [Client research](../docs/hosted-mvp-research.md#f-mcp-first-client)
 
 - [ ] At the HTTPS `/mcp` resource, publish RFC 9728 protected resource metadata and the Bearer challenge. Use Cognito authorization code with S256 PKCE, exact callback URLs, and the canonical MCP URL as the resource identifier and access-token audience. Configure a dedicated Essentials pilot pool with admin-created users, pre-register Claude Code for the proof, allowlist known CIMD URLs, and support authenticated DCR for authorization-code clients. Client registration alone grants no Relay binding or membership.
-- [ ] Validate access-token type, configured issuer, signature, expiry, exact audience, and required scope. Check the RFC 8707 resource at authorize, code exchange and refresh with real Cognito. A mismatched resource cannot yield an accepted token for Relay. Fail closed if Cognito and the client cannot meet the resource-binding contract.
+- [ ] Validate access-token type, configured issuer, signature, expiry, exact audience, and required scope. Exercise the RFC 8707 resource parameter at authorize, code exchange and refresh with real Cognito. Record how Cognito handles a mismatch at each step. Relay denies any token issued for a different resource and fails closed if the intended client cannot obtain an access token with the exact audience.
 - [ ] Add an on-demand DynamoDB table and a least-privilege ECS task role. Scope keys by workspace, pod and verified identity where applicable. Make operator bootstrap idempotent for one pilot workspace, parent pod, sample subpod, parent owner and the distinct pending OAuth installation. Bind each OAuth installation through the verified issuer, subject and approved client ID to an immutable Relay agent ID. Grant table access only to trusted service and provisioning roles.
 - [ ] On each authenticated request resolve the live binding and use current, strongly consistent membership reads. `pod_list` shows the server-supplied actor and accessible pod and subpod memberships only, with an empty list for an enrolled agent without membership. Unknown, invalid or revoked credentials receive a uniform denial and datastore failure denies access.
 

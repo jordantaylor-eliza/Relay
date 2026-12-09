@@ -2,6 +2,8 @@
 
 **Status:** done-pending-smoke
 
+**Issue:** [#77](https://github.com/jordantaylor-eliza/Relay/issues/77)
+
 Main CI published `preview-9d706e4d68adc6a75f589d8d3646c63372091a3d`, the first
 complete preview with the current asset names. The live CLI installer smoke
 passed. The packaged app's fresh launch and saved connection upgrade check

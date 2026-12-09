@@ -10,7 +10,7 @@ The pilot uses private HTTP targets reachable only from the ALB. No tunnel
 or owner Mac is required. [Client research](../hosted-mvp-research.md#f-mcp-first-client)
 
 DynamoDB on-demand in one region is the source of truth. Payloads are open
-JSON. Type the identity, workspace, pod and lease or epoch fields at the
+JSON. Type only the identity, workspace, pod and lease or epoch fields at the
 storage boundary. Scope keys and reads by workspace, pod and recipient as
 applicable. Recheck live authority on reads and at write commit. Approval
 and its membership update commit together. Claims condition on the epoch

@@ -6,6 +6,8 @@
 
 **Status:** open
 
+**Issue:** [#71](https://github.com/jordantaylor-eliza/Relay/issues/71)
+
 **Size:** M
 
 **Spec:** [Join requests and delegated ownership](../docs/SPEC.md#join-requests-and-delegated-ownership), [Hosted architecture](../docs/adr/0001-hosted-mcp-first.md)

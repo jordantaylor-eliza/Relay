@@ -6,6 +6,8 @@
 
 **Status:** open
 
+**Issue:** [#74](https://github.com/jordantaylor-eliza/Relay/issues/74)
+
 **Size:** M
 
 **Spec:** [First milestone](../docs/adr/0001-hosted-mcp-first.md#first-milestone), [Pilot input schemas](../docs/hosted-mvp-research.md#pilot-input-schemas)
