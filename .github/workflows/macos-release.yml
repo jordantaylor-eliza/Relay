@@ -49,6 +49,11 @@ jobs:
             echo "::error::Missing release environment secrets: ${missing[*]}. See the Relay desktop release setup."
             exit 1
           fi
+          export LC_ALL=C
+          if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "::error::Invalid APPLE_TEAM_ID."
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -160,6 +165,13 @@ jobs:
              ! plutil -extract Entitlements.keychain-access-groups json -expect array -o - "$profile" 2>/dev/null |
                jq -e --arg app_id "$app_id" --arg team "$APPLE_TEAM_ID" 'any(.[]; . == $app_id or . == ($team + ".*"))' >/dev/null; then
             echo "::error::The embedded profile must match the release team and app ID and authorize the app's Keychain group."
+            exit 1
+          fi
+          minimum_expiration=$(date -u -v+30d +%s)
+          if ! expiration=$(plutil -extract ExpirationDate raw -expect date -o - "$profile" 2>/dev/null) ||
+             ! expiration_epoch=$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$expiration" +%s 2>/dev/null) ||
+             (( expiration_epoch < minimum_expiration )); then
+            echo "::error::The embedded provisioning profile must have a valid ExpirationDate at least 30 days in the future. Renew APPLE_PROVISIONING_PROFILE."
             exit 1
           fi
 
