@@ -447,11 +447,10 @@ fn mcp_bridge_continues_after_failed_posts() {
         json!(4),
         json!(5),
         json!(6),
-        json!(7),
         Value::Null,
-        json!(8),
+        json!(7),
     ];
-    let success = json!({"jsonrpc":"2.0", "id":8, "result":{"tools":[]}});
+    let success = json!({"jsonrpc":"2.0", "id":7, "result":{"tools":[]}});
     let peer = HttpsPeer::start([
         Reply::Stall,
         Reply::Disconnect,
@@ -466,14 +465,6 @@ fn mcp_bridge_continues_after_failed_posts() {
             200,
             "",
             r#"{"jsonrpc":"2.0","id":6,"error":"sensitive-text"}"#,
-        )),
-        Reply::Http(http_reply(
-            200,
-            "",
-            &json!({"jsonrpc":"2.0", "id":7, "error":{
-                "code":-32602, "message":"sensitive-text", "data":BOB
-            }})
-            .to_string(),
         )),
         Reply::Disconnect,
         Reply::Http(http_reply(200, "", &success.to_string())),
@@ -503,12 +494,39 @@ fn mcp_bridge_continues_after_failed_posts() {
         .iter()
         .map(|id| json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32000, "message":"Relay HTTPS POST failed"}}))
         .collect();
-    expected.extend([
-        json!({"jsonrpc":"2.0", "id":7, "error":{"code":-32602, "message":"Relay MCP request failed"}}),
-        success,
-    ]);
+    expected.push(success);
     assert_eq!(responses, expected);
     peer.finish(&ids);
+}
+
+// Ticket 38 AC 1, functional
+#[test]
+fn mcp_bridge_uses_fixed_json_rpc_error_messages() {
+    let cases = [
+        (-32700, "Parse error"),
+        (-32600, "Invalid Request"),
+        (-32601, "Method not found"),
+        (-32602, "Invalid params"),
+        (-32603, "Internal error"),
+        (-32000, "Relay MCP request failed"),
+    ];
+    let mut input = String::new();
+    let mut expected = String::new();
+    let peer = HttpsPeer::start(cases.map(|(code, message)| {
+        input.push_str(&format!("{}\n", json!({"jsonrpc":"2.0", "id":code, "method":"tools/list"})));
+        expected.push_str(&format!("{}\n", json!({"jsonrpc":"2.0", "id":code, "error":{"code":code, "message":message}})));
+        let reply = json!({"jsonrpc":"2.0", "id":code, "error":{"code":code, "message":"sensitive-text", "data":"private-data"}});
+        Reply::Http(http_reply(200, "", &reply.to_string()))
+    }));
+    let temp = tempdir().unwrap();
+    bridge_command(&peer.url, &write_bearer(temp.path()))
+        .args(["--spki-sha512", &peer.pin])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .stdout(expected)
+        .stderr("");
+    peer.finish(&cases.map(|(code, _)| json!(code)));
 }
 
 // Ticket 38 AC 2, functional
