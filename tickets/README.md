@@ -105,7 +105,7 @@ support token-based onboarding.
 
 | # | Ticket | Phase | Blocked by | Status |
 | --- | --- | --- | --- | --- |
-| 38 | [Keep the MCP bridge running after transient POST failures](38-mcp-bridge-recovery.md) | Follow-up | 36 | ready-for-agent |
+| 38 | [Keep the MCP bridge running after transient POST failures](38-mcp-bridge-recovery.md) | Follow-up | 36 | done |
 | 39 | [Reduce storage work on project reads and pod discovery](39-project-read-cost.md) | Follow-up | 30 | ready-for-agent |
 | 40 | [Warn about retired desktop development CA trust](40-retired-dev-ca.md) | Follow-up | 34 | ready-for-agent |
 

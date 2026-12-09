@@ -4,12 +4,12 @@
 
 **Blocked by:** [36 (CLI workspace onboarding)](36-cli-workspace-onboarding.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Workspace onboarding](../docs/SPEC.md#workspace-onboarding), [Transport and identity](../docs/SPEC.md#transport-and-identity)
 
-- [ ] For a POST timeout, dropped connection, or invalid HTTP or MCP response, emit one JSON-RPC error with code `-32000`, a fixed diagnostic, and the original request ID. Keep reading stdin and forward the next request in the same process. Keep notifications silent. Reject redirects without following them. Leave retries to the caller because Relay may have committed the first request.
-- [ ] Exit nonzero on HTTP `401` or `403`, or on a typed TLS peer verification failure such as a rejected chain, name, date, SPKI pin, or handshake signature. Classify using the HTTP status and TLS error chain or the verifier's typed result. A transport timeout, refused connection, or EOF alone is recoverable. Preserve TLS 1.3, hybrid group preference, endpoint verification, and bearer-derived identity. Keep tokens, message bodies, and raw remote errors out of failure output.
+- [x] For a POST timeout, dropped connection, or invalid HTTP or MCP response, emit one JSON-RPC error with code `-32000`, a fixed diagnostic, and the original request ID. Keep reading stdin and forward the next request in the same process. Keep notifications silent. Reject redirects without following them. Leave retries to the caller because Relay may have committed the first request.
+- [x] Exit nonzero on HTTP `401` or `403`, or on a typed TLS peer verification failure such as a rejected chain, name, date, SPKI pin, or handshake signature. Classify using the HTTP status and TLS error chain or the verifier's typed result. A transport timeout, refused connection, or EOF alone is recoverable. Preserve TLS 1.3, hybrid group preference, endpoint verification, and bearer-derived identity. Keep tokens, message bodies, and raw remote errors out of failure output.
 
 ## Verification
 
