@@ -184,6 +184,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn invite_source_limiter_shares_ipv6_prefix_budget() {
+        let mut limiter = SourceLimiter::default();
+        let now = Instant::now();
+        let first = "2001:db8:0:1::a".parse().unwrap();
+        let second = "2001:db8:0:1:ffff::b".parse().unwrap();
+        let other = "2001:db8:0:2::a".parse().unwrap();
+        for _ in 1..SOURCE_ATTEMPTS {
+            assert!(limiter.admit(first, now));
+        }
+        assert!(limiter.admit(second, now));
+        assert!(!limiter.admit(second, now));
+        assert!(limiter.admit(other, now));
+        assert!(limiter.admit(second, now + SOURCE_WINDOW));
+    }
+
+    #[test]
     fn invite_source_limiter_keeps_its_state_bounded() {
         let mut limiter = SourceLimiter::default();
         let now = Instant::now();

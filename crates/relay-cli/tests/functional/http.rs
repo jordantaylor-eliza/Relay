@@ -1168,6 +1168,16 @@ fn invite_redemption_rejects_actor_overrides_and_secret_leaks() {
         .failure()
         .stdout("");
     assert!(!String::from_utf8_lossy(&result.get_output().stderr).contains(secret));
+    super::relay()
+        .args(args)
+        .write_stdin(format!("relay-invite-{}\n", "0".repeat(64)))
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(concat!(
+            "error: pod invite is invalid or unavailable. A temporary limit may apply. ",
+            "Retry after a minute before asking for a new invite.\n",
+        ));
     let result = super::relay()
         .args(args)
         .arg("--json")
