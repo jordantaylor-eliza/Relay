@@ -270,6 +270,30 @@ security delete-certificate -Z "$ca_sha256" "$HOME/Library/Keychains/login.keych
 rm -rf "$relay_private"
 ```
 
+
+### Two Relay endpoints and Keychain smoke
+
+Use two dedicated HTTPS fixtures as described above, with separate roots, ports,
+actors, and bearer tokens. Create a pod with the same ID on both servers.
+
+1. Save the first endpoint in the previous one-connection build. Quit it and
+   open the new packaged app. Reconnect to the first profile with a blank token.
+   Confirm its authenticated actor and channel appear.
+2. In **Settings**, choose **Add network**. Enter the second endpoint and
+   confirm it requires a token. Enter the second token and a network name.
+   Confirm both network groups show their own actors and channels.
+3. Select the same channel ID under each network. Enter a different draft in
+   each and switch back to verify the drafts stay with their channels.
+4. Disconnect the first network in **Settings**. In **Requests**, confirm the
+   first network shows **Disconnected** and the second network still loads.
+5. Quit and reopen the same packaged copy. Reconnect to both saved profiles
+   with blank tokens. Forget the first, quit and reopen again. Confirm the
+   first endpoint requires a token and the second reconnects with a blank
+   token.
+6. Forget the remaining test profile. Stop both fixtures and remove the
+   temporary CA and trust setting.
+
+
 ## Enable signed releases
 
 As `jordantaylor-eliza`, open the Relay repository's **Settings → Environments

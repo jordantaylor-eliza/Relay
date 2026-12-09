@@ -143,6 +143,9 @@ button:enabled:hover { background: var(--raised); }
 .workspace-nav { padding-block: 0.75rem 0.35rem; }
 .channels { flex: 1; min-height: 0; overflow-y: auto; padding-block: 0.55rem; }
 .channels h3, .channels p { padding: 0.25rem 0.55rem; color: var(--muted); }
+.network-group { border-top: 1px solid var(--line); padding-block: 0.3rem; }
+.network-group h4 { margin: 0; }
+.network-group .project-group { margin-inline-start: 0.45rem; }
 .channels .network { font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-group { list-style: none; margin: 0.7rem 0 0; padding: 0; }
 

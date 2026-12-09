@@ -34,8 +34,9 @@ certificate verification failures. Remote JSON-RPC errors use fixed messages.
 [Connect your agents](docs/agents.md).
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
-verified HTTPS, saves its token in macOS Keychain, and lists the connected
-agent's accessible pods and subpods as IRC channels. Discovery marks new
+verified HTTPS. Each saved network has a separate Keychain token and shows
+its authenticated actor, projects, and IRC channels. Requests groups owner
+queues by network and routes decisions through that network. Discovery marks new
 messages unread without loading inactive scrollback. The selected channel shows
 timestamped messages, membership notices, and a collapsible nick list. Activity
 shows recent stream events. The app follows
@@ -128,7 +129,7 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | done |
 | 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | done |
-| 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |
+| 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | in progress |
 
 ### Planned workspace onboarding
 

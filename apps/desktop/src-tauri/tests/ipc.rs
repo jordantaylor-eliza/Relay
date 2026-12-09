@@ -35,7 +35,7 @@ fn invoke_with(
     )
 }
 
-// Tickets 15, 28, 29 and 32 AC 4, and 35 AC 5, functional through the compiled app ACL.
+// Tickets 15, 28, 29, 32, and 33 AC 4, and 35 AC 5, functional through the compiled app ACL.
 #[test]
 fn production_ipc_is_main_webview_only() {
     let mut app = configure(mock_builder())
@@ -62,7 +62,7 @@ fn production_ipc_is_main_webview_only() {
     assert!(!csp.contains("http"));
     assert!(!csp.contains("unsafe-inline"));
 
-    assert!(invoke(&main, bundled, "disconnect").is_ok());
+    assert!(invoke_with(&main, bundled, "disconnect", json!({"endpoint": remote})).is_ok());
     assert_eq!(
         invoke_with(
             &main,
@@ -75,7 +75,13 @@ fn production_ipc_is_main_webview_only() {
     );
     for command in ["read_pod", "read_thread"] {
         assert_eq!(
-            invoke_with(&main, bundled, command, json!({"pod": "project/child"})).unwrap_err(),
+            invoke_with(
+                &main,
+                bundled,
+                command,
+                json!({"pod": "project/child", "sessionId": "40c4e936-c310-4f40-a73c-ddecca82e0d2"})
+            )
+            .unwrap_err(),
             "disconnected"
         );
     }

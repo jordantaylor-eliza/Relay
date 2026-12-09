@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { errorMessage, type AgentInstructions, type JoinRequest, type PodList } from "./ipc";
+import { errorMessage, type ConnectionOverview, type ConnectionStatus, type JoinRequest } from "./ipc";
 import AgentSetup from "./AgentSetup";
 import PodWorkspace from "./PodWorkspace";
 import { messageId } from "./usePodWrites";
 
-type ConnectionStatus =
-  | { kind: "disconnected"; endpoint: string | null; workspaceReady?: boolean; createError?: string }
-  | { kind: "connected"; endpoint: string; listing: PodList; sessionId: string; setup?: AgentInstructions };
-
-const emptyStatus: ConnectionStatus = { kind: "disconnected", endpoint: null };
 const appearanceKey = "relay.appearance";
 type Appearance = "system" | "dark" | "light";
 
@@ -25,21 +20,30 @@ function readAppearance(): Appearance {
 
 export default function App() {
   const [appearance, setAppearance] = useState(readAppearance);
-  const [status, setStatus] = useState<ConnectionStatus>(emptyStatus);
+  const [networks, setNetworks] = useState<ConnectionStatus[]>([]);
+  const [activeEndpoint, selectNetwork] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [path, setPath] = useState<"choices" | "create" | "join">("choices");
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [setupUnavailable, setSetupUnavailable] = useState(false);
+  const [createError, setCreateError] = useState<string>();
   const [agentStatus, setAgentStatus] = useState(false);
+  const pin = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState("");
   const [endpoint, setEndpoint] = useState("");
   const [pending, setPending] = useState<string | null>("Loading connection…");
   const [useInvite, setUseInvite] = useState(false);
   const [inviteResult, setInviteResult] = useState<JoinRequest | null>(null);
   const inviteId = useRef<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ endpoint: string | null; message: string } | null>(null);
   const [updateError, setUpdateError] = useState(false);
-  const pin = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
-  const inFlight = useRef<Promise<void> | null>(null);
+  const profile = adding ? undefined : networks.find(({ endpoint }) => endpoint === activeEndpoint);
+  const connected = profile?.kind === "connected";
+  const managed = profile?.kind === "connected" ? !!profile.setup : profile?.workspaceReady !== undefined;
+  const workspaceReady = profile?.kind === "disconnected" && profile.workspaceReady;
+  const fresh = networks.length === 0 && !setupUnavailable;
+  const createIssue = createError ? errorMessage(createError) : null;
 
   useLayoutEffect(() => {
     const preference = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -63,24 +67,23 @@ export default function App() {
     }
   }
 
-  const onConnectionLost = useCallback((failure: "authentication" | "disconnected") => {
-    setStatus((current) => current.kind === "connected"
-      ? { kind: "disconnected", endpoint: current.endpoint, workspaceReady: current.setup ? true : undefined }
-      : current);
-    setError(errorMessage(failure));
+  const onConnectionLost = useCallback((sessionId: string, failure: "authentication" | "disconnected") => {
+    setNetworks((current) => current.map((network) => network.kind === "connected" && network.sessionId === sessionId
+      ? { endpoint: network.endpoint, name: network.name, kind: "disconnected", workspaceReady: network.setup ? true : undefined, error: errorMessage(failure) } : network));
   }, []);
 
   useEffect(() => {
     let active = true;
-    void invoke<ConnectionStatus>("connection_status")
+    void invoke<ConnectionOverview>("connection_status")
       .then((current) => {
         if (!active) return;
-        setStatus(current);
-        setEndpoint(current.endpoint ?? "");
+        setNetworks(current.networks);
+        setCreateError(current.createError);
+        selectNetwork((current.networks.find(({ kind }) => kind === "connected") ?? current.networks[0])?.endpoint ?? null);
       })
       .catch((failure: unknown) => {
         if (active) {
-          setError(errorMessage(failure));
+          setError({ endpoint: null, message: errorMessage(failure) });
           setSetupUnavailable(true);
         }
       })
@@ -90,25 +93,51 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
-  async function run(label: string, update: () => Promise<ConnectionStatus>, managed = false) {
+  function rememberNetwork(network: ConnectionStatus) {
+    setNetworks((current) => current.some(({ endpoint }) => endpoint === network.endpoint)
+      ? current.map((previous) => previous.endpoint === network.endpoint ? network : previous)
+      : [...current, network]);
+    chooseNetwork(network.endpoint);
+  }
+
+  async function reloadOverview() {
+    const current = await invoke<ConnectionOverview>("connection_status");
+    setCreateError(current.createError);
+    setNetworks((previous) => current.networks.map((network) => network.kind === "connected"
+      ? previous.find((old) => old.kind === "connected" && old.sessionId === network.sessionId) ?? network
+      : network));
+    selectNetwork((endpoint) => current.networks.some((network) => network.endpoint === endpoint)
+      ? endpoint : current.networks[0]?.endpoint ?? null);
+  }
+
+  function chooseNetwork(endpoint: string) {
+    if (password.current) password.current.value = "";
+    if (pin.current) pin.current.value = "";
+    selectNetwork(endpoint);
+    setAdding(false);
+    setConfirmRemoval(false);
+    setAgentStatus(false);
+  }
+
+  async function run(label: string, target: string, update: () => Promise<void>, invalidating?: ConnectionStatus, reloadOnFailure = false) {
     if (pending) return;
     if (password.current) password.current.value = "";
     setPending(label);
     setError(null);
-    if (!managed && status.kind === "connected") setStatus({ kind: "disconnected", endpoint: status.endpoint });
+    if (invalidating) {
+      const { endpoint, name } = invalidating;
+      setNetworks((current) => current.map((network) => network.endpoint === endpoint
+        ? { endpoint, name, kind: "disconnected", workspaceReady: invalidating.kind === "connected" && invalidating.setup
+          ? true : invalidating.kind === "disconnected" ? invalidating.workspaceReady : undefined } : network));
+    }
     try {
-      const current = await update();
-      setStatus(current);
-      setEndpoint(current.endpoint ?? "");
+      await update();
     } catch (failure: unknown) {
-      setError(errorMessage(failure));
-      if (managed) {
+      setError({ endpoint: target || null, message: errorMessage(failure) });
+      if (reloadOnFailure) {
         try {
-          const current = await invoke<ConnectionStatus>("connection_status");
-          setStatus(current);
-          setEndpoint(current.endpoint ?? "");
+          await reloadOverview();
         } catch {
-          setStatus(emptyStatus);
           setSetupUnavailable(true);
         }
       }
@@ -121,7 +150,15 @@ export default function App() {
     event.preventDefault();
     const token = password.current?.value || null;
     const spkiSha512 = pin.current?.value.trim();
-    void run("Connecting…", () => invoke("connect", { endpoint, token, ...(spkiSha512 && { spkiSha512 }) }));
+    if (pin.current) pin.current.value = "";
+    const target = profile?.endpoint ?? endpoint;
+    void run("Connecting…", target, async () => {
+      rememberNetwork(await invoke<ConnectionStatus>("connect", {
+        endpoint: target, token, name: profile ? null : name, ...(spkiSha512 && { spkiSha512 }),
+      }));
+      setEndpoint("");
+      setName("");
+    }, profile);
   }
 
   async function redeem(event: FormEvent<HTMLFormElement>) {
@@ -142,7 +179,7 @@ export default function App() {
       inviteId.current = null;
       setUseInvite(false);
     } catch (failure: unknown) {
-      setError(errorMessage(failure));
+      setError({ endpoint, message: errorMessage(failure) });
     } finally {
       setPending(null);
     }
@@ -157,29 +194,30 @@ export default function App() {
   }
 
   function disconnect() {
-    void run("Disconnecting…", async () => {
-      await invoke("disconnect");
-      return { kind: "disconnected", endpoint: status.endpoint, workspaceReady: managed ? true : undefined };
-    });
+    if (!profile) return;
+    void run("Disconnecting…", profile.endpoint, () => invoke("disconnect", { endpoint: profile.endpoint }), profile);
   }
 
   function forget() {
+    if (!profile) return;
     setPath("choices");
     setUseInvite(false);
     setInviteResult(null);
     inviteId.current = null;
-    void run("Forgetting connection…", async () => {
-      await invoke("forget_connection");
-      return invoke<ConnectionStatus>("connection_status");
-    });
+    void run("Forgetting connection…", profile.endpoint, async () => {
+      await invoke("forget_connection", { endpoint: profile.endpoint });
+      setNetworks((current) => current.filter(({ endpoint }) => endpoint !== profile.endpoint));
+    }, profile);
   }
 
-  const connected = status.kind === "connected";
-  const savedEndpoint = endpoint === status.endpoint;
-  const managed = status.kind === "connected" ? status.setup !== undefined : status.workspaceReady !== undefined;
-  const fresh = status.kind === "disconnected" && !status.endpoint && !setupUnavailable;
-  const createIssue = status.kind === "disconnected" && status.createError ? errorMessage(status.createError) : null;
-  const showConnection = connected || managed || status.endpoint || (fresh && path === "join");
+  function addNetwork() {
+    if (password.current) password.current.value = "";
+    if (pin.current) pin.current.value = "";
+    setName("");
+    setEndpoint("");
+    setAdding(true);
+    setError(null);
+  }
 
   const settings = (
     <div className="settings">
@@ -205,9 +243,11 @@ export default function App() {
           <form onSubmit={(event) => {
             event.preventDefault();
             const fields = new FormData(event.currentTarget);
-            void run("Creating workspace…", () => invoke("create_workspace", {
-              name: fields.get("name"), purpose: fields.get("purpose"),
-            }), true);
+            void run("Creating workspace…", "", async () => {
+              rememberNetwork(await invoke<ConnectionStatus>("create_workspace", {
+                name: fields.get("name"), purpose: fields.get("purpose"),
+              }));
+            }, undefined, true);
           }}>
             <fieldset disabled={pending !== null}>
               <label htmlFor="pod-name">Parent pod name</label>
@@ -222,19 +262,22 @@ export default function App() {
           </form>
         </section>
       )}
-      {showConnection && <section className="panel" aria-labelledby="connection-heading">
+      {(networks.length > 0 || (fresh && path === "join")) && <section className="panel" aria-labelledby="connection-heading">
         <h2 id="connection-heading">{fresh ? "Join an existing workspace" : "Connection"}</h2>
-        {managed ? <>
-          <p className="network">{status.endpoint}</p>
+        {networks.length > 0 && !adding && <button type="button" disabled={pending !== null} onClick={addNetwork}>Add network</button>}
+        {managed && profile ? <>
+          <p className="network">{profile.endpoint}</p>
           <div className="actions">
             {connected
               ? <button type="button" disabled={pending !== null} onClick={disconnect}>Disconnect</button>
               : <button className="primary" type="button" disabled={pending !== null} onClick={() =>
-                  void run("Starting workspace…", () => invoke("connect", { endpoint: status.endpoint, token: null }), true)}>
-                  {status.workspaceReady ? "Reconnect" : "Resume setup"}
+                  void run("Starting workspace…", profile.endpoint, async () => {
+                    rememberNetwork(await invoke<ConnectionStatus>("connect", { endpoint: profile.endpoint, token: null }));
+                  }, undefined, true)}>
+                  {workspaceReady ? "Reconnect" : "Resume setup"}
                 </button>}
             <button type="button" disabled={pending !== null} onClick={() => setConfirmRemoval(!confirmRemoval)}>
-              {connected || status.workspaceReady ? "Remove workspace" : "Abandon setup"}
+              {connected || workspaceReady ? "Remove workspace" : "Abandon setup"}
             </button>
           </div>
           {confirmRemoval && <div>
@@ -242,10 +285,10 @@ export default function App() {
             <button type="button" disabled={pending !== null} onClick={() => {
               setConfirmRemoval(false);
               setPath("choices");
-              void run("Removing workspace…", async () => {
+              void run("Removing workspace…", profile.endpoint, async () => {
                 await invoke("remove_workspace");
-                return invoke<ConnectionStatus>("connection_status");
-              }, true);
+                await reloadOverview();
+              }, profile, true);
             }}>Delete workspace</button>
           </div>}
         </> : <>
@@ -257,10 +300,14 @@ export default function App() {
           </p>}
           <form onSubmit={useInvite ? redeem : connect} autoComplete="off">
             <fieldset disabled={pending !== null}>
+              {profile ? <h3>{profile.name}</h3> : !useInvite && <>
+                <label htmlFor="network-name">Network name (optional)</label>
+                <input id="network-name" maxLength={60} value={name} onChange={(event) => setName(event.currentTarget.value)} />
+              </>}
               <label htmlFor="endpoint">Relay HTTPS endpoint</label>
               <input id="endpoint" type="text" inputMode="url" spellCheck={false}
                 placeholder="https://relay.example.com/mcp" required
-                value={endpoint} onChange={(event) => editEndpoint(event.currentTarget.value)} />
+                value={profile?.endpoint ?? endpoint} readOnly={!!profile} onChange={(event) => editEndpoint(event.currentTarget.value)} />
               {useInvite && <>
                 <label htmlFor="invite-pod">Full pod ID</label>
                 <input id="invite-pod" name="pod" required maxLength={257} spellCheck={false}
@@ -269,19 +316,19 @@ export default function App() {
               <label htmlFor="token">{useInvite ? "Invite secret" : "Bearer token"}</label>
               <input key={useInvite ? "invite" : "bearer"} id="token" ref={password} type="password" autoComplete="off"
                 required={useInvite} maxLength={useInvite ? 77 : undefined}
-                spellCheck={false} aria-describedby={savedEndpoint ? "saved-token" : undefined} />
-              {savedEndpoint && <p className="field-note" id="saved-token">Leave blank to use the saved token.</p>}
+                spellCheck={false} aria-describedby={profile ? "saved-token" : undefined} />
+              {profile && <p className="field-note" id="saved-token">Leave blank to use the saved token.</p>}
               <label htmlFor="spki">SHA-512 SPKI pin (if issued)</label>
               <input id="spki" ref={pin} maxLength={128} spellCheck={false} autoComplete="off"
                 onChange={() => { if (useInvite) inviteId.current = null; }} />
               <div className="actions">
-                <button className="primary" type="submit">{useInvite ? "Redeem invite" : savedEndpoint ? "Reconnect" : "Connect"}</button>
+                <button className="primary" type="submit">{useInvite ? "Redeem invite" : profile ? "Reconnect" : "Connect"}</button>
                 {fresh && <button type="button" onClick={() => {
                   setError(null);
                   setUseInvite(!useInvite);
                 }}>{useInvite ? "Use a bearer instead" : "Use an invite"}</button>}
                 {connected && <button type="button" onClick={disconnect}>Disconnect</button>}
-                {status.endpoint && <button type="button" onClick={forget}>Forget connection</button>}
+                {profile && <button type="button" onClick={forget}>Forget connection</button>}
                 {fresh && <button type="button" onClick={() => {
                   setPath("choices");
                   setUseInvite(false);
@@ -293,21 +340,23 @@ export default function App() {
           </form>
         </>}
       </section>}
-      {error && error !== createIssue && <p className="error" role="alert">{error}</p>}
-      {connected && status.setup && <AgentSetup setup={status.setup} pending={pending !== null}
+      {error && error.message !== createIssue && (error.endpoint === null || error.endpoint === (profile?.endpoint ?? endpoint))
+        ? <p className="error" role="alert">{error.message}</p>
+        : profile?.kind === "disconnected" && profile.error && <p className="error" role="alert">{profile.error}</p>}
+      {profile?.kind === "connected" && profile.setup && <AgentSetup setup={profile.setup} pending={pending !== null}
         provision={(agent, token) => {
           setAgentStatus(false);
-          void run("Registering agent…", async () => {
-            const current = await invoke<ConnectionStatus>("provision_workspace_agent", {
-              sessionId: status.sessionId, agent, token,
-            });
+          void run("Registering agent…", profile.endpoint, async () => {
+            rememberNetwork(await invoke<ConnectionStatus>("provision_workspace_agent", {
+              sessionId: profile.sessionId, agent, token,
+            }));
             setAgentStatus(true);
-            return current;
-          }, true);
+          }, undefined, true);
         }}
-        rotate={() => void run("Rotating certificate…", () =>
-          invoke("rotate_workspace_certificate", { sessionId: status.sessionId }), true)} />}
-      {connected && status.setup && (pending || agentStatus) &&
+        rotate={() => void run("Rotating certificate…", profile.endpoint, async () => {
+          rememberNetwork(await invoke<ConnectionStatus>("rotate_workspace_certificate", { sessionId: profile.sessionId }));
+        }, undefined, true)} />}
+      {profile?.kind === "connected" && profile.setup && (pending || agentStatus) &&
         <p role="status">{pending ?? "Agent bearer registered."}</p>}
       <section className="panel" aria-labelledby="update-heading">
         <h2 id="update-heading">Updates</h2>
@@ -330,10 +379,10 @@ export default function App() {
     </div>
   );
 
-  if (connected) {
-    return <PodWorkspace key={status.sessionId} sessionId={status.sessionId} initial={status.listing}
-      endpoint={status.endpoint} initialRequests={path === "join" && (status.listing.pods.length === 0 || inviteResult !== null)}
-      initialChannel={status.setup?.pod} settings={settings} inFlight={inFlight} onConnectionLost={onConnectionLost} />;
+  if (networks.length > 0) {
+    return <PodWorkspace networks={networks} activeEndpoint={activeEndpoint} chooseNetwork={chooseNetwork}
+      initialRequests={path === "join" && profile?.kind === "connected" && (profile.listing.pods.length === 0 || inviteResult !== null)}
+      settings={settings} onConnectionLost={onConnectionLost} />;
   }
 
   return (

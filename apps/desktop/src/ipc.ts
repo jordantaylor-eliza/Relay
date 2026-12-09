@@ -1,5 +1,15 @@
 export type AgentInstructions = { endpoint: string; spkiSha512: string; pod: string };
 
+export type Profile = { endpoint: string; name: string };
+export type ConnectionStatus = Profile & (
+  | { kind: "disconnected"; error?: string; workspaceReady?: boolean }
+  | { kind: "connected"; listing: PodList; sessionId: string; setup?: AgentInstructions }
+);
+
+export type ConnectionOverview = { networks: ConnectionStatus[]; createError?: string };
+
+export type ConnectedNetwork = Extract<ConnectionStatus, { kind: "connected" }>;
+
 export type PodList = {
   actor: string;
   pods: { id: string; role: "owner" | "worker"; purpose: string | null; head?: string }[];
@@ -54,6 +64,8 @@ export type JoinRequest = {
 export function errorMessage(error: unknown): string {
   switch (error) {
     case "invalidEndpoint": return "Enter a Relay HTTPS URL without credentials, a query, or a fragment.";
+    case "invalidProfileName": return "Enter a network name up to 60 UTF-8 bytes without control characters.";
+    case "profileExists": return "This endpoint is already saved. Select its network to reconnect.";
     case "tokenRequired": return "Enter a token for this endpoint.";
     case "invalidToken": return "Enter the 64-character lowercase hex token from your Relay operator.";
     case "invalidInvite": return "This pod invite is invalid or unavailable.";

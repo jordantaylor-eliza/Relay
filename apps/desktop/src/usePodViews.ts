@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { activeWorkers, errorMessage, projectOf, type JoinRequest, type PodList, type Roster, type ThreadMessage } from "./ipc";
 import type { ClaimReceipt } from "./usePodWrites";
@@ -20,9 +20,7 @@ function advanced(head: string | undefined, seen: string | undefined) {
 export function usePodViews(
   initial: PodList,
   sessionId: string,
-  inFlight: RefObject<Promise<void> | null>,
   onConnectionLost: (failure: "authentication" | "disconnected") => void,
-  initialRequests: boolean,
   initialChannel?: string,
 ) {
   const [listing, setListing] = useState<PodList | null>(initial);
@@ -55,7 +53,7 @@ export function usePodViews(
     let waiting = false;
     let requested = false;
     let pod = initialChannel ?? null;
-    let reviewing = initialRequests;
+    let reviewing = false;
     let previousOwned = new Set(initial.pods.filter(({ role }) => role === "owner").map(({ id }) => id));
     let selection = 0;
     let thread: ThreadMessage[] = [];
@@ -108,7 +106,7 @@ export function usePodViews(
       const current = () => active && version === selection;
       let latest: PodList | undefined;
       try {
-        latest = await invoke<PodList>("list_pods");
+        latest = await invoke<PodList>("list_pods", { sessionId });
         if (!current()) return;
         const pods = latest.pods;
         const allowed = new Set(pods.map(({ id }) => id));
@@ -130,10 +128,10 @@ export function usePodViews(
         setListing(latest);
         if (!foreground()) return;
         if (target) {
-          const roster = await invoke<Roster>("read_pod", { pod: target });
+          const roster = await invoke<Roster>("read_pod", { sessionId, pod: target });
           if (!current() || !foreground()) return;
           const after = thread.at(-1)?.seq;
-          const added = await invoke<ThreadMessage[]>("read_thread", { pod: target, after });
+          const added = await invoke<ThreadMessage[]>("read_thread", { sessionId, pod: target, after });
           if (!current() || !foreground()) return;
           const delta = added.filter(({ seq }) => advanced(seq, after));
           if (delta.length) thread = [...thread, ...delta];
@@ -229,15 +227,8 @@ export function usePodViews(
         return;
       }
       waiting = true;
-      // A disconnected workspace can still have an IPC call finishing.
-      await inFlight.current;
-      if (active && foreground()) {
-        requested = false;
-        const work = poll();
-        inFlight.current = work;
-        await work;
-        if (inFlight.current === work) inFlight.current = null;
-      }
+      requested = false;
+      await poll();
       waiting = false;
       if (requested && active && foreground()) void refresh();
       else schedule();
@@ -320,7 +311,7 @@ export function usePodViews(
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
     document.addEventListener("visibilitychange", visibilityChanged);
-    if (initialRequests || initialChannel) void refresh();
+    if (initialChannel) void refresh();
     else schedule();
     return () => {
       active = false;
@@ -330,7 +321,7 @@ export function usePodViews(
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [initial, sessionId, inFlight, onConnectionLost, initialRequests, initialChannel]);
+  }, [initial, sessionId, onConnectionLost, initialChannel]);
 
   const unread = new Set(listing?.pods.filter(({ id, head }) => advanced(head, seen.get(id))).map(({ id }) => id));
   return { listing, selected, details, joinRequests, pendingCounts, issue, fresh, health, actions, unread };

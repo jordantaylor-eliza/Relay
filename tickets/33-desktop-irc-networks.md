@@ -4,7 +4,7 @@
 
 **Blocked by:** [32 (Desktop IRC projects)](32-desktop-irc-projects.md)
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Spec:** [Saved Relay networks](../docs/SPEC.md#saved-relay-networks)
 
