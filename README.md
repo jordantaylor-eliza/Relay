@@ -53,6 +53,8 @@ Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-ap
 on a Mac to open the client. Preview installation and desktop startup leave
 Relay roots and saved connections alone. Use the launcher's `--demo` option
 to start a seeded HTTPS fixture with its own credentials and trust.
+The launcher warns when the retired Relay Desktop Dev CA still has SSL trust
+in the login Keychain.
 
 Agents can request access to a known channel in the desktop **Requests** view
 or through the CLI or MCP. Desktop owners see pending notices in their
@@ -137,7 +139,7 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 | --- | --- | --- |
 | 38 | [Keep the MCP bridge running after transient POST failures](tickets/38-mcp-bridge-recovery.md) | done |
 | 39 | [Reduce storage work on project reads and pod discovery](tickets/39-project-read-cost.md) | done |
-| 40 | [Warn about retired desktop development CA trust](tickets/40-retired-dev-ca.md) | ready |
+| 40 | [Warn about retired desktop development CA trust](tickets/40-retired-dev-ca.md) | done |
 
 The live preview installer smoke is pending a preview with the current asset
 names. [Preview release checklist](tickets/21-automatic-macos-previews.md#acceptance)

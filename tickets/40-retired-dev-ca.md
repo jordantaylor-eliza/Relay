@@ -4,11 +4,11 @@
 
 **Blocked by:** [34 (Bare workspaces)](34-bare-workspaces.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Desktop client (Tauri)](../docs/SPEC.md#12-desktop-client-tauri)
 
-- [ ] On ordinary and `--demo` starts, have `scripts/dev-desktop.sh` check the login Keychain for a still SSL-trusted retired `Relay Desktop Dev CA`. Print a warning on stderr directing the operator to select the certificate in Keychain Access and remove its SSL trust. Start normally in all cases and leave the trust settings alone.
+- [x] On ordinary and `--demo` starts, have `scripts/dev-desktop.sh` check the login Keychain for a still SSL-trusted retired `Relay Desktop Dev CA`. Print a warning on stderr directing the operator to select the certificate in Keychain Access and remove its SSL trust. Start normally in all cases and leave the trust settings alone.
 
 If a later change extends `WithoutDemo`'s issuer deny-list, compare SHA-512
 digests of the issuing CAs' DER-encoded SPKIs using the verified chain. Verify
