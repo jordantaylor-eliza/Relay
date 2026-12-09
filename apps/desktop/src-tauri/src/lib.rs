@@ -121,7 +121,7 @@ impl Connection {
         self.networks.disconnect(&endpoint);
         workspace.stop().await;
         verify_relay_bundle().await?;
-        let token = match MacKeychain.owner(&endpoint)? {
+        let token = match MacKeychain.owner(&endpoint, workspace)? {
             Some(token) => token,
             None if workspace.needs_owner()? => {
                 let store = MacKeychain.probe_owner_access()?;

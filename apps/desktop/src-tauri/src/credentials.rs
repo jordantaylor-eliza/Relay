@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 use crate::{
     pin::Pin,
     transport::{ConnectionError, Endpoint, validate_token},
-    workspace::generate_owner_bearer,
+    workspace::{Workspace, generate_owner_bearer, owner_mapping},
 };
 
 const SERVICE: &str = "com.jordantaylor-eliza.relay";
@@ -169,6 +169,28 @@ fn login_item(account: &str) -> Result<ItemSearchOptions, Error> {
     Ok(item)
 }
 
+fn migrate_login_owner(
+    mappings: Option<&str>,
+    read_login: impl FnOnce() -> Result<Option<Token>, ConnectionError>,
+    save_protected: impl FnOnce(&[u8]) -> Result<(), Error>,
+    delete_login: impl FnOnce() -> Result<(), Error>,
+) -> Result<Option<Token>, ConnectionError> {
+    let Some(mappings) = mappings else {
+        return Ok(None);
+    };
+    let Some(token) = read_login()? else {
+        return Ok(None);
+    };
+    validate_token(&token)?;
+    let mapping = owner_mapping(&token);
+    if !mappings.lines().any(|line| line == mapping) {
+        return Err(ConnectionError::Authentication);
+    }
+    save_protected(&token).map_err(|_| ConnectionError::OwnerKeychain)?;
+    delete_login().map_err(|_| ConnectionError::OwnerKeychain)?;
+    Ok(Some(token))
+}
+
 impl MacKeychain {
     pub fn probe_owner_access(&self) -> Result<OwnerStore, ConnectionError> {
         // A read can report item not found even when the caller cannot write.
@@ -188,7 +210,11 @@ impl MacKeychain {
         Ok(store)
     }
 
-    pub fn owner(&self, endpoint: &Endpoint) -> Result<Option<Token>, ConnectionError> {
+    pub fn owner(
+        &self,
+        endpoint: &Endpoint,
+        workspace: &Workspace,
+    ) -> Result<Option<Token>, ConnectionError> {
         let account = endpoint.as_str();
         match generic_password(protected_options(account)) {
             Ok(token) => return Ok(Some(Zeroizing::new(token))),
@@ -197,14 +223,32 @@ impl MacKeychain {
                     || error.code() == ERR_SEC_MISSING_ENTITLEMENT => {}
             Err(_) => return Err(ConnectionError::OwnerKeychain),
         }
-        match login_item(account).and_then(|mut item| item.load_data(true).search()) {
-            Ok(mut items) if items.len() == 1 => match items.pop() {
-                Some(SearchResult::Data(token)) => Ok(Some(Zeroizing::new(token))),
+        let read_login =
+            || match login_item(account).and_then(|mut item| item.load_data(true).search()) {
+                Ok(mut items) if items.len() == 1 => match items.pop() {
+                    Some(SearchResult::Data(token)) => Ok(Some(Zeroizing::new(token))),
+                    _ => Err(ConnectionError::OwnerKeychain),
+                },
+                Err(error) if error.code() == errSecItemNotFound => Ok(None),
                 _ => Err(ConnectionError::OwnerKeychain),
-            },
-            Err(error) if error.code() == errSecItemNotFound => Ok(None),
-            _ => Err(ConnectionError::OwnerKeychain),
+            };
+        if is_unsigned_build()? {
+            return read_login();
         }
+        migrate_login_owner(
+            workspace.owner_mappings()?.as_deref(),
+            read_login,
+            |token| OwnerStore::Protected.save(account, token),
+            || match OwnerStore::Login.delete(account) {
+                Ok(()) => Ok(()),
+                Err(error) if error.code() == errSecItemNotFound => Ok(()),
+                Err(error) => {
+                    // Keep a failed deletion retryable when the protected write can be undone.
+                    let _ = OwnerStore::Protected.delete(account);
+                    Err(error)
+                }
+            },
+        )
     }
 
     pub fn create_owner(
@@ -243,6 +287,9 @@ impl MacKeychain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use data_encoding::HEXLOWER;
+    use sha2::{Digest, Sha512};
+    use std::cell::{Cell, RefCell};
 
     // Ticket 35 AC 8, unit
     #[test]
@@ -258,6 +305,63 @@ mod tests {
                 Err(ConnectionError::OwnerKeychain)
             ));
         }
+    }
+
+    // Ticket 35 AC 9, unit
+    #[test]
+    fn signed_owner_ignores_login_item_before_owner_mapping_exists() {
+        let read_login = Cell::new(false);
+        let token = migrate_login_owner(
+            None,
+            || {
+                read_login.set(true);
+                Ok(Some(Zeroizing::new(vec![b'a'; 64])))
+            },
+            |_| panic!("an unfinished workspace must not write a protected owner"),
+            || panic!("an unfinished workspace must not remove a login owner"),
+        )
+        .unwrap();
+        assert!(token.is_none());
+        assert!(!read_login.get());
+    }
+
+    // Ticket 35 AC 9, unit
+    #[test]
+    fn signed_owner_migrates_only_the_mapped_login_item() {
+        let token = vec![b'a'; 64];
+        let mappings = format!(
+            "{} relay-desktop-owner\n",
+            HEXLOWER.encode(&Sha512::digest(&token))
+        );
+        assert!(matches!(
+            migrate_login_owner(
+                Some(&mappings),
+                || Ok(Some(Zeroizing::new(vec![b'b'; 64]))),
+                |_| panic!("a mismatched owner must not be stored"),
+                || panic!("a mismatched owner must not be removed"),
+            ),
+            Err(ConnectionError::Authentication)
+        ));
+
+        let login = RefCell::new(Some(Zeroizing::new(token.clone())));
+        let protected = RefCell::new(None);
+        let migrated = migrate_login_owner(
+            Some(&mappings),
+            || Ok(login.borrow().clone()),
+            |value| {
+                protected.replace(Some(value.to_vec()));
+                Ok(())
+            },
+            || {
+                assert!(protected.borrow().is_some());
+                login.replace(None);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(migrated.as_deref(), Some(&token));
+        assert_eq!(protected.into_inner(), Some(token));
+        assert!(login.into_inner().is_none());
     }
 }
 

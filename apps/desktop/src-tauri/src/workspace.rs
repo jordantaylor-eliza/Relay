@@ -223,6 +223,13 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn owner_mappings(&self) -> Result<Option<String>, ConnectionError> {
+        if self.needs_owner()? {
+            return Ok(None);
+        }
+        read_mappings(&self.directory().join(TOKENS)).map(Some)
+    }
+
     pub async fn start(
         &mut self,
         token: &[u8],
@@ -232,7 +239,7 @@ impl Workspace {
         let mut manifest = self.manifest()?.ok_or(FAILED)?;
         let endpoint = endpoint(manifest.port)?;
         validate_token(token)?;
-        let mapping = format!("{} {OWNER}", HEXLOWER.encode(&Sha512::digest(token)));
+        let mapping = owner_mapping(token);
         let directory = self.directory();
         let root = self.root();
         self.stop().await;
@@ -457,6 +464,10 @@ fn save_manifest(directory: &Path, manifest: &Manifest) -> Result<(), Connection
 
 fn read_mappings(path: &Path) -> Result<String, ConnectionError> {
     String::from_utf8(read_private(path, MAX_TOKENS)?).map_err(|_| FAILED)
+}
+
+pub(crate) fn owner_mapping(token: &[u8]) -> String {
+    format!("{} {OWNER}", HEXLOWER.encode(&Sha512::digest(token)))
 }
 
 fn read_private(path: &Path, max: usize) -> Result<Vec<u8>, ConnectionError> {

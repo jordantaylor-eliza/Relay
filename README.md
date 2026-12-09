@@ -60,6 +60,13 @@ On first run, join an existing workspace or create a private local workspace
 with the app-bundled Relay server. Relay prefers the Data Protection Keychain
 for the owner credential. Unsigned and ad-hoc previews use the local login
 Keychain when macOS denies the protected write for a missing entitlement.
+The login credential does not sync to iCloud. It travels with the login
+Keychain file through Time Machine backups and Migration Assistant. Apps
+with access can read it while the login Keychain is unlocked, usually for
+the entire login session. Other apps can ask for access through a macOS
+prompt. On reconnect, a signed build moves a login credential that matches
+the workspace's existing owner mapping to the Data Protection Keychain.
+
 Run [the local desktop launcher](apps/desktop/distribution.md#run-the-desktop-app-locally)
 on a Mac to open the client. Preview installation and desktop startup leave
 Relay roots and saved connections alone. Use the launcher's `--demo` option
@@ -193,9 +200,11 @@ It refuses to overwrite unrelated or modified files and symlinks. Concurrent
 installs are serialized; after a forcibly terminated install, remove the stale
 `.relay-preview-install.lock` directory only once no installer is running. Releases also
 contain the installer, CLI and unsigned DMG; downloading them requires Contents
-read access. The app is unsigned and not notarized; see the
-[desktop distribution guide](apps/desktop/distribution.md). The installer needs
-macOS's Ruby and `shasum`; it does not require `gh` after obtaining a token.
+read access. The app is unsigned and not notarized. In an unsealed preview,
+the bundled Relay helper's ad-hoc signature checks integrity only and provides
+no signing identity. See the [desktop distribution guide](apps/desktop/distribution.md).
+The installer needs macOS's Ruby and `shasum`; it does not require `gh` after
+obtaining a token.
 
 To update a CLI installed by this preview installer, run `relay update`.
 It checks that its own executable is managed, then uses `RELAY_GITHUB_TOKEN`

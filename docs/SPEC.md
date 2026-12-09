@@ -722,7 +722,14 @@ Requests. After approval, the operator provides the regular bearer separately.
   with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. If the protected
   write returns `errSecMissingEntitlement (-34018)` on an unsigned or ad-hoc
   build, use a local, non-synchronizing generic password with the login
-  Keychain's native app access controls.
+  Keychain's native app access controls. The credential does not sync to
+  iCloud. It travels with the login Keychain file through Time Machine backups
+  and Migration Assistant. Apps with access can read it while the login
+  Keychain is unlocked, usually for the entire login session. Other apps can
+  request access through a macOS prompt. On a signed build with no protected
+  owner credential, read the login item only when the workspace has an
+  existing owner mapping. Require its SHA-512 digest to match the stored
+  owner mapping, save it to the protected store, and delete the login copy.
 - Use TLS 1.3 and verify the endpoint name. For an app-managed endpoint,
   pin the self-signed leaf's SHA-512 SPKI digest in the app's rustls verifier
   and in each client's verifier. Check certificate validity dates and
@@ -762,8 +769,10 @@ Distribute a universal DMG directly to the team. Use Developer ID Application
 signing with the hardened runtime, submit to Apple's notary service, staple
 the ticket, and verify the app signature, Gatekeeper assessment, and staple
 before publication. The unsigned preview publisher runs on Ubuntu and uploads
-the macOS artifacts after both macOS jobs pass. Keep signing and notarization
-credentials in a protected release workflow. PR builds use no release credentials.
+the macOS artifacts after both macOS jobs pass. For an unsealed preview, the
+bundled Relay helper's ad-hoc signature checks integrity only and provides no
+signing identity. Keep signing and notarization credentials in a protected
+release workflow. PR builds use no release credentials.
 [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/), [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ### Deferred

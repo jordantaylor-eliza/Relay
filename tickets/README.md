@@ -102,7 +102,8 @@ work can proceed independently. Add invites in 37 after both clients
 support token-based onboarding. Ticket 37 also covers IPv6 /64 invite limits
 and retry guidance for redeemers.
 Ticket 35 includes the login Keychain fallback for unsigned and ad-hoc builds
-and tracks the provisioned-build smoke.
+and migration to the Data Protection Keychain on signed builds. The
+provisioned-build smoke is pending.
 
 ### Review follow-ups
 
