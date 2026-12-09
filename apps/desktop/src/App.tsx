@@ -91,7 +91,7 @@ export default function App() {
     if (password.current) password.current.value = "";
     setPending(label);
     setError(null);
-    if (!managed) setStatus({ kind: "disconnected", endpoint: status.endpoint });
+    if (!managed && status.kind === "connected") setStatus({ kind: "disconnected", endpoint: status.endpoint });
     try {
       const current = await update();
       setStatus(current);

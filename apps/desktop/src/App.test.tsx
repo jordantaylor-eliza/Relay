@@ -214,6 +214,7 @@ test.each(["first run", "abandoned setup", "failed owner save"])("Unsigned build
     ipc.mockRejectedValueOnce("workspaceSignature").mockResolvedValueOnce(fresh);
   } else {
     ipc.mockResolvedValueOnce(fresh);
+    ipc.mockRejectedValueOnce("authentication");
   }
   ipc.mockResolvedValueOnce(session);
   render(<App />);
@@ -233,6 +234,13 @@ test.each(["first run", "abandoned setup", "failed owner save"])("Unsigned build
   fireEvent.click(screen.getByRole("button", { name: "Join an existing workspace" }));
   fireEvent.change(screen.getByLabelText("Relay HTTPS endpoint"), { target: { value: endpoint } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  if (scenario === "first run") {
+    expect(await screen.findByText("Relay rejected the token.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create a new workspace" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Join an existing workspace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  }
   expect(await screen.findByRole("button", { name: "#root/child" })).toBeTruthy();
 });
 
