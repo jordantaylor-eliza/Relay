@@ -9,7 +9,7 @@ mod credential_tests;
 
 use actions::{Claim, ClaimReceipt, WriteRequest, write_request};
 use credentials::{Credentials, MacKeychain, Token};
-use joins::{JoinRequest, JoinWrite};
+use joins::{ApprovalResult, JoinRequest, JoinWrite, ProjectApproval, ProjectCounts, ProjectJoin};
 use reqwest::Url;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -359,6 +359,72 @@ async fn write_join_request(
         .await
 }
 
+#[tauri::command]
+async fn owner_pending_counts(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<ProjectCounts, ConnectionError> {
+    let WriteRequest { session_id, .. } = write_request::<()>(request)?;
+    state
+        .lock()
+        .await
+        .call_session(session_id, async |session| {
+            session.client.owner_pending_counts().await
+        })
+        .await
+}
+
+#[tauri::command]
+async fn approve_project(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<Vec<ApprovalResult>, ConnectionError> {
+    let WriteRequest { session_id, input } = write_request::<ProjectApproval>(request)?;
+    state
+        .lock()
+        .await
+        .call_session(session_id, async |session| {
+            session
+                .client
+                .approve_project(&session.listing.actor, input)
+                .await
+        })
+        .await
+}
+
+#[tauri::command]
+async fn project_join_targets(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<Vec<PodId>, ConnectionError> {
+    let WriteRequest { session_id, input } = write_request::<PodId>(request)?;
+    state
+        .lock()
+        .await
+        .call_session(session_id, async |session| {
+            session.client.project_join_targets(&input).await
+        })
+        .await
+}
+
+#[tauri::command]
+async fn request_project_join(
+    state: State<'_, Mutex<Connection>>,
+    request: Value,
+) -> Result<(), ConnectionError> {
+    let WriteRequest { session_id, input } = write_request::<ProjectJoin>(request)?;
+    state
+        .lock()
+        .await
+        .call_session(session_id, async |session| {
+            session
+                .client
+                .request_project_join(&session.listing.actor, input)
+                .await
+        })
+        .await
+}
+
 pub fn navigation_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
     matches!(
         url.as_str(),
@@ -371,6 +437,10 @@ pub fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .invoke_handler(tauri::generate_handler![
             connect,
             connection_status,
+            owner_pending_counts,
+            approve_project,
+            project_join_targets,
+            request_project_join,
             disconnect,
             forget_connection,
             list_pods,

@@ -28,6 +28,13 @@ export type ThreadMessage = {
   content: MessageContent;
 };
 
+export function projectOf(pod: string) {
+  return pod.split("/")[0];
+}
+
+export type JoinSelection = Pick<JoinRequest, "pod" | "id">;
+export type ApprovalResult = JoinSelection & { status: "approved" | "stale" | "conflict" | "unauthorized" | "failed" };
+
 export type JoinRole = "worker" | "subpod_owner";
 
 export type JoinRequest = {

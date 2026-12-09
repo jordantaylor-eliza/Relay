@@ -1,7 +1,7 @@
 import type { JoinAction } from "./joinWrites";
 
 const syntax = [
-  "/join #POD", "/msg NICK TEXT", "/handoff STREAM NICK|--all TEXT",
+  "/join #POD", "/join [#]PARENT/*", "/msg NICK TEXT", "/handoff STREAM NICK|--all TEXT",
   "/steer STREAM TEXT", "/claim UUID", "/approve UUID [worker|subpod_owner]",
   "/deny UUID [REASON]", "/withdraw UUID", "/topic", "/help", "//TEXT",
 ];
@@ -12,6 +12,7 @@ type Input =
   | { kind: "text"; body: string }
   | { kind: "invalid" | "help" | "topic" }
   | { kind: "join"; pod: string }
+  | { kind: "joinProject"; parent: string }
   | { kind: "msg"; nick: string; body: string }
   | { kind: "handoff"; stream: string; nick: string; body: string }
   | { kind: "steer"; stream: string; body: string }
@@ -20,6 +21,7 @@ type Input =
 
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
 const channel = /^#[A-Za-z0-9_-]{1,128}(?:\/[A-Za-z0-9_-]{1,128})?$/;
+const project = /^#?([A-Za-z0-9_-]{1,128})\/\*$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function takeWord(input: string): [string, string] {
@@ -37,9 +39,12 @@ export function parseInput(line: string): Input {
     case "/topic":
       if (!first) return { kind: command === "/help" ? "help" : "topic" };
       break;
-    case "/join":
+    case "/join": {
       if (channel.test(first) && !rest) return { kind: "join", pod: first.slice(1) };
+      const parent = project.exec(first)?.[1];
+      if (parent && !rest) return { kind: "joinProject", parent };
       break;
+    }
     case "/msg":
       if (identifier.test(first) && rest.trim()) return { kind: "msg", nick: first, body: rest };
       break;

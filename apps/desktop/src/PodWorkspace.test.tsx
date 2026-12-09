@@ -59,6 +59,8 @@ function stub(overrides: CommandMocks = {}) {
     }),
     read_thread: (args?: InvokeArgs) => args && "after" in args && args.after ? [] : [message],
     list_join_requests: () => [],
+    owner_pending_counts: () => ({}),
+    project_join_targets: () => [],
     ...overrides,
   };
   ipc.mockImplementation(async (command, args) => {
@@ -667,7 +669,7 @@ describe("Desktop workspace navigation", () => {
     expect(screen.getByText("relay.test:443")).toBeTruthy();
 
     const group = within(screen.getByRole("list", { name: "root" }));
-    expect(group.getByRole("button", { name: childButton }).textContent).toContain(childButton);
+    expect(group.getByRole("button", { name: childButton }).textContent).toContain("#child");
     await click("#root");
     expect(screen.getByRole("heading", { name: "#root" })).toBeTruthy();
     expect(screen.getByText("owner", { selector: ".identity-role" })).toBeTruthy();
@@ -777,7 +779,7 @@ test("Channel groups and unread cursors", async () => {
   await showApp();
   const channel = () => screen.getByRole("button", { name: childButton });
   const marker = () => channel().getAttribute("aria-describedby");
-  expect(within(screen.getByRole("list", { name: "root" })).getByText("#root")).toBeTruthy();
+  expect(screen.getByRole("list", { name: "root" }).closest("details")?.querySelector("summary")?.textContent).toMatch(/^root/);
   expect(marker()).toBeNull();
   head = high.seq;
   showParent = true;
@@ -947,6 +949,7 @@ test("IRC join and approval commands use Requests actions", async () => {
   expect(joinScope(calls("write_join_request")[0]?.[1])).toEqual({ pod: "remote/exact", id: expect.any(String), action: { kind: "request" } });
   await irc("/join #root/*");
   expect(calls("write_join_request")).toHaveLength(1);
+  await click("Close outcomes");
   await irc("/join #root");
   expect(screen.getByRole("heading", { name: "#root" })).toBeTruthy();
   await irc(`/approve ${approveId}`);
@@ -1078,4 +1081,190 @@ test("An uncertain join reuses its UUID across Requests and IRC input", async ()
   fireEvent.change(screen.getByLabelText("Full channel ID"), { target: { value: "remote/exact" } });
   await click("Request access");
   expect(calls("write_join_request")[3]).not.toEqual(calls("write_join_request")[0]);
+});
+
+// Ticket 32 AC 1, UI
+test("IRC project groups counts and quick switcher", async () => {
+  let current = { ...delegatedListing, pods: [...delegatedListing.pods, listing.pods[0]] };
+  stub({
+    connection_status: () => ({ ...session, listing: current }),
+    list_pods: () => current,
+    owner_pending_counts: () => ({ root: 2, other: 5, hidden: 99 }),
+  });
+  const container = await showApp();
+  const dialog = container.querySelector("dialog");
+  if (!dialog) throw new Error("Missing channel switcher");
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+
+  current = { ...current, pods: current.pods.map((pod) => pod.id === child ? { ...pod, head: "12" } : pod) };
+  await click("Refresh");
+  const group = screen.getByRole("list", { name: "root" }).closest("details");
+  expect(group?.querySelector("summary")?.textContent).toMatch(/root.*1 unread.*2 pending/);
+  expect(container.textContent).not.toMatch(/5 pending|99 pending/);
+  expect(screen.queryByRole("button", { name: "#root" })).toBeNull();
+  const summary = group?.querySelector("summary");
+  if (!summary) throw new Error("Missing project disclosure");
+  fireEvent.click(summary);
+  expect(group?.hasAttribute("open")).toBe(false);
+  fireEvent.click(summary);
+  expect(group?.hasAttribute("open")).toBe(true);
+
+  const filter = screen.getByRole("searchbox", { name: "Filter channels" });
+  fireEvent.change(filter, { target: { value: "CHILD" } });
+  expect(screen.queryByRole("button", { name: "#other" })).toBeNull();
+  expect(screen.getByRole("button", { name: childButton })).toBeTruthy();
+
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const switcher = within(screen.getByRole("dialog", { name: "Switch channel" }));
+  const query = switcher.getByLabelText("Find a channel");
+  fireEvent.change(query, { target: { value: "#ROOT/CHILD" } });
+  const results = switcher.getByRole("list", { name: "Matching channels" });
+  expect(within(results).getAllByRole("button").map((result) => result.textContent)).toEqual([childButton]);
+  fireEvent.change(query, { target: { value: "hidden" } });
+  expect(switcher.getByText("No matching channels.")).toBeTruthy();
+  fireEvent.change(query, { target: { value: "child" } });
+  expect(query.closest("form")).toBeTruthy();
+  await act(async () => { query.closest("form")?.requestSubmit(); });
+  expect(screen.getByRole("heading", { name: childButton })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+// Ticket 32 AC 2, UI
+test("Owner overview and project approval preview", async () => {
+  const parent = { ...join, pod: "root", requester: "parent-visitor" };
+  const childRequests = Array.from({ length: 101 }, (_, i) => ({ ...join, id: `request-${i}`, requester: `visitor-${i}` }));
+  const otherRequest = { ...join, pod: "other", requester: "other-visitor" };
+  const current: PodList = { ...parentListing, pods: [...parentListing.pods, { id: "other", role: "owner", purpose: null }] };
+  let childQueue = childRequests;
+  let attempts = 0;
+  let remaining = 102;
+  const expected = [parent, ...childRequests.slice(0, 99)];
+  stub({
+    connection_status: () => ({ ...session, listing: current }),
+    list_pods: () => current,
+    owner_pending_counts: () => ({ root: remaining, other: 1 }),
+    list_join_requests: (args) => {
+      const scope = joinScope(args);
+      return scope === child ? childQueue : scope === "root" ? [parent] : scope === "other" ? [otherRequest] : [];
+    },
+    approve_project: () => {
+      attempts += 1;
+      if (attempts === 1) throw "unreachable";
+      remaining = 4;
+      childQueue = [...childRequests.slice(98), { ...join, id: "newcomer", requester: "newcomer" }];
+      return expected.map(({ pod, id }, i) => ({ pod, id, status: i === 99 ? "conflict" : "approved" }));
+    },
+  });
+  await showApp();
+  await click(childButton);
+  await click("Requests");
+  const rootQueue = region("Owner queues for root");
+  expect(region("Owner queues for other").getByText("other-visitor")).toBeTruthy();
+  expect(region("Owner queue for #root").getByText("parent-visitor")).toBeTruthy();
+  await act(async () => { fireEvent.click(rootQueue.getByRole("button", { name: "Approve all for this project" })); });
+  const preview = region("Project approval for root");
+  expect(preview.getAllByRole("listitem")).toHaveLength(100);
+  expect(preview.getByText(/parent-visitor · #root$/)).toBeTruthy();
+  expect(preview.queryByText(/visitor-99/)).toBeNull();
+  expect(calls("approve_project")).toHaveLength(0);
+  const rosterReads = calls("read_pod").length;
+  await act(async () => { fireEvent.click(preview.getByRole("button", { name: "Confirm approvals" })); });
+  expect(preview.getByRole("alert").textContent).toMatch(/could not confirm/);
+  await act(async () => { fireEvent.click(preview.getByRole("button", { name: "Retry reviewed approvals" })); });
+  const payload = { parent: "root", requests: expected.map(({ pod, id }) => ({ pod, id })) };
+  expect(calls("approve_project").map(([, args]) => joinScope(args))).toEqual([payload, payload]);
+  expect(preview.getAllByText(/Approved as Worker/)).toHaveLength(99);
+  expect(preview.getByText(/visitor-98.*already decided or changed/)).toBeTruthy();
+  expect(preview.queryByText(/newcomer/)).toBeNull();
+  expect(screen.getByText("0 unread · 4 pending")).toBeTruthy();
+  expect(calls("read_pod").length).toBeGreaterThan(rosterReads);
+});
+
+// Ticket 32 AC 3, UI
+test("IRC wildcard join previews and requests authorized project targets", async () => {
+  let current = listing;
+  let targets = [child, "root/new-team", "root/ineligible", "root/uncertain"];
+  let retry = false;
+  stub({
+    connection_status: () => ({ ...session, listing: current }),
+    list_pods: () => current,
+    project_join_targets: () => targets,
+    request_project_join: (args) => {
+      const input = joinScope(args);
+      if (!input || typeof input !== "object" || !("request" in input)
+        || !input.request || typeof input.request !== "object" || !("pod" in input.request)) throw "invalidWrite";
+      if (input.request.pod === "root/ineligible") throw "joinIneligible";
+      if (input.request.pod === "root/uncertain" && !retry) throw "unreachable";
+    },
+    write_join_request: () => {},
+  });
+  await showApp();
+  await irc("/join root/*");
+  expect(screen.getByRole("alert").textContent).toMatch(/Use \/join #root first/);
+  expect(calls("project_join_targets")).toHaveLength(0);
+  await irc("/join #root");
+  expect(joinScope(calls("write_join_request")[0]?.[1])).toMatchObject({ pod: "root" });
+  current = { ...current, pods: [...current.pods, { id: "root", purpose: null, role: "worker" }] };
+  await click("Refresh");
+  await irc("/join #root/*");
+  const preview = region("Join project root");
+  expect(preview.getByText("#root · Already a member")).toBeTruthy();
+  expect(preview.getByText("#root/child · Already a member")).toBeTruthy();
+  expect(preview.getByText("#root/new-team · Request access")).toBeTruthy();
+  expect(calls("request_project_join")).toHaveLength(0);
+  targets = [...targets, "root/later"];
+  await click("Confirm project joins");
+  const writes = calls("request_project_join");
+  expect(writes.map(([, args]) => joinScope(args))).toEqual(["new-team", "ineligible", "uncertain"].map((name) => ({
+    parent: "root", request: { pod: `root/${name}`, id: expect.any(String) },
+  })));
+  expect(preview.getByText(/new-team.*acknowledged/)).toBeTruthy();
+  expect(preview.getByText(/ineligible.*ineligible/)).toBeTruthy();
+  expect(preview.getByText(/uncertain.*unconfirmed/)).toBeTruthy();
+  retry = true;
+  await click("Retry unconfirmed joins");
+  expect(calls("request_project_join").slice(3)).toEqual([writes[2]]);
+  expect(preview.getByText(/uncertain.*acknowledged/)).toBeTruthy();
+  expect(preview.queryByText(/root\/later/)).toBeNull();
+  expect(calls("project_join_targets")).toHaveLength(1);
+});
+
+// Ticket 32 AC 4, UI
+test("IRC project data clears on role or session changes", async () => {
+  let current = parentListing;
+  let finish: () => void = () => { throw new Error("Missing in-flight approval"); };
+  const deferred = new Promise<unknown>((resolve) => {
+    finish = () => resolve([{ pod: child, id: join.id, status: "approved" }]);
+  });
+  stub({
+    connection_status: () => ({ ...session, listing: current }),
+    connect: () => ({ ...session, sessionId: "replacement", listing: current }),
+    list_pods: () => current,
+    owner_pending_counts: () => ({ root: 1 }),
+    list_join_requests: (args) => joinScope(args) === child ? [join] : [],
+    approve_project: () => deferred,
+    project_join_targets: () => [child, "root/private-child"],
+  });
+  await showApp();
+  await click("Requests");
+  await click("Approve all for this project");
+  await click("Confirm approvals");
+  current = { ...parentListing, pods: [{ ...parentListing.pods[0], role: "worker" }] };
+  await click("Refresh");
+  expect(screen.queryByText(/1 pending|visitor/)).toBeNull();
+  expect(screen.queryByRole("button", { name: childButton })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Project approval for root" })).toBeNull();
+
+  await click("#root");
+  await irc("/join root/*");
+  expect(region("Join project root").getByText(/private-child/)).toBeTruthy();
+  current = { ...listing, pods: [] };
+  await click("Refresh");
+  expect(screen.queryByText(/private-child/)).toBeNull();
+  await click("Settings");
+  await click("Reconnect");
+  expect(calls("connect")).toHaveLength(1);
+  await act(async () => { finish(); });
+  expect(screen.queryByText(/Approved as Worker|1 pending|private-child|visitor/)).toBeNull();
 });

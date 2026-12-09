@@ -13,7 +13,10 @@ use http_body_util::Full;
 use hyper::{Response, body::Bytes};
 use relay_desktop::{
     actions::{Claim, Handoff, Reply, SendMessage, Steer, WorkerTarget},
-    joins::{JoinAction, JoinRole, JoinWrite},
+    joins::{
+        ApprovalOutcome, JoinAction, JoinRole, JoinSelection, JoinState, JoinWrite,
+        ProjectApproval, ProjectJoin,
+    },
     transport::{RelayClient, tls_builder},
     views::{PodId, ThreadCursor},
 };
@@ -867,4 +870,203 @@ async fn relay_https_desktop_handoff_retries_once_in_scope() {
     assert_eq!(thread[0]["from"], "worker-1");
     assert_eq!(thread[0]["content"]["type"], "handoff");
     assert!(owner.read_thread(&parent, None).await.unwrap().is_empty());
+}
+
+// Ticket 32 AC 2, integration over the real Relay HTTPS endpoint.
+#[tokio::test]
+async fn relay_https_project_approval_reports_reviewed_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    let relay = serve(&root).await;
+    let owner = relay.connect_as(OWNER_TOKEN);
+    let outsider = relay.connect_as(OUTSIDER_TOKEN);
+    let other = relay.connect_as(EMPTY_TOKEN);
+    let owner_id = "owner".parse().unwrap();
+    let outsider_id = "outsider".parse().unwrap();
+    let parent = PodId::try_from("project".to_owned()).unwrap();
+    let child = PodId::try_from(CHILD.to_owned()).unwrap();
+    let approved = Uuid::new_v4();
+    let conflicting = Uuid::new_v4();
+    let unreviewed = Uuid::new_v4();
+    let missing = Uuid::new_v4();
+
+    for (pod, id) in [(&child, approved), (&parent, conflicting)] {
+        outsider
+            .write_join_request(
+                &outsider_id,
+                JoinWrite {
+                    pod: pod.clone(),
+                    id,
+                    action: JoinAction::Request {},
+                },
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        serde_json::to_value(owner.owner_pending_counts().await.unwrap()).unwrap(),
+        json!({"project":2})
+    );
+    assert!(outsider.owner_pending_counts().await.unwrap().is_empty());
+    outsider
+        .write_join_request(
+            &outsider_id,
+            JoinWrite {
+                pod: parent.clone(),
+                id: conflicting,
+                action: JoinAction::Withdraw {},
+            },
+        )
+        .await
+        .unwrap();
+    other
+        .write_join_request(
+            &"without-pods".parse().unwrap(),
+            JoinWrite {
+                pod: child.clone(),
+                id: unreviewed,
+                action: JoinAction::Request {},
+            },
+        )
+        .await
+        .unwrap();
+
+    let batch = || ProjectApproval {
+        parent: parent.clone(),
+        requests: [
+            (&child, approved),
+            (&parent, conflicting),
+            (&child, missing),
+        ]
+        .into_iter()
+        .map(|(pod, id)| JoinSelection {
+            pod: pod.clone(),
+            id,
+        })
+        .collect(),
+    };
+    assert!(matches!(
+        outsider.approve_project(&outsider_id, batch()).await,
+        Err(ConnectionError::AccessDenied)
+    ));
+    let mut duplicate = batch();
+    duplicate.requests.push(JoinSelection {
+        pod: child.clone(),
+        id: approved,
+    });
+    assert!(matches!(
+        owner.approve_project(&owner_id, duplicate).await,
+        Err(ConnectionError::InvalidWrite)
+    ));
+    for _ in 0..2 {
+        let results = owner.approve_project(&owner_id, batch()).await.unwrap();
+        assert_eq!(
+            results.iter().map(|result| result.id).collect::<Vec<_>>(),
+            [approved, conflicting, missing]
+        );
+        assert!(
+            matches!(&results[0].outcome, ApprovalOutcome::Approved { request }
+            if matches!(&request.state, JoinState::Approved { actor, role: JoinRole::Worker, .. } if actor == &owner_id))
+        );
+        assert!(matches!(results[1].outcome, ApprovalOutcome::Conflict));
+        assert!(matches!(results[2].outcome, ApprovalOutcome::Stale));
+    }
+    assert_eq!(
+        serde_json::to_value(owner.owner_pending_counts().await.unwrap()).unwrap(),
+        json!({"project":1})
+    );
+    assert!(
+        owner
+            .list_join_requests(&owner_id, Some(&child))
+            .await
+            .unwrap()
+            .iter()
+            .any(|item| item.id == unreviewed && matches!(item.state, JoinState::Pending {}))
+    );
+
+    let long_parent = "p".repeat(128);
+    let long_child = format!("{long_parent}/{}", "c".repeat(128));
+    for name in [&long_parent, &long_child] {
+        run(&root, "owner", &["pod", "create", name]).await;
+    }
+    let long_batch = |count| ProjectApproval {
+        parent: PodId::try_from(long_parent.clone()).unwrap(),
+        requests: (0..count)
+            .map(|_| JoinSelection {
+                pod: PodId::try_from(long_child.clone()).unwrap(),
+                id: Uuid::new_v4(),
+            })
+            .collect(),
+    };
+    let results = owner
+        .approve_project(&owner_id, long_batch(100))
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 100);
+    assert!(
+        results
+            .iter()
+            .all(|result| matches!(result.outcome, ApprovalOutcome::Stale))
+    );
+    assert!(matches!(
+        owner.approve_project(&owner_id, long_batch(101)).await,
+        Err(ConnectionError::InvalidWrite)
+    ));
+}
+
+// Ticket 32 AC 3, integration at the desktop transport boundary.
+#[tokio::test]
+async fn relay_https_project_join_rechecks_parent_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    create_pods(&root).await;
+    let relay = serve(&root).await;
+    let worker = relay.connect_as(TOKEN);
+    let owner = relay.connect_as(OWNER_TOKEN);
+    let parent = PodId::try_from("project".to_owned()).unwrap();
+    let child = PodId::try_from("project/another".to_owned()).unwrap();
+    let actor: relay_schema::Identifier = "worker-1".parse().unwrap();
+    let id = Uuid::new_v4();
+    let join = || ProjectJoin {
+        parent: parent.clone(),
+        request: JoinSelection {
+            pod: child.clone(),
+            id,
+        },
+    };
+    assert!(matches!(
+        worker.project_join_targets(&parent).await,
+        Err(ConnectionError::AccessDenied)
+    ));
+    run(&root, "owner", &["pod", "create", "project/another"]).await;
+    owner
+        .grant_worker(WorkerTarget {
+            pod: parent.clone(),
+            agent: actor.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(worker.project_join_targets(&parent).await.unwrap()).unwrap(),
+        json!(["project/another", CHILD])
+    );
+    owner
+        .revoke_worker(WorkerTarget {
+            pod: parent.clone(),
+            agent: actor.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        worker.request_project_join(&actor, join()).await,
+        Err(ConnectionError::ProjectAccessDenied)
+    );
+    assert!(
+        worker
+            .list_join_requests(&actor, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
