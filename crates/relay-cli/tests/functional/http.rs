@@ -25,6 +25,9 @@ use ureq::{
 
 use super::{ID, at, fails, output};
 
+#[path = "hosted.rs"]
+mod hosted;
+
 pub(super) const ALICE: &str = "19e7bdbb19b678b42e99bb97a2ebf2e76c56179deadaf00f28a6b58546daed72";
 pub(super) const BOB: &str = "65ab5b22dfcceaed444b10941562a235c3434e3c9352386132c0a8f2acf19be4";
 pub(super) const UNKNOWN: &str = "0863117fcf151ba5c5b309148dc277c77e8813a3636722a9ff1b89d1d3c20c63";
@@ -35,22 +38,29 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(25);
 pub(super) struct Server {
     child: Child,
     stderr: mpsc::Receiver<String>,
+    startup_log: String,
     pub(super) url: String,
     pub(super) addr: SocketAddr,
 }
 
 impl Server {
     fn start(root: &Path, token_file: &Path, args: &[&str]) -> Self {
-        let mut child = Command::new(assert_cmd::cargo::cargo_bin!("relay"))
-            .env_remove("RELAY_ROOT")
-            .env("RELAY_AGENT", "inherited-agent")
-            .arg("--root")
-            .arg(root)
-            .args(["mcp", "--http", "--port", "0", "--token-file"])
-            .arg(token_file)
-            .args(args)
+        Self::spawn(
+            Command::new(assert_cmd::cargo::cargo_bin!("relay"))
+                .env_remove("RELAY_ROOT")
+                .env("RELAY_AGENT", "inherited-agent")
+                .arg("--root")
+                .arg(root)
+                .args(["mcp", "--http", "--port", "0", "--token-file"])
+                .arg(token_file)
+                .args(args),
+        )
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -66,6 +76,7 @@ impl Server {
         let mut server = Self {
             child,
             stderr,
+            startup_log: String::new(),
             url: String::new(),
             addr: "127.0.0.1:0".parse().unwrap(),
         };
@@ -86,6 +97,7 @@ impl Server {
             .unwrap()
             .parse()
             .unwrap();
+        server.startup_log = line;
         server
     }
 }

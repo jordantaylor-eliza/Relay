@@ -3,7 +3,7 @@
 mod http;
 mod input;
 
-pub use http::HttpServer;
+pub use http::{HostedTls, HttpServer, serve_hosted};
 
 use std::sync::Arc;
 
