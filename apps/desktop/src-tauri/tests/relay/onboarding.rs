@@ -23,6 +23,11 @@ async fn create(workspace: &mut Workspace) -> Endpoint {
         .unwrap()
 }
 
+fn occupy(endpoint: &Endpoint) -> std::net::TcpListener {
+    let url = reqwest::Url::parse(endpoint.as_str()).unwrap();
+    std::net::TcpListener::bind(("127.0.0.1", url.port().unwrap())).unwrap()
+}
+
 fn as_agent(setup: &AgentSetup, token: &str) -> RelayClient {
     RelayClient::with_tls(
         setup.endpoint.clone(),
@@ -36,15 +41,22 @@ fn as_agent(setup: &AgentSetup, token: &str) -> RelayClient {
 pub async fn relay_https_bootstrap_creates_one_parent_and_resumes() {
     let (dir, mut original) = workspace();
     let endpoint = create(&mut original).await;
-    assert_eq!(original.saved().unwrap().unwrap().1, false);
+    assert!(original.needs_owner().unwrap());
+    let occupied = occupy(&endpoint);
+    assert!(matches!(
+        original.start(OWNER_TOKEN.as_bytes(), false).await,
+        Err(ConnectionError::Workspace)
+    ));
+    assert!(!original.saved().unwrap().unwrap().1);
     drop(original);
+    drop(occupied);
 
     let mut resumed = Workspace::new(dir.path().join("app"), relay_binary());
     assert_eq!(
         resumed.saved().unwrap().unwrap().0.as_str(),
         endpoint.as_str()
     );
-    assert!(resumed.needs_owner().unwrap());
+    assert!(!resumed.needs_owner().unwrap());
     let (client, listing, setup) = resumed.start(OWNER_TOKEN.as_bytes(), false).await.unwrap();
     assert_eq!(setup.endpoint.as_str(), endpoint.as_str());
     assert_eq!(listing.actor.as_str(), "relay-desktop-owner");
@@ -258,6 +270,20 @@ pub async fn relay_https_bootstrap_pins_named_leaf_and_rotates() {
         .await
         .is_err()
     );
+
+    let pending = create(&mut workspace).await;
+    let occupied = occupy(&pending);
+    assert!(
+        workspace
+            .start(OWNER_TOKEN.as_bytes(), false)
+            .await
+            .is_err()
+    );
+    assert!(leaf.is_file());
+    workspace.remove().await.unwrap();
+    assert!(!leaf.exists());
+    assert!(workspace.saved().unwrap().is_none());
+    drop(occupied);
 }
 
 pub async fn relay_https_bootstrap_keeps_credentials_private() {

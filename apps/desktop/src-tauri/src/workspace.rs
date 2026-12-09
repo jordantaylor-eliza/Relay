@@ -146,6 +146,7 @@ impl Workspace {
                 .read(true)
                 .write(true)
                 .create(true)
+                .truncate(false)
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                 .open(self.data.join(".workspace-lock"))
@@ -175,29 +176,8 @@ impl Workspace {
             .and_then(|listener| listener.local_addr())
             .map_err(|_| FAILED)?
             .port();
-        for args in [
-            vec!["init"],
-            vec![
-                "pod",
-                "create",
-                parent.name.as_str(),
-                "--purpose",
-                &parent.purpose,
-            ],
-        ] {
-            let command = self
-                .command(&root)
-                .env("RELAY_AGENT", OWNER)
-                .args(args)
-                .status();
-            if !tokio::time::timeout(Duration::from_secs(10), command)
-                .await
-                .map_err(|_| FAILED)?
-                .map_err(|_| FAILED)?
-                .success()
-            {
-                return Err(FAILED);
-            }
+        if !self.bootstrap(&root, &["init"]).await?.success() {
+            return Err(FAILED);
         }
         let metadata = private_metadata(&root, true).map_err(|_| FAILED)?;
         let manifest = Manifest {
@@ -232,6 +212,7 @@ impl Workspace {
         validate_token(token)?;
         let mapping = format!("{} {OWNER}", HEXLOWER.encode(&Sha512::digest(token)));
         let directory = self.directory();
+        let root = self.root();
         self.stop().await;
         let tokens = directory.join(TOKENS);
         if self.needs_owner()? {
@@ -240,6 +221,20 @@ impl Workspace {
         let mappings = read_mappings(&tokens)?;
         if !mappings.lines().any(|line| line == mapping) {
             return Err(ConnectionError::Authentication);
+        }
+        if !manifest.ready {
+            // A prior attempt may have committed the pod. Verify it through authenticated MCP below.
+            self.bootstrap(
+                &root,
+                &[
+                    "pod",
+                    "create",
+                    manifest.parent.name.as_str(),
+                    "--purpose",
+                    &manifest.parent.purpose,
+                ],
+            )
+            .await?;
         }
         let path = directory.join(LEAF);
         let mut leaf = match private_metadata(&path, false) {
@@ -268,7 +263,7 @@ impl Workspace {
         let (pin, expires) = leaf.ok_or(FAILED)?;
         let client = RelayClient::with_tls(endpoint.clone(), token, pin.tls()?)?;
         let mut child = self
-            .command(&self.root())
+            .command(&root)
             .args([
                 "mcp",
                 "--http",
@@ -362,6 +357,23 @@ impl Workspace {
             fs::remove_dir_all(self.directory()).map_err(|_| FAILED)?;
         }
         Ok(())
+    }
+
+    async fn bootstrap(
+        &self,
+        root: &Path,
+        args: &[&str],
+    ) -> Result<std::process::ExitStatus, ConnectionError> {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            self.command(root)
+                .env("RELAY_AGENT", OWNER)
+                .args(args)
+                .status(),
+        )
+        .await
+        .map_err(|_| FAILED)?
+        .map_err(|_| FAILED)
     }
 
     fn command(&self, root: &Path) -> Command {
