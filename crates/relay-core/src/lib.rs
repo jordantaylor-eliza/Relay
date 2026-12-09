@@ -62,8 +62,6 @@ pub enum Error {
     PodDelegateNotFound,
     #[error("pod invite is invalid or unavailable")]
     PodInviteInvalid,
-    #[error("pod invite redemption is rate limited")]
-    PodInviteRateLimited,
     #[error("pod invite capacity reached")]
     PodInviteCapacity,
     #[error("could not generate a pod invite")]

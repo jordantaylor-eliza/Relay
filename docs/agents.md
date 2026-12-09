@@ -183,7 +183,9 @@ The issue command prints the secret and its public revocation UUID. Keep
 the output private. The same operations are available to authenticated owners
 through the MCP tools `pod_invite_issue` and `pod_invite_revoke`. Share
 the verified MCP HTTPS URL, the full pod ID, the secret, and the SPKI pin
-if the endpoint uses one. The invite expires after 24 hours.
+if the endpoint uses one. Relay treats pod IDs as public identifiers. The
+invite expires after 24 hours. Revocation applies only to outstanding
+invites. To refuse access after redemption, deny the pending request.
 
 On the desktop, choose **Join an existing workspace** and **Use an invite**.
 For the CLI, put the secret in a private file and redirect stdin.

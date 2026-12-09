@@ -1196,22 +1196,25 @@ fn invite_redemption_rate_limits_by_source_and_pod() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     invite_pods(root);
-    let invite = issue_invite(root, "other", "bob");
+    let work_invite = issue_invite(root, "work", "bob");
+    let other_invite = issue_invite(root, "other", "bob");
     let unknown = json!(format!("relay-invite-{}", "0".repeat(64)));
     let (server, roots) = native_tls(root);
-    let attempt = redemption("work", ID, &unknown);
-    for tick in 1..=11 {
+    let status = |server: &Server, forwarded: &str, body: &Value| {
+        tls_response(tls_post(server, &roots, "/mcp/invite", forwarded, body)).0
+    };
+    let invalid = redemption("work", ID, &unknown);
+    let valid = redemption("work", ID, &work_invite["secret"]);
+    for tick in 1..=10 {
         let forwarded = format!("X-Forwarded-For: 192.0.2.{tick}\r\n");
-        let (status, _) = tls_response(tls_post(
-            &server,
-            &roots,
-            "/mcp/invite",
-            &forwarded,
-            &attempt,
-        ));
-        assert_eq!(status, if tick <= 10 { 403 } else { 429 });
+        assert_eq!(status(&server, &forwarded, &invalid), 403);
     }
+    assert_eq!(
+        status(&server, "X-Forwarded-For: 192.0.2.11\r\n", &valid),
+        403
+    );
     drop(server);
+
     let server = Server::start(
         root,
         &root.join("tokens"),
@@ -1224,46 +1227,45 @@ fn invite_redemption_rate_limits_by_source_and_pod() {
             "127.0.0.1",
         ],
     );
-    for last in 1..=6 {
+    // The earlier direct attempts still occupy ten slots after restart.
+    for last in 1..=5 {
         let forwarded = format!("X-Forwarded-For: 192.0.2.{last}\r\n");
-        // The earlier direct attempts still occupy ten slots after restart.
-        for _ in 0..if last == 6 { 0 } else { 10 } {
-            assert_eq!(
-                tls_response(tls_post(
-                    &server,
-                    &roots,
-                    "/mcp/invite",
-                    &forwarded,
-                    &attempt
-                ))
-                .0,
-                403
-            );
+        for _ in 0..10 {
+            assert_eq!(status(&server, &forwarded, &invalid), 403);
         }
-        assert_eq!(
-            tls_response(tls_post(
+        assert_eq!(status(&server, &forwarded, &valid), 403);
+    }
+    let forwarded = "X-Forwarded-For: 192.0.2.6\r\n";
+    assert_eq!(status(&server, forwarded, &valid), 403);
+    assert_eq!(
+        status(
+            &server,
+            forwarded,
+            &redemption("other", ID, &other_invite["secret"])
+        ),
+        200
+    );
+}
+
+#[test]
+fn invite_redemption_rate_limit_does_not_disclose_pod_existence() {
+    let dir = tempdir().unwrap();
+    invite_pods(dir.path());
+    let (server, roots) = native_tls(dir.path());
+    let unknown = json!(format!("relay-invite-{}", "0".repeat(64)));
+    for pair in 0..31 {
+        let expected = if pair < 30 { 403 } else { 429 };
+        for pod in ["work/child", "work/missing"] {
+            let (status, _) = tls_response(tls_post(
                 &server,
                 &roots,
                 "/mcp/invite",
-                &forwarded,
-                &attempt
-            ))
-            .0,
-            429
-        );
+                "",
+                &redemption(pod, ID, &unknown),
+            ));
+            assert_eq!(status, expected);
+        }
     }
-    let forwarded = "X-Forwarded-For: 192.0.2.6\r\n";
-    assert_eq!(
-        tls_response(tls_post(
-            &server,
-            &roots,
-            "/mcp/invite",
-            forwarded,
-            &redemption("other", ID, &invite["secret"])
-        ))
-        .0,
-        200
-    );
 }
 
 #[test]

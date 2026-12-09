@@ -57,7 +57,7 @@ export function errorMessage(error: unknown): string {
     case "tokenRequired": return "Enter a token for this endpoint.";
     case "invalidToken": return "Enter the 64-character lowercase hex token from your Relay operator.";
     case "invalidInvite": return "This pod invite is invalid or unavailable.";
-    case "inviteRateLimited": return "Too many attempts for this pod. Try again in a minute.";
+    case "inviteRateLimited": return "Too many invite attempts. Try again in a minute.";
     case "invalidPin": return "Enter the 128-digit SHA-512 SPKI pin from the workspace owner.";
     case "ownerKeychain": return "Could not access the device-only credential in macOS Keychain. Local workspace creation requires an app signed for Keychain access.";
     case "workspace": return "Could not open the local workspace or start its Relay server.";

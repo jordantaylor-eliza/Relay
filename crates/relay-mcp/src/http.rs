@@ -140,6 +140,7 @@ impl HttpServer {
                         hosts: self.allowed_hosts,
                         exact_host,
                         trusted_proxy: self.invite_trusted_proxy,
+                        sources: Default::default(),
                     })),
             );
         }

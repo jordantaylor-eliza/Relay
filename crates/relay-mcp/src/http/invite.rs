@@ -1,6 +1,8 @@
 use std::{
+    collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -19,12 +21,40 @@ use zeroize::Zeroizing;
 use super::REQUEST_TIMEOUT;
 
 pub(super) const PATH: &str = "/mcp/invite";
+const SOURCE_WINDOW: Duration = Duration::from_secs(60);
+const SOURCE_ATTEMPTS: u8 = 60;
+const MAX_SOURCES: usize = 1024;
+
+#[derive(Default)]
+pub(super) struct SourceLimiter(HashMap<IpAddr, (Instant, u8)>);
+
+impl SourceLimiter {
+    fn admit(&mut self, source: IpAddr, now: Instant) -> bool {
+        if self.0.len() == MAX_SOURCES && !self.0.contains_key(&source) {
+            self.0
+                .retain(|_, (start, _)| now.duration_since(*start) < SOURCE_WINDOW);
+            if self.0.len() == MAX_SOURCES {
+                return false;
+            }
+        }
+        let (start, count) = self.0.entry(source).or_insert((now, 0));
+        if now.duration_since(*start) >= SOURCE_WINDOW {
+            (*start, *count) = (now, 0);
+        }
+        if *count == SOURCE_ATTEMPTS {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+}
 
 pub(super) struct InviteState {
     pub relay: Arc<Relay<LocalDirStorage>>,
     pub hosts: Vec<String>,
     pub exact_host: Option<String>,
     pub trusted_proxy: Option<IpAddr>,
+    pub sources: Mutex<SourceLimiter>,
 }
 
 #[derive(Deserialize)]
@@ -97,25 +127,40 @@ pub(super) async fn redeem(
     let Ok(Redemption { pod, id, secret }) = serde_json::from_slice(&bytes) else {
         return invalid();
     };
+    // The public rate limit depends only on the source and runs before any pod storage access.
+    match state
+        .sources
+        .lock()
+        .map(|mut limiter| limiter.admit(source.to_canonical(), Instant::now()))
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, "60")],
+                "pod invite redemption is rate limited",
+            )
+                .into_response();
+        }
+        Err(_) => return unavailable(),
+    }
     let result = tokio::task::spawn_blocking(move || {
         state.relay.redeem_pod_invite(&pod, source, &secret, id)
     })
     .await;
     match result {
         Ok(Ok(join)) => ([(header::CACHE_CONTROL, "no-store")], Json(join)).into_response(),
-        Ok(Err(Error::PodInviteRateLimited)) => (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, "60")],
-            "pod invite redemption is rate limited",
-        )
-            .into_response(),
         Ok(Err(Error::PodInviteInvalid | Error::PodNotFound)) => invalid(),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "pod invite redemption unavailable",
-        )
-            .into_response(),
+        _ => unavailable(),
     }
+}
+
+fn unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "pod invite redemption unavailable",
+    )
+        .into_response()
 }
 
 fn path_only(uri: &Uri) -> bool {
@@ -132,4 +177,26 @@ fn host_matches(host: &Authority, allowed: &str) -> bool {
     host.host()
         .trim_matches(['[', ']'])
         .eq_ignore_ascii_case(allowed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_source_limiter_keeps_its_state_bounded() {
+        let mut limiter = SourceLimiter::default();
+        let now = Instant::now();
+        let source = |last: usize| IpAddr::from((last as u32).to_be_bytes());
+        for index in 0..MAX_SOURCES {
+            assert!(limiter.admit(source(index), now));
+        }
+        assert!(!limiter.admit(source(MAX_SOURCES), now));
+        for _ in 1..SOURCE_ATTEMPTS {
+            assert!(limiter.admit(source(0), now));
+        }
+        assert!(!limiter.admit(source(0), now));
+        assert!(limiter.admit(source(MAX_SOURCES), now + SOURCE_WINDOW));
+        assert_eq!(limiter.0.len(), 1);
+    }
 }

@@ -247,7 +247,7 @@ fn admit_attempt(
         _ => return Err(invalid()),
     };
     if !limiter.admit(source.to_canonical(), now) {
-        return Err(Error::PodInviteRateLimited);
+        return Err(Error::PodInviteInvalid);
     }
     let bytes = serde_json::to_vec(&limiter).map_err(|_| invalid())?;
     storage.put(
