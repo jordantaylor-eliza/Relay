@@ -369,7 +369,7 @@ impl RelayMcp {
     }
 
     #[tool(
-        description = "List your own requests, audit an owned pod, or use owner_pending to get pending requests and counts for owned scopes. Returns up to 100 records.",
+        description = "List your own requests, audit an owned pod, or use owner_pending to get pending requests and counts for owned scopes. Returns up to 100 records. The owner_pending overview reads each pod separately, so concurrent decisions can briefly make counts stale. Bulk approval rechecks each item at commit.",
         input_schema = schema_for_input::<PodJoinListInput>().expect("pod_join_list has an object schema")
     )]
     async fn pod_join_list(&self, args: JsonObject) -> CallToolResult {
@@ -388,7 +388,7 @@ impl RelayMcp {
     }
 
     #[tool(
-        description = "As parent owner, approve the exact reviewed requests in one project as workers.",
+        description = "As parent owner, approve up to 100 reviewed requests in one project as workers.",
         input_schema = schema_for_input::<PodJoinApproveProjectInput>().expect("pod_join_approve_project has an object schema")
     )]
     async fn pod_join_approve_project(&self, args: JsonObject) -> CallToolResult {

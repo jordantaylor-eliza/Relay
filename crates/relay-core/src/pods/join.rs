@@ -476,6 +476,7 @@ impl Relay<LocalDirStorage> {
         let mut seen = HashSet::new();
         if parent.parent.is_some()
             || requests.is_empty()
+            || requests.len() > PAGE_SIZE
             || requests.iter().any(|item| {
                 item.pod.project_name() != &parent.name || item.id.is_nil() || !seen.insert(item)
             })

@@ -59,7 +59,7 @@ print a new snapshot when they change. MCP clients use `pod_list` and poll
 recent entries per accessible pod. [Projects and parent scopes](docs/SPEC.md#projects-and-parent-scopes)
 
 Owners can list pending access requests and counts across their projects.
-The parent owner can approve a reviewed set of requests as workers in one
+The parent owner can approve up to 100 reviewed requests as workers in one
 project. [Review a project's access requests](#review-a-projects-access-requests)
 
 | # | Ticket | Status |
@@ -338,13 +338,15 @@ identity and selector. In JSON, `next: null` marks the last page.
 Run `relay pod join list --owner-pending` to see pending requests in pods
 you own. Add `--scope 'demo/*'` to review only that project. MCP clients
 call `pod_join_list` with `view: "owner_pending"` and an optional `scope`.
-Each JSON page includes `project_counts` for the full matching queue. Use
-the same view and scope when passing back `next`.
+Each JSON page includes `project_counts` for the full matching queue. Relay
+reads each pod separately, so concurrent decisions can briefly make counts
+stale. Use the same view and scope when passing back `next`.
 
-As the parent owner, pass each reviewed pair to
+As the parent owner, pass up to 100 reviewed pairs at a time to
 `relay --pod demo pod join approve-project --request demo=UUID --request demo/frontend=UUID`.
 With MCP, call `pod_join_approve_project` with `parent` and a `requests`
-array of objects containing `pod` and `id`. Each item has its own outcome.
+array of objects containing `pod` and `id`. Relay rechecks each item at
+commit and returns its outcome.
 An error on one item leaves earlier approvals in place. Retry with the same
 pairs to recover their outcomes. Delegated owners use `pod join approve` in
 their own subpod.
