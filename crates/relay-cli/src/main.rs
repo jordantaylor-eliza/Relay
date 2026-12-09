@@ -8,13 +8,17 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
+    thread,
+    time::Duration,
 };
 
 use clap::{
     Parser,
     error::{ContextKind, ContextValue, ErrorKind},
 };
-use relay_core::{Error as CoreError, OutgoingMessage, PodId, PodJoinDecision, Relay, WorkerState};
+use relay_core::{
+    Error as CoreError, OutgoingMessage, PodId, PodJoinDecision, ProjectScope, Relay, WorkerState,
+};
 use relay_schema::Identifier;
 use relay_storage::{LocalDirStorage, Storage, StorageError};
 use uuid::Uuid;
@@ -22,7 +26,7 @@ use uuid::Uuid;
 use crate::{
     args::{
         Claim, ClaimAction, ClaimTarget, Cli, Command, McpArgs, MessageArgs, PodAction,
-        PodJoinAction,
+        PodJoinAction, PodSelector,
     },
     output::Output,
 };
@@ -50,7 +54,9 @@ fn run(cli: Cli) -> Result<(), Failure> {
     if cli.pod.is_some()
         && matches!(
             &cli.command,
-            Command::Pod(PodAction::Create { .. }) | Command::Mcp(_) | Command::External(_)
+            Command::Pod(PodAction::Create { .. } | PodAction::List { .. })
+                | Command::Mcp(_)
+                | Command::External(_)
         )
     {
         return Err(Failure::usage(
@@ -67,18 +73,33 @@ fn run(cli: Cli) -> Result<(), Failure> {
     } else {
         Config::resolve(cli.root, cli.agent)
     };
+    let pod = match cli.pod {
+        Some(PodSelector::Exact(ref pod)) => Some(pod),
+        Some(PodSelector::Project(ref scope)) => {
+            let Command::Inbox { recipient, watch } = cli.command else {
+                return Err(Failure::usage(
+                    "a project selector with --pod requires inbox",
+                ));
+            };
+            if recipient.is_some() {
+                return Err(Failure::usage("project inboxes do not accept --recipient"));
+            }
+            return project_inbox(&config?, scope, watch, cli.json);
+        }
+        None => None,
+    };
     let result = match cli.command {
         Command::Mcp(args) => return serve_mcp(args, config?),
         Command::External(args) => Err(unavailable(&args)),
         Command::Inbox { watch: true, .. } => {
             Err(Failure::operation("inbox --watch is outside pass one"))
         }
-        Command::Pod(action) => manage_pod(&config?, cli.pod.as_ref(), action),
+        Command::Pod(action) => manage_pod(&config?, pod, action),
         command => {
             let config = config?;
             config
                 .open()?
-                .with_work(cli.pod.as_ref(), config.agent.as_ref(), |relay| {
+                .with_work(pod, config.agent.as_ref(), |relay| {
                     run_work(relay, &config, command)
                 })
         }
@@ -90,6 +111,31 @@ fn run(cli: Cli) -> Result<(), Failure> {
         .map_err(|_| Failure::operation("could not write the result to stdout"))
 }
 
+fn project_inbox(
+    config: &Config,
+    scope: &ProjectScope,
+    watch: bool,
+    json: bool,
+) -> Result<(), Failure> {
+    let actor = config.agent.as_ref().ok_or(CoreError::PodPinRequired)?;
+    let relay = config.open()?;
+    let mut stdout = io::stdout().lock();
+    let mut previous = None;
+    loop {
+        let inboxes = relay.project_inboxes(scope, actor)?;
+        if previous.as_ref() != Some(&inboxes) {
+            output::write_project_inboxes(&mut stdout, json, &inboxes)
+                .and_then(|()| stdout.flush())
+                .map_err(|_| Failure::operation("could not write the result to stdout"))?;
+            previous = Some(inboxes);
+        }
+        if !watch {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_secs(5));
+    }
+}
+
 fn manage_pod(config: &Config, pod: Option<&PodId>, action: PodAction) -> Result<Output, Failure> {
     let actor = config
         .agent
@@ -97,6 +143,9 @@ fn manage_pod(config: &Config, pod: Option<&PodId>, action: PodAction) -> Result
         .ok_or_else(|| Failure::usage("pin an identity with --agent or RELAY_AGENT"))?;
     let relay = config.open()?;
     match action {
+        PodAction::List { scope } => Ok(Output::Pods(
+            relay.list_pods_in_scope(actor, scope.as_ref())?,
+        )),
         PodAction::Create { id, purpose } => {
             Ok(Output::PodCreated(relay.create_pod(&id, actor, purpose)?))
         }

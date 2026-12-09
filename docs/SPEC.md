@@ -355,10 +355,11 @@ only the parent and subpods where the actor is a current member. A caller
 with access to a child alone can still use the parent pattern to find it.
 `relay --pod 'PARENT/*' inbox` and MCP `pod_inboxes` read the authenticated
 actor's entries in each matching membership, labeled by full pod ID. The
-CLI `inbox --watch` with this selector polls for changes. MCP clients watch
-by polling bounded snapshots with the same scope and caller. Authorize each
-snapshot against the current roster and omit removed scopes on subsequent
-reads. Wildcards confer no membership and are invalid for single-pod writes.
+CLI `inbox --watch` polls every five seconds and prints changed snapshots.
+With `--json`, each snapshot is a single JSON array on its own line. MCP
+clients poll `pod_inboxes` for the latest 100 entries per accessible pod.
+Each snapshot checks the current roster and omits removed scopes. Wildcards
+confer no membership and are invalid for single-pod writes.
 
 ### Project approval queues
 
@@ -494,8 +495,8 @@ the actor on every request. Omit sender, claimer, and inbox recipient fields
 from desktop commands. A grant or revoke target is a separate field. A future
 direct-root mode would take its pin from a trusted launcher outside the UI.
 
-Add the read-only MCP tool `pod_list` in ticket 14. It takes no selector or
-actor arguments and returns the authenticated actor and a list of summaries
+Ticket 14 adds the read-only MCP tool `pod_list`. With no scope argument,
+it returns the authenticated actor and a list of all current membership summaries
 with full pod ID, optional purpose, and effective role (`owner` or `worker`).
 Use a consistent snapshot of the existing records and membership checks.
 Include a subpod even if the caller lacks access to its parent. In that case

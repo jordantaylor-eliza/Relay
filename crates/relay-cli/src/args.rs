@@ -1,11 +1,11 @@
-use std::{ffi::OsString, net::IpAddr, num::NonZeroU64, path::PathBuf};
+use std::{ffi::OsString, net::IpAddr, num::NonZeroU64, path::PathBuf, str::FromStr};
 
 use clap::{Args, Parser, Subcommand, value_parser};
 use relay_core::{
     DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES, PodId, PodJoinCursor, PodJoinDenialReason,
-    PodJoinRole, PodPurpose,
+    PodJoinRole, PodPurpose, ProjectScope,
 };
-use relay_schema::Identifier;
+use relay_schema::{Identifier, ValidationError};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -23,9 +23,9 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "AGENT")]
     pub agent: Option<Identifier>,
 
-    /// Select a pod. Use NAME or PARENT/CHILD.
+    /// Select NAME or PARENT/CHILD. For inbox only, use 'PARENT/*' for a project.
     #[arg(long, value_name = "POD")]
-    pub pod: Option<PodId>,
+    pub pod: Option<PodSelector>,
 
     /// Write a JSON result to stdout.
     #[arg(long, global = true)]
@@ -33,6 +33,23 @@ pub(crate) struct Cli {
 
     #[command(subcommand)]
     pub command: Command,
+}
+
+#[derive(Clone)]
+pub(crate) enum PodSelector {
+    Exact(PodId),
+    Project(ProjectScope),
+}
+
+impl FromStr for PodSelector {
+    type Err = ValidationError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value
+            .parse()
+            .map(Self::Exact)
+            .or_else(|_| value.parse().map(Self::Project))
+    }
 }
 
 #[derive(Subcommand)]
@@ -52,7 +69,8 @@ pub(crate) enum Command {
         /// Inbox owner. Defaults to the pinned identity.
         #[arg(long)]
         recipient: Option<Identifier>,
-        #[arg(long, hide = true)]
+        /// Poll the selected project's inboxes for changes.
+        #[arg(long)]
         watch: bool,
     },
     /// Read a thread in sequence order.
@@ -112,6 +130,8 @@ pub(crate) enum Command {
 
 #[derive(Subcommand)]
 pub(crate) enum PodAction {
+    /// List the pinned agent's pods. Use 'PARENT/*' to select a project.
+    List { scope: Option<ProjectScope> },
     /// Create NAME or PARENT/CHILD as the pinned owner.
     Create {
         /// Top-level name or subpod path (e.g. relay/frontend or relay/outcome-a).

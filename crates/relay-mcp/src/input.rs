@@ -1,6 +1,8 @@
 use std::{borrow::Cow, num::NonZeroU64};
 
-use relay_core::{MAX_LEASE_TTL_MINUTES, PodId, PodJoinCursor, PodJoinDenialReason, PodJoinRole};
+use relay_core::{
+    MAX_LEASE_TTL_MINUTES, PodId, PodJoinCursor, PodJoinDenialReason, PodJoinRole, ProjectScope,
+};
 use relay_schema::Identifier;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
@@ -100,7 +102,19 @@ pub(super) struct PodInput {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PodListInput {}
+pub(super) struct PodListInput {
+    /// Project selector in PARENT/* form. Omit to list all memberships.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "ProjectScopeSchema", skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ProjectScope>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PodInboxesInput {
+    #[schemars(with = "ProjectScopeSchema")]
+    pub scope: ProjectScope,
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -296,6 +310,18 @@ impl JsonSchema for PodIdSchema {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128})?$"})
+    }
+}
+
+struct ProjectScopeSchema;
+
+impl JsonSchema for ProjectScopeSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "ProjectScope".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "string", "pattern": r"^[A-Za-z0-9_-]{1,128}/\*$"})
     }
 }
 

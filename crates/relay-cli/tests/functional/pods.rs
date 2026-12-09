@@ -1,4 +1,12 @@
-use std::{fs, path::Path, sync::Barrier, thread};
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::{Barrier, mpsc},
+    thread,
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -26,6 +34,221 @@ fn deny(root: &Path, actor: &str, pod: &str, args: &[&str], message: &str) {
         args,
         1,
         message,
+    );
+}
+
+#[test]
+fn pod_list_parent_scope_filters_to_current_memberships() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for pod in [
+        "work",
+        "work/child",
+        "work/sibling",
+        "work-other",
+        "work-other/child",
+    ] {
+        create(root, "alice", pod);
+    }
+    for pod in ["work/child", "work-other", "work-other/child"] {
+        grant(root, "alice", pod, "bob");
+    }
+    let child = json!({"id":"work/child","role":"worker"});
+    let scoped = json!({"actor":"bob","pods":[child.clone()]});
+    let unscoped = json!({"actor":"bob","pods":[
+        {"id":"work-other","role":"worker"}, {"id":"work-other/child","role":"worker"}, child
+    ]});
+    let list = |args: &[&str]| output(at(root).args(["--agent", "bob", "pod", "list"]), args);
+    assert_eq!(list(&["work/*"]), scoped);
+    assert_eq!(list(&[]), unscoped);
+    assert_eq!(
+        output(
+            at(root).args(["--agent", "alice"]),
+            &["pod", "list", "work/*"]
+        ),
+        json!({"actor":"alice","pods":[
+            {"id":"work","role":"owner"},
+            {"id":"work/child","role":"owner"},
+            {"id":"work/sibling","role":"owner"}
+        ]})
+    );
+    fails(
+        &mut at(root),
+        &["pod", "list", "work/*"],
+        2,
+        "pin an identity",
+    );
+
+    let mut mcp = mcp::Client::start(root, Some("bob"), None);
+    assert_eq!(mcp.call("pod_list", json!({"scope":"work/*"})), scoped);
+    assert_eq!(mcp.call("pod_list", json!({})), unscoped);
+    for invalid in ["work", "*", "work/**", "work/child/*"] {
+        fails(
+            at(root).args(["--agent", "bob"]),
+            &["pod", "list", invalid],
+            2,
+            "invalid or missing value",
+        );
+        mcp.tool_error("pod_list", json!({"scope":invalid}), "invalid arguments");
+    }
+    mcp.tool_error("pod_list", json!({"scope":null}), "invalid arguments");
+    pod_output(root, "alice", "work/child", &["pod", "revoke", "bob"]);
+    assert_eq!(list(&["work/*"]), json!({"actor":"bob","pods":[]}));
+    assert_eq!(
+        mcp.call("pod_list", json!({"scope":"work/*"})),
+        json!({"actor":"bob","pods":[]})
+    );
+    mcp.finish();
+}
+
+#[test]
+fn project_inbox_cli_and_mcp_reject_overrides_and_wildcard_writes() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for pod in ["work", "work/child"] {
+        create(root, "alice", pod);
+    }
+    grant(root, "alice", "work/child", "bob");
+    let message = pod_output(
+        root,
+        "alice",
+        "work/child",
+        &["send", "--to", "bob", "--body", "child inbox"],
+    );
+    let exact = json!([{"message":message}]);
+    let project = json!([{"pod":"work/child","entries":exact.clone()}]);
+    assert_eq!(pod_output(root, "bob", "work/child", &["inbox"]), exact);
+    assert_eq!(pod_output(root, "bob", "work/*", &["inbox"]), project);
+    assert_eq!(
+        output(&mut at(root), &["inbox", "--recipient", "bob"]),
+        json!([])
+    );
+    let text = at(root)
+        .args(["--agent", "bob", "--pod", "work/*", "inbox"])
+        .assert()
+        .success();
+    assert!(String::from_utf8_lossy(&text.get_output().stdout).contains("Pod work/child\n"));
+    fails(
+        &mut at(root),
+        &["--pod", "work/*", "inbox"],
+        2,
+        "pin an identity",
+    );
+    fails(
+        at(root).args(["--agent", "bob", "--pod", "work/*"]),
+        &["inbox", "--recipient", "bob"],
+        2,
+        "do not accept --recipient",
+    );
+    let rejected = fails(
+        at(root).args(["--agent", "alice", "--pod", "work/*"]),
+        &["send", "--to", "bob", "--body", "sensitive-text"],
+        2,
+        "requires inbox",
+    );
+    assert!(!String::from_utf8_lossy(&rejected.get_output().stderr).contains("sensitive-text"));
+    fails(
+        at(root).args(["--agent", "bob", "--pod", "work/child"]),
+        &["inbox", "--watch"],
+        1,
+        "outside pass one",
+    );
+
+    let mut unpinned = mcp::Client::start(root, None, None);
+    unpinned.tool_error(
+        "pod_inboxes",
+        json!({"scope":"work/*"}),
+        "require a pinned identity",
+    );
+    unpinned.finish();
+    let mut mcp = mcp::Client::start(root, Some("bob"), None);
+    assert_eq!(mcp.call("pod_inboxes", json!({"scope":"work/*"})), project);
+    assert_eq!(mcp.call("inbox", json!({"pod":"work/child"})), exact);
+    for args in [
+        json!({"scope":"work/*", "recipient":"bob"}),
+        json!({"scope":"work/*", "actor":"sensitive-text"}),
+        json!({"scope":"work/*", "agent":"alice"}),
+        json!({"scope":"work"}),
+        json!({}),
+    ] {
+        mcp.tool_error("pod_inboxes", args, "invalid arguments");
+    }
+    mcp.tool_error(
+        "send",
+        json!({"pod":"work/*", "to":["alice"], "body":"sensitive-text"}),
+        "invalid arguments",
+    );
+    mcp.finish();
+    assert_eq!(
+        pod_output(root, "alice", "work/child", &["thread"]),
+        json!([message])
+    );
+}
+
+#[test]
+fn project_inbox_watch_drops_revoked_scopes() {
+    struct Watch(Child);
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for pod in ["work", "work/child"] {
+        create(root, "alice", pod);
+        grant(root, "alice", pod, "bob");
+    }
+    let message = pod_output(
+        root,
+        "alice",
+        "work/child",
+        &["send", "--to", "bob", "--body", "child inbox"],
+    );
+    let mut watch = Watch(
+        Command::new(assert_cmd::cargo::cargo_bin!("relay"))
+            .env_remove("RELAY_AGENT")
+            .env_remove("RELAY_ROOT")
+            .arg("--root")
+            .arg(root)
+            .args([
+                "--agent", "bob", "--pod", "work/*", "inbox", "--watch", "--json",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = watch.0.stdout.take().unwrap();
+    let (sender, snapshots) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if sender.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let next = || {
+        let line = snapshots.recv_timeout(Duration::from_secs(20)).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let parent = json!({"pod":"work","entries":[]});
+    assert_eq!(
+        next(),
+        json!([parent.clone(), {"pod":"work/child","entries":[{"message":message}]}])
+    );
+    pod_output(root, "alice", "work/child", &["pod", "revoke", "bob"]);
+    assert_eq!(next(), json!([parent]));
+    let message = pod_output(
+        root,
+        "alice",
+        "work",
+        &["send", "--to", "bob", "--body", "new inbox entry"],
+    );
+    assert_eq!(
+        next(),
+        json!([{"pod":"work","entries":[{"message":message}]}])
     );
 }
 
