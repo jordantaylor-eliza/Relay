@@ -4,7 +4,7 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Issue:** [#67](https://github.com/jordantaylor-eliza/Relay/issues/67)
 
@@ -12,9 +12,9 @@
 
 **Spec:** [Hosted architecture](../docs/adr/0001-hosted-mcp-first.md), [MCP design](../docs/SPEC.md#3-mcp-design)
 
-- [ ] Add a credential-free Ubuntu CI job that builds the pinned, locked `linux/amd64` release binary and runs the existing Streamable HTTP functional group on Linux.
-- [ ] Build an unsigned `linux/amd64` OCI image with the release binary, CA roots and a non-root user. Run with a read-only root filesystem and drop all Linux capabilities. Start it in CI against a temporary fixture and list its tools over Streamable HTTP.
-- [ ] Keep the current macOS Rust and desktop checks and unsigned macOS preview path working.
+- [x] Add a credential-free Ubuntu CI job that builds the pinned, locked `linux/amd64` release binary and runs the existing Streamable HTTP functional group on Linux.
+- [x] Build an unsigned `linux/amd64` OCI image with the release binary, CA roots and a non-root user. Run with a read-only root filesystem and drop all Linux capabilities. Start it in CI against a temporary fixture and list its tools over Streamable HTTP.
+- [x] Keep the current macOS Rust and desktop checks and unsigned macOS preview path working.
 
 ## Verification
 
