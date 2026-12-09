@@ -99,7 +99,7 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 25 | [Store pod join requests and enforce approval scope](tickets/25-pod-join-requests.md) | done |
 | 26 | [Expose pod join requests through the CLI and MCP](tickets/26-pod-join-cli-mcp.md) | done |
 | 27 | [Give the desktop app an IRC-style workspace](tickets/27-desktop-irc-layout.md) | done |
-| 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | ready |
+| 28 | [Review pod join requests in the desktop workspace](tickets/28-desktop-join-approvals.md) | done |
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | ready |
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | done |
