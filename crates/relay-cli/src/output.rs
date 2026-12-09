@@ -1,13 +1,18 @@
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
 
 use relay_core::{
     PodDiscovery, PodInbox, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodRecord,
     PodRole, PodView, WorkerState,
 };
-use relay_schema::{ClaimResult, InboxEntry, Lease, Message, MessageContent};
+use relay_schema::{ClaimResult, Identifier, InboxEntry, Lease, Message, MessageContent};
 use serde::Serialize;
+use serde_json::json;
 
 pub(crate) enum Output {
+    Initialized { root: PathBuf, agent: Identifier },
     Message(Message),
     Thread(Vec<Message>),
     Inbox(Vec<InboxEntry>),
@@ -26,6 +31,10 @@ impl Output {
     pub fn write(&self, json: bool, out: &mut impl Write) -> io::Result<()> {
         if json {
             return match self {
+                Self::Initialized { root, agent } => write_json(
+                    out,
+                    &json!({"root": root.to_string_lossy(), "agent": agent}),
+                ),
                 Self::Message(message) => write_json(out, message),
                 Self::Thread(messages) => write_json(out, messages),
                 Self::Inbox(entries) => write_json(out, entries),
@@ -42,6 +51,9 @@ impl Output {
         }
 
         match self {
+            Self::Initialized { root, agent } => {
+                writeln!(out, "Initialized workspace at {:?} for {agent}.", root)
+            }
             Self::Message(message) => writeln!(
                 out,
                 "Committed message {} in {} at sequence {}.",

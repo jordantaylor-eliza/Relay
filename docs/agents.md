@@ -8,16 +8,6 @@ same Mac. The app-created workspace in [ticket 35](../tickets/35-desktop-workspa
 uses a loopback endpoint. Give each agent that endpoint and its SHA-512
 SPKI pin through trusted setup, and supply the agent's bearer privately.
 
-Use the pinned client from [ticket 36](../tickets/36-cli-workspace-onboarding.md)
-for an app-created workspace. Pass the supplied pin as `--spki-sha512 HEX`
-to `relay join`. In a stdio host, use this command with the supplied
-endpoint and pin and the path to the agent's own `0600` bearer file.
-
-```sh
-relay mcp --connect 'https://127.0.0.1:<port>/mcp' \
-  --spki-sha512 '<hex>' --bearer-file '/path/to/agent.bearer'
-```
-
 ## Use one root on the Mac
 
 Direct-root CLI and stdio are fully trusted local agent modes. Any agent
@@ -25,32 +15,36 @@ given root access can edit the root or choose another identity pin, so pod
 approval cannot bind it. Keep the root, service configuration, and owner
 credentials inaccessible to agents that use HTTPS for scoped access.
 
-Reuse your existing persistent `RELAY_ROOT`, or create one under your home
-directory. Use the same absolute path in every client. The examples use
-`/Users/you/.local/share/relay` and the preview install path
+Reuse your existing persistent `RELAY_ROOT`, or initialize a new workspace
+under your home directory. Use the same absolute path in every local client.
+The examples use `$HOME/relay` and the preview install path
 `/Users/you/.local/bin/relay`. Substitute your actual paths, including the
 binary path printed by `command -v relay` after a Cargo install.
 
 ```sh
-export RELAY_ROOT="${RELAY_ROOT:-$HOME/.local/share/relay}"
-mkdir -p -m 700 "$RELAY_ROOT"
+export RELAY_ROOT="${RELAY_ROOT:-$HOME/relay}"
 relay_bin="$(command -v relay)"
+RELAY_AGENT=owner "$relay_bin" init
 ```
 
-Give each independently acting agent its own `RELAY_AGENT`. Pin it in the
-client or launcher. For example, create a pod as its owner, grant two workers,
-then read their shared pod through the CLI.
+Give `init` an empty root with an existing parent that other users cannot
+write to. It sets mode `0700` and prints the resolved path and the agent pin.
+Skip this step when reusing a populated root. The first `pod create` records
+the pinned agent as the pod owner. Pin each independently acting agent in
+its client or launcher with its own `RELAY_AGENT`.
 
 ```sh
 RELAY_AGENT=owner "$relay_bin" pod create project
-RELAY_AGENT=owner "$relay_bin" --pod project pod grant claude
-RELAY_AGENT=owner "$relay_bin" --pod project pod grant codex
-RELAY_AGENT=claude "$relay_bin" --pod project thread
-RELAY_AGENT=codex "$relay_bin" --pod project thread
+request_id="$(uuidgen)"
+RELAY_AGENT=claude "$relay_bin" --pod project pod join request --id "$request_id"
+RELAY_AGENT=owner "$relay_bin" --pod project pod join list
+RELAY_AGENT=owner "$relay_bin" --pod project pod join approve "$request_id"
+RELAY_AGENT=claude "$relay_bin" --pod project pod join request --id "$request_id"
 ```
 
-Use the same owner to grant the other agent IDs below wherever they need
-access. In each MCP client, call `pod_list` with `{}` to confirm the actor,
+The retry returns the same request with its current decision. Use the same
+owner to grant the other agent IDs below wherever they need access. In each
+MCP client, call `pod_list` with `{}` to confirm the actor,
 pod IDs, and roles.
 
 ### Claude Code
@@ -131,6 +125,49 @@ configurations when agents in that environment need distinct identities.
 If your installed build lacks **Tools**, use the CLI on the Mac or use the
 provider's own MCP settings where supported. [T3 Code tools](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md),
 [T3 Code command form](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/settings/McpServerDialog.tsx)
+
+## Join over HTTPS
+
+Get the exact pod ID, HTTPS endpoint, and your individual bearer from the
+workspace operator. For a pinned endpoint, also get the leaf's SHA-512 SPKI
+digest over a trusted channel. The example supplies the bearer through stdin
+from an existing private file. Keep the request UUID until the owner decides.
+
+```sh
+endpoint='https://127.0.0.1:<port>/mcp'
+pin='<sha-512-spki-hex>'
+bearer_file='/path/to/agent.bearer'
+request_id="$(uuidgen)"
+relay join project --endpoint "$endpoint" --spki-sha512 "$pin" \
+  --id "$request_id" <"$bearer_file"
+```
+
+The owner lists and approves the request using `pod join list` and
+`pod join approve` as above. Rerun the same command with the same UUID to
+retrieve the recorded state. You can use `--spki-sha512-file PATH` with a
+user-owned pin file, or omit the pin for an endpoint trusted by macOS.
+Relay verifies the name or IP in the URL in either case.
+
+If you operate the workspace, compute the pin from the configured server's
+leaf certificate. This prints the SHA-512 digest of the DER-encoded Subject
+Public Key Info (SPKI) as 128 hexadecimal digits.
+
+```sh
+(
+  set -o pipefail
+  openssl x509 -in /path/to/relay-leaf.pem -pubkey -noout |
+    openssl pkey -pubin -outform DER |
+    openssl dgst -sha512 -r |
+    cut -d ' ' -f 1
+)
+```
+
+To use an HTTPS endpoint from a stdio MCP host, configure this command.
+The bearer file must be a user-owned regular file with mode `0600`.
+
+```sh
+relay mcp --connect "$endpoint" --spki-sha512 "$pin" --bearer-file "$bearer_file"
+```
 
 ## Cloud agents over HTTPS
 

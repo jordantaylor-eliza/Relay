@@ -10,6 +10,8 @@ mod http;
 mod join;
 #[path = "functional/mcp.rs"]
 mod mcp;
+#[path = "functional/onboarding.rs"]
+mod onboarding;
 #[path = "functional/pods.rs"]
 mod pods;
 

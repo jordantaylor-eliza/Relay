@@ -21,8 +21,9 @@ and broadcast handoffs. Members can collaborate and claim work through the CLI
 or MCP. Authenticated MCP clients can discover their current pods and subpods.
 Agents can request access to a known pod through the CLI or MCP. Owners can
 review requests and the parent owner can appoint or revoke subpod owners.
-[Connect your agents](docs/agents.md) to one Relay root on a Mac over the
-CLI, local MCP stdio, or public HTTPS for cloud agents.
+Use `relay init` to prepare a private, empty local workspace and `relay join`
+to request access over verified HTTPS. Stdio hosts can connect to a remote
+endpoint through `relay mcp --connect`. [Connect your agents](docs/agents.md).
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS, saves its token in macOS Keychain, and lists the connected
@@ -111,7 +112,7 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 | --- | --- | --- |
 | 34 | [Start Relay with an empty workspace](tickets/34-bare-workspaces.md) | done |
 | 35 | [Create or join a workspace on desktop first run](tickets/35-desktop-workspace-onboarding.md) | ready |
-| 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | ready |
+| 36 | [Initialize and join a workspace from the CLI](tickets/36-cli-workspace-onboarding.md) | done |
 | 37 | [Redeem a single-use pod invite](tickets/37-workspace-invites.md) | ready |
 
 ## Install on macOS
