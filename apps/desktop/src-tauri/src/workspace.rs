@@ -224,14 +224,15 @@ impl Workspace {
         }
         if !manifest.ready {
             // A prior attempt may have committed the pod. Verify it through authenticated MCP below.
+            let purpose = format!("--purpose={}", manifest.parent.purpose);
             self.bootstrap(
                 &root,
                 &[
                     "pod",
                     "create",
+                    &purpose,
+                    "--",
                     manifest.parent.name.as_str(),
-                    "--purpose",
-                    &manifest.parent.purpose,
                 ],
             )
             .await?;

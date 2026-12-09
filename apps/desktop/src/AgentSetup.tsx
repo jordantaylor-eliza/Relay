@@ -38,14 +38,15 @@ export default function AgentSetup({ setup, pending, provision, rotate }: {
             }} />
           <label htmlFor="agent-bearer">Separate agent bearer</label>
           <input id="agent-bearer" type="password" ref={bearer} required autoComplete="off" spellCheck={false} />
-          <p className="field-note">Generate this bearer privately with <code>openssl rand -hex 32</code>.</p>
+          <p className="field-note">Generate the bearer in a new private file with{" "}
+            <code>(umask 077 &amp;&amp; openssl rand -hex 32 &gt;"$bearer_file")</code>.</p>
           <button type="submit">Register agent bearer</button>
         </fieldset>
       </form>
       <details>
         <summary>CLI and stdio MCP setup</summary>
         <p>Set <code>endpoint</code> and <code>pin</code> to the values above. Keep the issued bearer in a private <code>0600</code> file.</p>
-        <pre>{`relay join ${setup.pod} --endpoint "$endpoint" --spki-sha512 "$pin" --id "$request_id" <"$bearer_file"\nrelay mcp --connect "$endpoint" --spki-sha512 "$pin" --bearer-file "$bearer_file"`}</pre>
+        <pre>{`relay join --endpoint "$endpoint" --spki-sha512 "$pin" --id "$request_id" -- ${setup.pod} <"$bearer_file"\nrelay mcp --connect "$endpoint" --spki-sha512 "$pin" --bearer-file "$bearer_file"`}</pre>
         <p>Generate the request ID once with <code>uuidgen</code> and reuse it on retry. Approve the agent in Requests.</p>
       </details>
       <div className="actions">

@@ -40,7 +40,10 @@ fn as_agent(setup: &AgentSetup, token: &str) -> RelayClient {
 // Ticket 35 AC 2, integration
 pub async fn relay_https_bootstrap_creates_one_parent_and_resumes() {
     let (dir, mut original) = workspace();
-    let endpoint = create(&mut original).await;
+    let endpoint = original
+        .create(ParentPod::new("--project".into(), "--first channel".into()).unwrap())
+        .await
+        .unwrap();
     assert!(original.needs_owner().unwrap());
     let occupied = occupy(&endpoint);
     assert!(matches!(
@@ -62,9 +65,9 @@ pub async fn relay_https_bootstrap_creates_one_parent_and_resumes() {
     assert_eq!(listing.actor.as_str(), "relay-desktop-owner");
     assert_eq!(
         serde_json::to_value(listing).unwrap()["pods"],
-        json!([{"id":"project","role":"owner","purpose":"First channel"}])
+        json!([{"id":"--project","role":"owner","purpose":"--first channel"}])
     );
-    let pod = "project".to_owned().try_into().unwrap();
+    let pod = "--project".to_owned().try_into().unwrap();
     assert_eq!(
         client.read_pod(&pod).await.unwrap().owner.as_str(),
         "relay-desktop-owner"
