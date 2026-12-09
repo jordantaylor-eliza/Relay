@@ -6,8 +6,9 @@ mod pods;
 pub use claims::{DEFAULT_LEASE_TTL_MINUTES, MAX_LEASE_TTL_MINUTES};
 pub use pods::{
     InvalidPodJoinDenialReason, PodDiscovery, PodId, PodInbox, PodJoinCursor, PodJoinDecision,
-    PodJoinDenialReason, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodPurpose,
-    PodRecord, PodRole, PodSummary, PodView, PodWorker, ProjectScope, WorkerState,
+    PodJoinDenialReason, PodJoinOutcome, PodJoinPage, PodJoinRequest, PodJoinRole,
+    PodJoinSelection, PodJoinState, PodPurpose, PodRecord, PodRole, PodSummary, PodView, PodWorker,
+    ProjectJoinResult, ProjectScope, WorkerState,
 };
 
 use std::{collections::HashSet, sync::Arc};
@@ -68,6 +69,8 @@ pub enum Error {
     PodJoinNotFound,
     #[error("invalid pod join continuation")]
     PodJoinInvalidCursor,
+    #[error("invalid project approval selection")]
+    InvalidProjectApprovalSelection,
     #[error("pod recipients must be current members")]
     PodRecipientNotMember,
     #[error("a pod handoff requires exactly one other member")]

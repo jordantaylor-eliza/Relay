@@ -674,3 +674,230 @@ fn pod_join_conditional_write_cannot_publish_partial_approval() {
     ));
     assert!(relay.show_pod(&parent, &applicant).is_ok());
 }
+
+// Ticket 31 AC 1, integration
+#[test]
+fn owner_pending_projects_filter_counts_and_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let (parent, child, sibling) = project(&relay);
+    let lead = id("lead");
+    let owner = id("delegate");
+    delegate(&relay, &child, "delegate");
+    relay
+        .set_pod_worker(&sibling, &lead, &owner, Active)
+        .unwrap();
+    request(&relay, &parent, "parent-applicant");
+    let sibling_request = request(&relay, &sibling, "sibling-applicant");
+    let other = "project-extra".parse().unwrap();
+    relay.create_pod(&other, &lead, None).unwrap();
+    let other_request = request(&relay, &other, "other-applicant");
+
+    let mut pending = Vec::new();
+    for i in 0..101 {
+        let join = request(&relay, &child, &format!("applicant-{i}"));
+        if i == 50 {
+            relay
+                .decide_pod_join(&child, &lead, join.id, Deny(None))
+                .unwrap();
+        } else {
+            pending.push(join);
+        }
+    }
+    pending.push(request(&relay, &child, "last-applicant"));
+
+    let scope = "project/*".parse().unwrap();
+    let first = relay
+        .list_owner_pending_joins(&owner, Some(&scope), None)
+        .unwrap();
+    assert_eq!(first.requests, pending[..100]);
+    assert_eq!(
+        serde_json::to_value(&first).unwrap()["project_counts"],
+        json!({"project": 101})
+    );
+    let cursor = first.next.unwrap().to_string().parse().unwrap();
+    let cursor = Some(&cursor);
+    let next = relay
+        .list_owner_pending_joins(&owner, Some(&scope), cursor)
+        .unwrap();
+    assert_eq!(next.requests, pending[100..]);
+    assert!(next.next.is_none());
+    assert!(matches!(
+        relay.list_owner_pending_joins(&owner, None, cursor),
+        Err(Error::PodJoinInvalidCursor)
+    ));
+    assert!(matches!(
+        relay.list_owner_pending_joins(&lead, Some(&scope), cursor),
+        Err(Error::PodJoinInvalidCursor)
+    ));
+    assert!(matches!(
+        relay.list_pod_joins(None, &owner, cursor),
+        Err(Error::PodJoinInvalidCursor)
+    ));
+
+    for (scope, counts) in [
+        (None, json!({"project": 103, "project-extra": 1})),
+        (Some(&scope), json!({"project": 103})),
+    ] {
+        let page = relay.list_owner_pending_joins(&lead, scope, None).unwrap();
+        assert_eq!(
+            serde_json::to_value(page).unwrap()["project_counts"],
+            counts
+        );
+    }
+    let first = relay.list_owner_pending_joins(&lead, None, None).unwrap();
+    let next = relay
+        .list_owner_pending_joins(&lead, None, first.next.as_ref())
+        .unwrap();
+    assert_eq!(&next.requests[..2], &pending[99..]);
+    assert_eq!(&next.requests[2..], &[sibling_request, other_request]);
+    assert!(next.next.is_none());
+    relay.revoke_pod_owner(&child, &lead, &owner).unwrap();
+    let revoked = relay
+        .list_owner_pending_joins(&owner, Some(&scope), cursor)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(revoked).unwrap(),
+        json!({
+            "requests": [], "next": null, "project_counts": {}
+        })
+    );
+}
+
+// Ticket 31 AC 3, integration
+#[test]
+fn project_bulk_approve_retries_only_reviewed_requests() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let (parent, child, sibling) = project(&relay);
+    let lead = id("lead");
+    let withdrawn = request(&relay, &child, "withdrawn");
+    let reviewed = request(&relay, &parent, "reviewed");
+    let page = relay.list_owner_pending_joins(&lead, None, None).unwrap();
+    let selection: Vec<_> = page
+        .requests
+        .iter()
+        .map(|item| format!("{}={}", item.pod, item.id).parse().unwrap())
+        .collect();
+    relay
+        .withdraw_pod_join(&child, &withdrawn.requester, withdrawn.id)
+        .unwrap();
+    let late = request(&relay, &sibling, "late");
+
+    let approve = || {
+        serde_json::to_value(
+            relay
+                .approve_project_joins(&parent, &lead, &selection)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let first = approve();
+    assert_eq!(first[0]["status"], "approved");
+    assert_eq!(first[0]["request"]["state"]["role"], "worker");
+    assert_eq!(first[0]["id"], json!(reviewed.id));
+    assert_eq!(
+        first[1],
+        json!({"pod": child, "id": withdrawn.id, "status": "conflict"})
+    );
+    assert_eq!(approve(), first);
+    assert_eq!(
+        relay
+            .list_owner_pending_joins(&lead, None, None)
+            .unwrap()
+            .requests,
+        [late]
+    );
+}
+
+// Ticket 31 AC 3, integration
+#[test]
+fn project_bulk_approve_reports_partial_commit_without_duplicate_audit() {
+    let root = tempfile::tempdir().unwrap();
+    let relay = open(root.path());
+    let (parent, child, sibling) = project(&relay);
+    let lead = id("lead");
+    let first = request(&relay, &parent, "first");
+    let second = request(&relay, &child, "second");
+    let third = request(&relay, &sibling, "third");
+    let damaged = "project/damaged".parse().unwrap();
+    relay.create_pod(&damaged, &lead, None).unwrap();
+    let damaged_request = request(&relay, &damaged, "damaged");
+    fs::write(
+        root.path().join("pods/project/subpods/damaged/pod.json"),
+        b"{}",
+    )
+    .unwrap();
+    let missing = Uuid::new_v4();
+    let selection = [
+        format!("{parent}={}", first.id).parse().unwrap(),
+        format!("{child}={}", second.id).parse().unwrap(),
+        format!("{child}={missing}").parse().unwrap(),
+        format!("{sibling}={}", third.id).parse().unwrap(),
+        format!("{damaged}={}", damaged_request.id).parse().unwrap(),
+    ];
+    let path = root.path().join("pods/project/subpods/child/pod.json");
+    let attempts = std::sync::atomic::AtomicUsize::new(0);
+    let raced = Relay::with_clock(LocalDirStorage::new(root.path()).unwrap(), move || {
+        if attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(b"\n")
+                .unwrap();
+        }
+        UtcDateTime::now()
+    });
+
+    let initial = serde_json::to_value(
+        raced
+            .approve_project_joins(&parent, &lead, &selection)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(initial[0]["status"], "approved");
+    assert_eq!(
+        initial[1],
+        json!({"pod": child, "id": second.id, "status": "conflict"})
+    );
+    assert_eq!(
+        initial[2],
+        json!({"pod": child, "id": missing, "status": "stale"})
+    );
+    assert_eq!(initial[3]["status"], "approved");
+    assert_eq!(
+        initial[4],
+        json!({"pod": damaged, "id": damaged_request.id, "status": "failed"})
+    );
+    assert_eq!(
+        relay
+            .list_pod_joins(Some(&child), &lead, None)
+            .unwrap()
+            .requests,
+        [second]
+    );
+
+    let retried = serde_json::to_value(
+        relay
+            .approve_project_joins(&parent, &lead, &selection)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(retried[0], initial[0]);
+    assert_eq!(retried[1]["status"], "approved");
+    assert_eq!(retried[2], initial[2]);
+    assert_eq!(retried[3], initial[3]);
+    assert_eq!(retried[4], initial[4]);
+    for (pod, outcome) in [
+        (&parent, &retried[0]),
+        (&child, &retried[1]),
+        (&sibling, &retried[3]),
+    ] {
+        let audit = relay.list_pod_joins(Some(pod), &lead, None).unwrap();
+        assert_eq!(
+            serde_json::to_value(audit.requests).unwrap(),
+            json!([outcome["request"]])
+        );
+    }
+}

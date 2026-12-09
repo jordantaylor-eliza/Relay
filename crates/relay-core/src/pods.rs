@@ -1,8 +1,9 @@
 mod join;
 
 pub use join::{
-    InvalidPodJoinDenialReason, PodJoinCursor, PodJoinDecision, PodJoinDenialReason, PodJoinPage,
-    PodJoinRequest, PodJoinRole, PodJoinState,
+    InvalidPodJoinDenialReason, PodJoinCursor, PodJoinDecision, PodJoinDenialReason,
+    PodJoinOutcome, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinSelection, PodJoinState,
+    ProjectJoinResult,
 };
 
 use std::{fmt, str::FromStr, sync::Arc};
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::{CREATE, Error, Relay, log_directory, sequence_name};
 
 /// A top-level pod name or a two-component parent/child name.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct PodId {
     parent: Option<Identifier>,
@@ -64,6 +65,10 @@ impl Serialize for PodId {
 }
 
 impl PodId {
+    fn project_name(&self) -> &Identifier {
+        self.parent.as_ref().unwrap_or(&self.name)
+    }
+
     fn prefix(&self) -> String {
         match &self.parent {
             Some(parent) => format!("pods/{parent}/subpods/{}", self.name),
@@ -596,10 +601,7 @@ fn list_pod_ids(
         .collect()
 }
 
-fn read_pod(
-    storage: &LockedLocalDir<'_>,
-    id: &PodId,
-) -> Result<Option<(StoredPod, String)>, Error> {
+fn read_pod(storage: &impl Storage, id: &PodId) -> Result<Option<(StoredPod, String)>, Error> {
     let key = id.record_key();
     match storage.get(&key, None)? {
         GetResult::Found(object) => Ok(Some((StoredPod::decode(&object.body, id)?, object.etag))),

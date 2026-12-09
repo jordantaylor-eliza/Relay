@@ -4,13 +4,13 @@
 
 **Blocked by:** [26 (Pod join CLI and MCP)](26-pod-join-cli-mcp.md), [30 (Project scope reads)](30-project-scope-reads.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Project approval queues](../docs/SPEC.md#project-approval-queues)
 
-- [ ] `relay pod join list --owner-pending` and `pod_join_list` with `view: "owner_pending"` return pending requests across every scope the caller currently owns on the endpoint. Return authorized counts per project and page the records. An optional `PARENT/*` filter limits the view to one project without expanding owner authority. Delegated owners see only their own child requests.
-- [ ] The parent owner can approve the pending requests they reviewed in the parent and all children in one action. `relay --pod PARENT pod join approve-project --request POD=UUID` accepts repeated `--request` flags. The `pod_join_approve_project` tool also takes the parent ID and an explicit list of full pod IDs and request UUIDs from the review. Every approval grants `worker`. Reject the entire submission before writes if an item is outside the project, repeated, or structurally invalid. Delegated owners use single-request approvals in their own child.
-- [ ] Authorize every item at its commit, under the existing lock and etag condition. Return one result per reviewed request. Report stale, conflicting, unauthorized, or failed items without overwriting other decisions. Earlier successful commits remain valid after a later error. Retrying the same selection does not duplicate an approval or pick up new requests.
+- [x] `relay pod join list --owner-pending` and `pod_join_list` with `view: "owner_pending"` return pending requests across every scope the caller currently owns on the endpoint. Return authorized counts per project and page the records. An optional `PARENT/*` filter limits the view to one project without expanding owner authority. Delegated owners see only their own child requests.
+- [x] The parent owner can approve the pending requests they reviewed in the parent and all children in one action. `relay --pod PARENT pod join approve-project --request POD=UUID` accepts repeated `--request` flags. The `pod_join_approve_project` tool also takes the parent ID and an explicit list of full pod IDs and request UUIDs from the review. Every approval grants `worker`. Reject the entire submission before writes if an item is outside the project, repeated, or structurally invalid. Delegated owners use single-request approvals in their own child.
+- [x] Authorize every item at its commit, under the existing lock and etag condition. Return one result per reviewed request. Report stale, conflicting, unauthorized, or failed items without overwriting other decisions. Earlier successful commits remain valid after a later error. Retrying the same selection does not duplicate an approval or pick up new requests.
 
 ## Verification
 

@@ -4,8 +4,8 @@ use std::{
 };
 
 use relay_core::{
-    PodDiscovery, PodInbox, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState, PodRecord,
-    PodRole, PodView, WorkerState,
+    PodDiscovery, PodInbox, PodJoinOutcome, PodJoinPage, PodJoinRequest, PodJoinRole, PodJoinState,
+    PodRecord, PodRole, PodView, ProjectJoinResult, WorkerState,
 };
 use relay_schema::{ClaimResult, Identifier, InboxEntry, Lease, Message, MessageContent};
 use serde::Serialize;
@@ -25,6 +25,7 @@ pub(crate) enum Output {
     Pods(PodDiscovery),
     PodJoin(PodJoinRequest),
     PodJoins(PodJoinPage),
+    ProjectJoinResults(Vec<ProjectJoinResult>),
 }
 
 impl Output {
@@ -47,6 +48,7 @@ impl Output {
                 Self::Pods(discovery) => write_json(out, discovery),
                 Self::PodJoin(request) => write_json(out, request),
                 Self::PodJoins(page) => write_json(out, page),
+                Self::ProjectJoinResults(results) => write_json(out, results),
             };
         }
 
@@ -142,6 +144,11 @@ impl Output {
             }
             Self::PodJoin(request) => write_join_request(out, request),
             Self::PodJoins(page) => {
+                if let Some(counts) = &page.project_counts {
+                    for (project, count) in counts {
+                        writeln!(out, "{project}: {count} pending")?;
+                    }
+                }
                 if page.requests.is_empty() {
                     writeln!(out, "No pod join requests.")?;
                 }
@@ -150,6 +157,22 @@ impl Output {
                 }
                 if let Some(next) = &page.next {
                     writeln!(out, "Next cursor: {next}")?;
+                }
+                Ok(())
+            }
+            Self::ProjectJoinResults(results) => {
+                for result in results {
+                    let status = match &result.outcome {
+                        PodJoinOutcome::Approved { request } => {
+                            write_join_request(out, request)?;
+                            continue;
+                        }
+                        PodJoinOutcome::Stale => "stale",
+                        PodJoinOutcome::Conflict => "conflict",
+                        PodJoinOutcome::Unauthorized => "unauthorized",
+                        PodJoinOutcome::Failed => "failed",
+                    };
+                    writeln!(out, "{} {}: {status}", result.pod, result.id)?;
                 }
                 Ok(())
             }

@@ -130,7 +130,7 @@ fn pod_join_tools_are_advertised_with_strict_schemas() {
         ("pod_join_withdraw", &["id", "pod"], &["id", "pod"]),
         ("pod_join_approve", &["id", "pod", "role"], &["id", "pod"]),
         ("pod_join_deny", &["id", "pod", "reason"], &["id", "pod"]),
-        ("pod_join_list", &["cursor", "pod"], &[]),
+        ("pod_join_list", &["cursor", "pod", "scope", "view"], &[]),
         ("pod_revoke_owner", &["agent", "pod"], &["agent", "pod"]),
     ] {
         let tool = tools["tools"]
@@ -463,4 +463,105 @@ fn pod_join_preserves_discovery_roster_and_unscoped_tools() {
     lead.finish();
     delegate.finish();
     guest.finish();
+}
+
+// Ticket 31 AC 2, functional
+#[test]
+fn project_bulk_approve_requires_parent_owner_and_reviewed_ids() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    project(root);
+    cli(root, "lead", None, &["pod", "create", "work-other"]);
+    submit(root, "delegate", CHILD, THIRD_ID);
+    cli(
+        root,
+        "lead",
+        Some(CHILD),
+        &["pod", "join", "approve", THIRD_ID, "--role", "subpod_owner"],
+    );
+    submit(root, "guest", "work", ID);
+    submit(root, "guest", CHILD, ID);
+    submit(root, "guest", SIBLING, SECOND_ID);
+
+    let tool = "pod_join_approve_project";
+    let parent_item = json!({"pod":"work","id":ID});
+    let child_item = json!({"pod":CHILD,"id":ID});
+    let batch = json!({"parent":"work","requests":[parent_item,child_item]});
+    let mut lead = Client::start(root, Some("lead"), None);
+    let mut delegate = Client::start(root, Some("delegate"), None);
+    delegate.tool_error(tool, batch.clone(), "pod access denied");
+    let first = format!("work={ID}");
+    let second = format!("{CHILD}={ID}");
+    let args = [
+        "pod",
+        "join",
+        "approve-project",
+        "--request",
+        &first,
+        "--request",
+        &second,
+    ];
+    fails(
+        &mut pinned(root, "delegate", Some("work")),
+        &args,
+        1,
+        "pod access denied",
+    );
+    fails(
+        &mut pinned(root, "lead", Some(CHILD)),
+        &args,
+        2,
+        "invalid project approval selection",
+    );
+    for invalid in [
+        first.clone(),
+        format!("work-other={ID}"),
+        format!("work/*={ID}"),
+        format!("{CHILD}={NIL}"),
+        format!("{CHILD}={ID}=extra"),
+    ] {
+        fails(
+            &mut pinned(root, "lead", Some("work")),
+            &[
+                "pod",
+                "join",
+                "approve-project",
+                "--request",
+                &first,
+                "--request",
+                &invalid,
+            ],
+            2,
+            "invalid",
+        );
+    }
+    for invalid in [
+        json!({"parent":"work","requests":[]}),
+        json!({"parent":"work","requests":[parent_item,parent_item]}),
+        json!({"parent":"work","requests":[parent_item,{"pod":"work-other","id":ID}]}),
+        json!({"parent":"work","requests":[parent_item,{"pod":CHILD,"id":NIL}]}),
+        json!({"parent":"work","requests":[parent_item,{"pod":CHILD,"id":ID,"role":"subpod_owner"}]}),
+        json!({"parent":"work","actor":"lead","requests":[parent_item,child_item]}),
+    ] {
+        let error = lead.tool(tool, invalid);
+        assert_eq!(error["isError"], true, "{error}");
+    }
+    for pod in ["work", CHILD] {
+        let audit = cli(root, "lead", Some(pod), &["pod", "join", "list"]);
+        let reviewed = audit["requests"].as_array().unwrap().last().unwrap();
+        assert_eq!(reviewed["state"]["status"], "pending");
+    }
+
+    let approved = cli(root, "lead", Some("work"), &args);
+    assert_eq!(lead.call(tool, batch), approved);
+    for (result, pod) in approved.as_array().unwrap().iter().zip(["work", CHILD]) {
+        assert_eq!(result["pod"], pod);
+        assert_eq!(result["status"], "approved");
+        assert_eq!(result["request"]["state"]["role"], "worker");
+    }
+    assert_eq!(approved.as_array().unwrap().len(), 2);
+    let pending = cli(root, "lead", Some(SIBLING), &["pod", "join", "list"]);
+    assert_eq!(pending["requests"][0]["state"]["status"], "pending");
+    lead.finish();
+    delegate.finish();
 }

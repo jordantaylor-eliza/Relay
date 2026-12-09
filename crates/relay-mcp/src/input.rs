@@ -174,6 +174,30 @@ pub(super) struct PodJoinListInput {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "String", skip_serializing_if = "Option::is_none")]
     pub cursor: Option<PodJoinCursor>,
+    /// Select owner_pending to list pending requests in pods you own.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "PodJoinListView", skip_serializing_if = "Option::is_none")]
+    pub view: Option<PodJoinListView>,
+    /// Narrow owner_pending to one project in PARENT/* form.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "ProjectScopeSchema", skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ProjectScope>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PodJoinListView {
+    OwnerPending,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PodJoinApproveProjectInput {
+    #[schemars(with = "IdentifierSchema")]
+    pub parent: PodId,
+    /// The exact pod and request UUID pairs reviewed by the parent owner.
+    #[schemars(length(min = 1))]
+    pub requests: Vec<PodJoinInput>,
 }
 
 #[derive(Deserialize, JsonSchema)]

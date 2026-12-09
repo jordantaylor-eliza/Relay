@@ -1,19 +1,22 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     str::FromStr,
 };
 
 use relay_schema::{Identifier, utc_timestamp};
-use relay_storage::{LocalDirStorage, PutCondition};
+use relay_storage::{LocalDirStorage, PutCondition, StorageError};
 use serde::{Deserialize, Serialize, Serializer};
 use time::UtcDateTime;
 use uuid::Uuid;
 
 use super::{
-    PodId, PodRecord, PodWorker, StoredPod, WorkerState, read_all_pods, require_pod, valid_pod_text,
+    PodId, PodRecord, PodWorker, ProjectScope, StoredPod, WorkerState, check_parent_owner,
+    read_all_pods, read_pod, require_pod, valid_pod_text,
 };
 use crate::{Error, Relay};
+
+const PAGE_SIZE: usize = 100;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,15 +125,25 @@ pub enum PodJoinState {
 #[serde(try_from = "String")]
 pub struct PodJoinCursor {
     actor: Identifier,
-    scope: Option<PodId>,
-    after: (String, usize),
+    view: JoinListView,
+    after: (PodId, usize),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum JoinListView {
+    Own,
+    Audit(PodId),
+    OwnerPending(Option<ProjectScope>),
 }
 
 impl fmt::Display for PodJoinCursor {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}:", self.actor)?;
-        if let Some(scope) = &self.scope {
-            write!(out, "{scope}")?;
+        match &self.view {
+            JoinListView::Own => {}
+            JoinListView::Audit(pod) => write!(out, "{pod}")?,
+            JoinListView::OwnerPending(Some(scope)) => write!(out, "{}/*", scope.0)?,
+            JoinListView::OwnerPending(None) => out.write_str("*")?,
         }
         write!(out, ":{}:{}", self.after.0, self.after.1)
     }
@@ -147,17 +160,19 @@ impl FromStr for PodJoinCursor {
             return Err(Error::PodJoinInvalidCursor);
         };
         let invalid = |_| Error::PodJoinInvalidCursor;
-        let scope = if scope.is_empty() {
-            None
-        } else {
-            Some(scope.parse().map_err(invalid)?)
+        let view = match scope {
+            "" => JoinListView::Own,
+            "*" => JoinListView::OwnerPending(None),
+            scope if scope.ends_with("/*") => {
+                JoinListView::OwnerPending(Some(scope.parse().map_err(invalid)?))
+            }
+            scope => JoinListView::Audit(scope.parse().map_err(invalid)?),
         };
-        let pod: PodId = pod.parse().map_err(invalid)?;
         Ok(Self {
             actor: actor.parse().map_err(invalid)?,
-            scope,
+            view,
             after: (
-                pod.to_string(),
+                pod.parse().map_err(invalid)?,
                 index.parse().map_err(|_| Error::PodJoinInvalidCursor)?,
             ),
         })
@@ -178,10 +193,53 @@ impl Serialize for PodJoinCursor {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct PodJoinPage {
     pub requests: Vec<PodJoinRequest>,
     pub next: Option<PodJoinCursor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_counts: Option<BTreeMap<Identifier, usize>>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct PodJoinSelection {
+    pub pod: PodId,
+    pub id: Uuid,
+}
+
+impl FromStr for PodJoinSelection {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let invalid = |_| Error::InvalidProjectApprovalSelection;
+        let (pod, id) = value
+            .split_once('=')
+            .ok_or(Error::InvalidProjectApprovalSelection)?;
+        Ok(Self {
+            pod: pod.parse().map_err(invalid)?,
+            id: id
+                .parse()
+                .map_err(|_| Error::InvalidProjectApprovalSelection)?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectJoinResult {
+    pub pod: PodId,
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub outcome: PodJoinOutcome,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PodJoinOutcome {
+    Approved { request: PodJoinRequest },
+    Stale,
+    Conflict,
+    Unauthorized,
+    Failed,
 }
 
 impl StoredPod {
@@ -323,12 +381,26 @@ impl Relay<LocalDirStorage> {
         id: Uuid,
         decision: PodJoinDecision,
     ) -> Result<PodJoinRequest, Error> {
+        self.commit_pod_join_decision(pod, actor, id, decision, false)
+    }
+
+    fn commit_pod_join_decision(
+        &self,
+        pod: &PodId,
+        actor: &Identifier,
+        id: Uuid,
+        decision: PodJoinDecision,
+        parent_owner_only: bool,
+    ) -> Result<PodJoinRequest, Error> {
         if id.is_nil() {
             return Err(Error::PodJoinInvalidId);
         }
         let locked = self.storage.lock_exclusive()?;
         let (mut record, etag) = require_pod(&locked, pod)?;
         record.require_owner(actor)?;
+        if parent_owner_only && actor != &record.owner {
+            return Err(Error::PodAccessDenied);
+        }
         if matches!(
             decision,
             PodJoinDecision::Approve(Some(PodJoinRole::SubpodOwner))
@@ -392,6 +464,53 @@ impl Relay<LocalDirStorage> {
         let outcome = request.clone();
         record.put(&locked, PutCondition::IfMatch(&etag))?;
         Ok(outcome)
+    }
+
+    /// Approve exactly the reviewed requests, committing each as the current parent owner.
+    pub fn approve_project_joins(
+        &self,
+        parent: &PodId,
+        actor: &Identifier,
+        requests: &[PodJoinSelection],
+    ) -> Result<Vec<ProjectJoinResult>, Error> {
+        let mut seen = HashSet::new();
+        if parent.parent.is_some()
+            || requests.is_empty()
+            || requests.iter().any(|item| {
+                item.pod.project_name() != &parent.name || item.id.is_nil() || !seen.insert(item)
+            })
+        {
+            return Err(Error::InvalidProjectApprovalSelection);
+        }
+        if !read_pod(&self.storage, parent)?.is_some_and(|(record, _)| &record.owner == actor) {
+            return Err(Error::PodAccessDenied);
+        }
+        Ok(requests
+            .iter()
+            .map(|item| {
+                let outcome = match self.commit_pod_join_decision(
+                    &item.pod,
+                    actor,
+                    item.id,
+                    PodJoinDecision::Approve(None),
+                    true,
+                ) {
+                    Ok(request) => PodJoinOutcome::Approved { request },
+                    Err(Error::PodJoinNotFound | Error::PodNotFound) => PodJoinOutcome::Stale,
+                    Err(
+                        Error::PodJoinConflict
+                        | Error::Storage(StorageError::PreconditionFailed(_)),
+                    ) => PodJoinOutcome::Conflict,
+                    Err(Error::PodAccessDenied) => PodJoinOutcome::Unauthorized,
+                    Err(_) => PodJoinOutcome::Failed,
+                };
+                ProjectJoinResult {
+                    pod: item.pod.clone(),
+                    id: item.id,
+                    outcome,
+                }
+            })
+            .collect())
     }
 
     /// Withdraw the authenticated actor's own pending request.
@@ -459,8 +578,10 @@ impl Relay<LocalDirStorage> {
         actor: &Identifier,
         cursor: Option<&PodJoinCursor>,
     ) -> Result<PodJoinPage, Error> {
-        const PAGE_SIZE: usize = 100;
-        if cursor.is_some_and(|cursor| &cursor.actor != actor || cursor.scope.as_ref() != scope) {
+        let view = scope
+            .cloned()
+            .map_or(JoinListView::Own, JoinListView::Audit);
+        if cursor.is_some_and(|cursor| &cursor.actor != actor || cursor.view != view) {
             return Err(Error::PodJoinInvalidCursor);
         }
         let locked = self.storage.lock_exclusive()?;
@@ -478,29 +599,113 @@ impl Relay<LocalDirStorage> {
             pods.sort_by_cached_key(|pod| pod.id.to_string());
             pods
         };
-        let mut page = PodJoinPage {
-            requests: Vec::new(),
-            next: None,
-        };
+        let mut page = PodJoinPage::default();
+        let after = cursor.map(|cursor| (cursor.after.0.to_string(), cursor.after.1));
         let mut last = None;
         for record in pods {
             let pod = record.id.to_string();
             for (index, request) in record.join_requests.into_iter().enumerate() {
-                if cursor.is_some_and(|cursor| (&pod, index) <= (&cursor.after.0, cursor.after.1)) {
+                if after
+                    .as_ref()
+                    .is_some_and(|after| (&pod, index) <= (&after.0, after.1))
+                {
                     continue;
                 }
                 if page.requests.len() == PAGE_SIZE {
                     page.next = last.map(|after| PodJoinCursor {
                         actor: actor.clone(),
-                        scope: scope.cloned(),
+                        view,
                         after,
                     });
                     return Ok(page);
                 }
                 page.requests.push(request);
-                last = Some((pod.clone(), index));
+                last = Some((record.id.clone(), index));
             }
         }
+        Ok(page)
+    }
+
+    /// List pending requests and counts using the current owner role in each pod.
+    pub fn list_owner_pending_joins(
+        &self,
+        actor: &Identifier,
+        scope: Option<&ProjectScope>,
+        cursor: Option<&PodJoinCursor>,
+    ) -> Result<PodJoinPage, Error> {
+        let view = JoinListView::OwnerPending(scope.cloned());
+        if cursor.is_some_and(|cursor| &cursor.actor != actor || cursor.view != view) {
+            return Err(Error::PodJoinInvalidCursor);
+        }
+        let mut projects = match scope {
+            Some(scope) => vec![scope.0.as_str().to_owned()],
+            None => self.storage.list_directories("pods")?,
+        };
+        projects.sort_unstable();
+
+        let mut page = PodJoinPage::default();
+        let mut counts = BTreeMap::new();
+        let mut last = None;
+        let after = cursor.map(|cursor| {
+            let (pod, index) = &cursor.after;
+            (pod.project_name(), pod.parent.is_some(), &pod.name, *index)
+        });
+        for name in projects {
+            let parent = PodId {
+                parent: None,
+                name: name.parse()?,
+            };
+            let directory = format!("{}/subpods", parent.prefix());
+            let mut children = self.storage.list_directories(&directory)?;
+            children.sort_unstable();
+            let Some((parent_record, _)) = read_pod(&self.storage, &parent)? else {
+                continue;
+            };
+            let mut visit = |record: &StoredPod| {
+                if record.require_owner(actor).is_err() {
+                    return;
+                }
+                let count = counts.entry(parent.name.clone()).or_insert(0);
+                for (index, request) in record.join_requests.iter().enumerate() {
+                    if !matches!(request.state, PodJoinState::Pending {}) {
+                        continue;
+                    }
+                    *count += 1;
+                    if after.is_some_and(|after| {
+                        (
+                            &parent.name,
+                            record.parent.is_some(),
+                            &record.id.name,
+                            index,
+                        ) <= after
+                    }) {
+                        continue;
+                    }
+                    if page.requests.len() < PAGE_SIZE {
+                        page.requests.push(request.clone());
+                        last = Some((record.id.clone(), index));
+                    } else if page.next.is_none() {
+                        page.next = last.take().map(|after| PodJoinCursor {
+                            actor: actor.clone(),
+                            view: view.clone(),
+                            after,
+                        });
+                    }
+                }
+            };
+            visit(&parent_record);
+            for name in children {
+                let child = PodId {
+                    parent: Some(parent.name.clone()),
+                    name: name.parse()?,
+                };
+                if let Some((record, _)) = read_pod(&self.storage, &child)? {
+                    check_parent_owner(&record, &parent_record)?;
+                    visit(&record);
+                }
+            }
+        }
+        page.project_counts = Some(counts);
         Ok(page)
     }
 }
