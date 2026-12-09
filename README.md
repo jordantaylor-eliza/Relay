@@ -18,10 +18,10 @@ networks, exchange a leased handoff, and verify that cross-agent reads and
 revoked access fail. Hosted agents will connect over public HTTPS with
 no tunnel. Ubuntu CI builds the Linux amd64 MCP service as an unsigned OCI
 image and checks that it serves tools over HTTPS with a read-only root
-filesystem and no Linux capabilities. The hosted listener validates both MCP
-revisions over TLS and rejects MCP requests until hosted authentication and
-authorization are configured. The Fargate and ALB stack awaits owner AWS
-inputs and live verification. Local workflows are available.
+filesystem and no Linux capabilities. The hosted HTTPS listener rejects MCP
+requests until hosted authentication and authorization are configured. The
+Fargate and ALB stack awaits owner AWS inputs and live verification. Local
+workflows are available.
 [Hosted MVP tickets](tickets/README.md#hosted-mvp)
 
 The Rust `relay` CLI supports threads, inboxes, handoffs, and leased claims.
