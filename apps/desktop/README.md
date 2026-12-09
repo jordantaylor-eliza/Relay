@@ -12,6 +12,7 @@ and an optional name. An existing endpoint appears as a saved profile after
 upgrade. Choose a network, then **Reconnect** with a blank token to use its
 saved Keychain credential. **Disconnect** clears the selected network's
 session. **Forget connection** also removes its Keychain item.
+Relay hides saved items whose Keychain account does not exactly match the normalized HTTPS endpoint. To forget a hidden item, remove it in Keychain Access.
 
 Select a channel such as `#relay` or `#relay/frontend` to read its scrollback.
 A dot marks an unread channel after its message head advances. Scroll to the

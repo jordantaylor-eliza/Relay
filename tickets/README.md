@@ -113,6 +113,7 @@ and tracks the provisioned-build smoke.
 | 40 | [Warn about retired desktop development CA trust](40-retired-dev-ca.md) | Follow-up | 34 | done |
 
 Ticket 21 tracks the live preview installer smoke for ticket 34.
+Ticket 33 remains in progress pending the packaged two-endpoint Keychain smoke.
 
 ```
 01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09 → 10 → 12 → 11 → 13 (optional)

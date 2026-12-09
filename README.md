@@ -37,7 +37,9 @@ errors use fixed messages.
 
 The [macOS desktop client](apps/desktop/README.md) connects to Relay over
 verified HTTPS. Each saved network has a separate Keychain token and shows
-its authenticated actor, projects, and IRC channels. Requests groups owner
+its authenticated actor, projects, and IRC channels. Adding or changing a
+saved network's certificate pin requires a bearer token. Malformed Keychain
+entries are skipped when Relay lists saved networks. Requests groups owner
 queues by network and routes decisions through that network. Discovery marks new
 messages unread without loading inactive scrollback. The selected channel shows
 timestamped messages, membership notices, and a collapsible nick list. Activity
