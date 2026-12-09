@@ -8,7 +8,7 @@ pub use join::{
 
 use std::{fmt, str::FromStr, sync::Arc};
 
-use relay_schema::{Identifier, InboxEntry, ValidationError};
+use relay_schema::{Identifier, InboxEntry, ThreadMeta, ValidationError};
 use relay_storage::{
     GetResult, LocalDirStorage, LockedLocalDir, PutCondition, Storage, StorageError,
 };
@@ -400,7 +400,7 @@ impl Relay<LocalDirStorage> {
         actor: &Identifier,
         scope: Option<&ProjectScope>,
     ) -> Result<PodDiscovery, Error> {
-        let locked = self.storage.lock_exclusive()?;
+        let locked = self.storage.lock_shared()?;
         let mut pods = match scope {
             Some(scope) => read_project_pods(&locked, &scope.0)?
                 .into_iter()
@@ -410,21 +410,12 @@ impl Relay<LocalDirStorage> {
         };
         for summary in &mut pods {
             let id = &summary.id;
-            let scoped = PodData {
+            summary.head = PodData {
                 locked: &locked,
                 prefix: id.prefix(),
                 thread: &id.name,
-            };
-            let directory = log_directory(&id.name);
-            // A log slot commits before fan-out and meta.json, which can lag after an interruption.
-            if let Some(slot) = scoped.list(&directory)?.into_iter().max() {
-                summary.head = Some(
-                    slot.strip_suffix(".json")
-                        .and_then(|name| name.parse().ok())
-                        .filter(|&seq| sequence_name(seq) == slot)
-                        .ok_or_else(|| Error::InconsistentRecord(format!("{directory}/{slot}")))?,
-                );
             }
+            .committed_head()?;
         }
         pods.sort_by_cached_key(|pod| pod.id.to_string());
         Ok(PodDiscovery {
@@ -439,13 +430,32 @@ impl Relay<LocalDirStorage> {
         scope: &ProjectScope,
         actor: &Identifier,
     ) -> Result<Vec<PodInbox>, Error> {
-        let locked = self.storage.lock_exclusive()?;
+        self.read_project_inboxes(scope, actor, None)
+    }
+
+    /// Read each current membership's latest 100 entries in inbox order.
+    pub fn latest_project_inboxes(
+        &self,
+        scope: &ProjectScope,
+        actor: &Identifier,
+    ) -> Result<Vec<PodInbox>, Error> {
+        self.read_project_inboxes(scope, actor, Some(100))
+    }
+
+    fn read_project_inboxes(
+        &self,
+        scope: &ProjectScope,
+        actor: &Identifier,
+        limit: Option<usize>,
+    ) -> Result<Vec<PodInbox>, Error> {
+        let locked = self.storage.lock_shared()?;
         let mut inboxes = Vec::new();
         for record in read_project_pods(&locked, &scope.0)? {
             if record.is_member(actor) {
                 let pod = record.id.clone();
-                let entries =
-                    self.with_locked_pod(&locked, &pod, record, actor, |relay| relay.inbox(actor))?;
+                let entries = self.with_locked_pod(&locked, &pod, record, actor, |relay| {
+                    relay.read_inbox(actor, limit)
+                })?;
                 inboxes.push(PodInbox { pod, entries });
             }
         }
@@ -636,6 +646,37 @@ struct PodData<'a> {
 }
 
 impl PodData<'_> {
+    fn committed_head(&self) -> Result<Option<u64>, Error> {
+        let directory = log_directory(self.thread);
+        let slot_exists = |seq| {
+            let key = self.key(&format!("{directory}/{}", sequence_name(seq)))?;
+            self.locked.exists(&key)
+        };
+        let meta_key = format!("threads/{}/meta.json", self.thread);
+        if let GetResult::Found(object) = self.get(&meta_key, None)?
+            && let Ok(meta) = serde_json::from_slice::<ThreadMeta>(&object.body)
+            && &meta.thread == self.thread
+            && slot_exists(meta.last_seq)?
+        {
+            // The next slot may have committed before the metadata update.
+            match meta.last_seq.checked_add(1) {
+                Some(next) if slot_exists(next)? => {}
+                _ => return Ok(Some(meta.last_seq)),
+            }
+        }
+
+        self.list(&directory)?
+            .into_iter()
+            .max()
+            .map(|slot| {
+                slot.strip_suffix(".json")
+                    .and_then(|name| name.parse().ok())
+                    .filter(|&seq| sequence_name(seq) == slot)
+                    .ok_or_else(|| Error::InconsistentRecord(format!("{directory}/{slot}")))
+            })
+            .transpose()
+    }
+
     fn key(&self, key: &str) -> Result<String, StorageError> {
         match key.split_once('/') {
             Some(("agents" | "message-ids", _)) => {}

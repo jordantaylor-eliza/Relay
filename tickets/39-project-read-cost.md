@@ -4,13 +4,13 @@
 
 **Blocked by:** [30 (Project scope reads)](30-project-scope-reads.md)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** [Projects and parent scopes](../docs/SPEC.md#projects-and-parent-scopes), [Desktop refresh](../docs/SPEC.md#ui-and-refresh)
 
-- [ ] Run `project_inboxes` and `list_pods_in_scope` under a shared, read-only root lock. Check current membership and read the authorized data in the same snapshot. Writers still take the exclusive lock.
-- [ ] Bound the MCP inbox result in core to the latest 100 entries per pod in the existing timestamp, sequence, and UUID order. Keep the CLI's full history. Retain the validation pass over UUID-keyed entries, including entries outside the returned tail. This keeps corruption detection without adding an index or changing on-disk keys.
-- [ ] On a normal `pod_list` poll, read the head from `meta.json`, confirm its committed slot exists, and check for the next slot without enumerating the log directory. An interrupted append can commit a slot before updating metadata. Fall back to scanning slots if metadata is unusable or the successor exists. Preserve the committed head for empty logs, older roots, and interrupted appends. Inspect only member pods.
+- [x] Run `project_inboxes` and `list_pods_in_scope` under a shared, read-only root lock. Check current membership and read the authorized data in the same snapshot. Writers still take the exclusive lock.
+- [x] Bound the MCP inbox result in core to the latest 100 entries per pod in the existing timestamp, sequence, and UUID order. Keep the CLI's full history. Retain the validation pass over UUID-keyed entries, including entries outside the returned tail. This keeps corruption detection without adding an index or changing on-disk keys.
+- [x] On a normal `pod_list` poll, read the head from `meta.json`, confirm its committed slot exists, and check for the next slot without enumerating the log directory. An interrupted append can commit a slot before updating metadata. Fall back to scanning slots if metadata is unusable or the successor exists. Preserve the committed head for empty logs, older roots, and interrupted appends. Inspect only member pods.
 
 ## Verification
 

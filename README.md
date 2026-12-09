@@ -19,6 +19,9 @@ and prefers the hybrid post-quantum key exchange `X25519MLKEM768`. Local pods an
 subpods have separate storage and rosters. Owners manage membership, steer work,
 and broadcast handoffs. Members can collaborate and claim work through the CLI
 or MCP. Authenticated MCP clients can discover their current pods and subpods.
+Discovery checks committed heads without scanning logs when metadata is current.
+Project inboxes return the latest 100 entries per accessible pod over MCP.
+The CLI returns full project inbox history.
 Agents can request access to a known pod through the CLI or MCP. Owners can
 review requests and the parent owner can appoint or revoke subpod owners.
 Use `relay init` to prepare a private, empty local workspace and `relay join`
@@ -128,7 +131,7 @@ uses the same pod approvals. Single-use invites follow token-based onboarding.
 | # | Ticket | Status |
 | --- | --- | --- |
 | 38 | [Keep the MCP bridge running after transient POST failures](tickets/38-mcp-bridge-recovery.md) | done |
-| 39 | [Reduce storage work on project reads and pod discovery](tickets/39-project-read-cost.md) | ready |
+| 39 | [Reduce storage work on project reads and pod discovery](tickets/39-project-read-cost.md) | done |
 | 40 | [Warn about retired desktop development CA trust](tickets/40-retired-dev-ca.md) | ready |
 
 The live preview installer smoke is pending a preview with the current asset

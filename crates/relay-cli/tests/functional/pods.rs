@@ -185,6 +185,35 @@ fn project_inbox_cli_and_mcp_reject_overrides_and_wildcard_writes() {
     );
 }
 
+// Ticket 39 AC 2, functional
+#[test]
+fn cli_project_inbox_preserves_full_history() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    create(root, "alice", "work");
+    grant(root, "alice", "work", "bob");
+    for _ in 0..101 {
+        pod_output(
+            root,
+            "alice",
+            "work",
+            &["send", "--to", "bob", "--body", "work"],
+        );
+    }
+
+    let inboxes = pod_output(root, "bob", "work/*", &["inbox"]);
+    assert_eq!(inboxes.as_array().unwrap().len(), 1);
+    assert_eq!(inboxes[0]["pod"], "work");
+    let mut sequences: Vec<_> = inboxes[0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["message"]["seq"].as_u64().unwrap())
+        .collect();
+    sequences.sort_unstable();
+    assert!(sequences.into_iter().eq(0..=100));
+}
+
 #[test]
 fn project_inbox_watch_drops_revoked_scopes() {
     struct Watch(Child);
