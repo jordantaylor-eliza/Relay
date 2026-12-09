@@ -83,7 +83,7 @@ run and packaged smoke pass.
 | 29 | [Run Relay actions from the IRC input line](29-desktop-irc-commands.md) | Desktop | 27, 28 | done |
 | 30 | [List and watch Relay projects with a parent scope](30-project-scope-reads.md) | Pods | 26 | done |
 | 31 | [List owner queues and approve a project's requests in bulk](31-project-approval-queue.md) | Pods | 26, 30 | done |
-| 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | in-progress |
+| 32 | [Switch projects and review approvals across the IRC workspace](32-desktop-irc-projects.md) | Desktop | 29, 30, 31 | done |
 | 33 | [Save separate Relay connections for customer networks](33-desktop-irc-networks.md) | Desktop | 32 | ready-for-agent |
 
 ### Planned workspace onboarding

@@ -120,7 +120,7 @@ project. [Review a project's access requests](#review-a-projects-access-requests
 | 29 | [Run Relay actions from the IRC input line](tickets/29-desktop-irc-commands.md) | done |
 | 30 | [List and watch Relay projects with a parent scope](tickets/30-project-scope-reads.md) | done |
 | 31 | [List owner queues and approve a project's requests in bulk](tickets/31-project-approval-queue.md) | done |
-| 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | in progress |
+| 32 | [Switch projects and review approvals across the IRC workspace](tickets/32-desktop-irc-projects.md) | done |
 | 33 | [Save separate Relay connections for customer networks](tickets/33-desktop-irc-networks.md) | ready |
 
 ### Planned workspace onboarding

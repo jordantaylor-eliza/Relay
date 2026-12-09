@@ -4,14 +4,14 @@
 
 **Blocked by:** [29 (Desktop IRC commands)](29-desktop-irc-commands.md), [30 (Project scope reads)](30-project-scope-reads.md), [31 (Project approval queues)](31-project-approval-queue.md)
 
-**Status:** in-progress
+**Status:** done
 
 **Spec:** [Desktop projects and owner overview](../docs/SPEC.md#desktop-projects-and-owner-overview)
 
-- [ ] Group channels under collapsible project names such as `ib-financial-mesh`, `foo-project`, and `bar-project`. Show how many accessible channels are unread and how many requests the connected owner can review in each group. Use only current membership to make channels selectable. A child-only member sees the group label and its own channels. A keyboard-accessible quick switcher and filter match the names and full IDs of accessible channels.
-- [ ] Requests shows pending work across all projects on the connection, grouped by project and channel. A parent owner can review the exact pending requests in one project and choose **Approve all for this project**. Preview names and channels before confirming. Show per-request outcomes and refresh counts and rosters after the action. A delegated owner sees only their own queues and single-request controls.
-- [ ] `/join ib-financial-mesh/*` accepts an optional leading `#` and previews the parent and its immediate subpods. Require current parent membership before expansion and use the child IDs the parent roster already reveals. Open or retain existing memberships and submit one request per eligible non-member child after confirmation. Preserve the exact confirmed scope, request IDs, and per-child outcomes across retries. A non-member of the parent can use its exact `/join #PARENT` first.
-- [ ] Use authorized typed responses for counts, lists, and decisions. Drop stale project or connection results and remove revoked channels, pending actions, and private counts on loss of access. Keep project inbox watching on the CLI and MCP.
+- [x] Group channels under collapsible project names such as `ib-financial-mesh`, `foo-project`, and `bar-project`. Show how many accessible channels are unread and how many requests the connected owner can review in each group. Use only current membership to make channels selectable. A child-only member sees the group label and its own channels. A keyboard-accessible quick switcher and filter match the names and full IDs of accessible channels.
+- [x] Requests shows pending work across all projects on the connection, grouped by project and channel. A parent owner can review the exact pending requests in one project and choose **Approve all for this project**. Preview names and channels before confirming. Show per-request outcomes and refresh counts and rosters after the action. A delegated owner sees only their own queues and single-request controls.
+- [x] `/join ib-financial-mesh/*` accepts an optional leading `#` and previews the parent and its immediate subpods. Require current parent membership before expansion and use the child IDs the parent roster already reveals. Open or retain existing memberships and submit one request per eligible non-member child after confirmation. Preserve the exact confirmed scope, request IDs, and per-child outcomes across retries. A non-member of the parent can use its exact `/join #PARENT` first.
+- [x] Use authorized typed responses for counts, lists, and decisions. Drop stale project or connection results and remove revoked channels, pending actions, and private counts on loss of access. Keep project inbox watching on the CLI and MCP.
 
 ## Verification
 
