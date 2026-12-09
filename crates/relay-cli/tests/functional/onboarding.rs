@@ -3,7 +3,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::Arc,
     thread,
@@ -133,14 +133,7 @@ impl Workspace {
             &mut at(&root),
             &["--agent", "alice", "pod", "create", "work"],
         );
-        let bearer_file = temp.path().join("agent.bearer");
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&bearer_file)
-            .unwrap();
-        writeln!(file, "{BOB}").unwrap();
+        let bearer_file = write_bearer(temp.path());
         let server = start_with_certificate(&root, cert, "127.0.0.1");
         Self {
             server,
@@ -150,6 +143,18 @@ impl Workspace {
             temp,
         }
     }
+}
+
+fn write_bearer(directory: &Path) -> PathBuf {
+    let path = directory.join("agent.bearer");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .unwrap();
+    writeln!(file, "{BOB}").unwrap();
+    path
 }
 
 fn pin(cert: &CertifiedKey<KeyPair>) -> String {
@@ -294,7 +299,11 @@ fn join_https_rejects_untrusted_endpoints_and_redacts_secrets() {
         2,
         "--id",
     );
-    let (redirect, pin, server) = redirect_to(&fixture.server.url);
+    let peer = HttpsPeer::start([Reply::Http(http_reply(
+        307,
+        &format!("Location: {}\r\n", fixture.server.url),
+        "",
+    ))]);
     assert_redacted(fails(
         relay().write_stdin(BOB).args([
             "--json",
@@ -303,15 +312,15 @@ fn join_https_rejects_untrusted_endpoints_and_redacts_secrets() {
             "--id",
             ID,
             "--endpoint",
-            &redirect,
+            &peer.url,
             "--spki-sha512",
-            &pin,
+            &peer.pin,
         ]),
         &[],
         1,
         "redirects are refused",
     ));
-    assert_eq!(server.join().unwrap(), rustls::NamedGroup::X25519MLKEM768);
+    assert_eq!(peer.finish(&[json!(1)]), rustls::NamedGroup::X25519MLKEM768);
 
     let audit = output(
         &mut at(&fixture.root),
@@ -320,13 +329,31 @@ fn join_https_rejects_untrusted_endpoints_and_redacts_secrets() {
     assert_eq!(audit["requests"], json!([]));
 }
 
-fn redirect_to(target: &str) -> (String, String, thread::JoinHandle<rustls::NamedGroup>) {
-    let cert = generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
-    let pin = pin(&cert);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("https://{}/mcp", listener.local_addr().unwrap());
-    let target = target.to_owned();
-    let server = thread::spawn(move || {
+enum Reply {
+    Disconnect,
+    Stall,
+    Http(String),
+}
+
+fn http_reply(status: u16, headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status} Fixture\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+        body.len()
+    )
+}
+
+struct HttpsPeer {
+    url: String,
+    pin: String,
+    server: thread::JoinHandle<(TcpListener, Vec<Value>, rustls::NamedGroup)>,
+}
+
+impl HttpsPeer {
+    fn start<const N: usize>(replies: [Reply; N]) -> Self {
+        let cert = generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let pin = pin(&cert);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/mcp", listener.local_addr().unwrap());
         let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
@@ -336,34 +363,175 @@ fn redirect_to(target: &str) -> (String, String, thread::JoinHandle<rustls::Name
                 cert.signing_key.serialize_der().try_into().unwrap(),
             )
             .unwrap();
-        let (socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let conn = ServerConnection::new(Arc::new(config)).unwrap();
-        let mut stream = BufReader::new(StreamOwned::new(conn, socket));
-        let mut length = 0;
-        loop {
-            let mut line = String::new();
-            assert_ne!(stream.read_line(&mut line).unwrap(), 0);
-            if line == "\r\n" {
-                break;
+        let config = Arc::new(config);
+        let server = thread::spawn(move || {
+            let mut ids = Vec::new();
+            let mut group = None;
+            for reply in replies {
+                let (socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(20)))
+                    .unwrap();
+                let conn = ServerConnection::new(config.clone()).unwrap();
+                let mut stream = BufReader::new(StreamOwned::new(conn, socket));
+                let mut line = String::new();
+                stream.read_line(&mut line).unwrap();
+                assert_eq!(line, "POST /mcp HTTP/1.1\r\n");
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.strip_prefix("content-length: ") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                stream.read_exact(&mut body).unwrap();
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                ids.push(request["id"].clone());
+                let tls = stream.get_mut();
+                group = tls
+                    .conn
+                    .negotiated_key_exchange_group()
+                    .map(|group| group.name());
+                match reply {
+                    Reply::Disconnect => {}
+                    Reply::Stall => match stream.read(&mut [0]) {
+                        Ok(0) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {}
+                        result => panic!("expected the timed-out client to close: {result:?}"),
+                    },
+                    Reply::Http(response) => {
+                        tls.write_all(response.as_bytes()).unwrap();
+                        tls.flush().unwrap();
+                    }
+                }
             }
-            if let Some(value) = line.strip_prefix("content-length: ") {
-                length = value.trim().parse().unwrap();
-            }
-        }
-        stream.read_exact(&mut vec![0; length]).unwrap();
-        let tls = stream.get_mut();
-        write!(
-            tls,
-            "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}\r\nContent-Length: 0\r\n\r\n"
-        )
-        .unwrap();
-        tls.flush().unwrap();
-        tls.conn.negotiated_key_exchange_group().unwrap().name()
-    });
-    (url, pin, server)
+            (listener, ids, group.unwrap())
+        });
+        Self { url, pin, server }
+    }
+
+    fn finish(self, expected_ids: &[Value]) -> rustls::NamedGroup {
+        let (listener, ids, group) = self.server.join().unwrap();
+        assert_eq!(ids, expected_ids);
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        group
+    }
+}
+
+fn bridge_command(url: &str, bearer_file: &Path) -> assert_cmd::Command {
+    let mut command = relay();
+    command
+        .args(["mcp", "--connect", url, "--bearer-file"])
+        .arg(bearer_file)
+        .timeout(Duration::from_secs(25));
+    command
+}
+
+// Ticket 38 AC 1, functional
+#[test]
+fn mcp_bridge_continues_after_failed_posts() {
+    let temp = tempdir().unwrap();
+    let ids = [
+        json!(1),
+        json!("drop"),
+        json!(3),
+        json!(4),
+        json!(5),
+        json!(6),
+        Value::Null,
+        json!(7),
+    ];
+    let success = json!({"jsonrpc":"2.0", "id":7, "result":{"tools":[]}});
+    let peer = HttpsPeer::start([
+        Reply::Stall,
+        Reply::Disconnect,
+        Reply::Http("invalid HTTP sensitive-text\r\n\r\n".into()),
+        Reply::Http(http_reply(
+            200,
+            "",
+            r#"{"jsonrpc":"2.0","id":99,"result":{"text":"sensitive-text"}}"#,
+        )),
+        Reply::Http(http_reply(307, "Location: /redirect\r\n", "sensitive-text")),
+        Reply::Http(http_reply(
+            200,
+            "",
+            r#"{"jsonrpc":"2.0","id":6,"error":"sensitive-text"}"#,
+        )),
+        Reply::Disconnect,
+        Reply::Http(http_reply(200, "", &success.to_string())),
+    ]);
+    let mut input = String::new();
+    for id in &ids {
+        let message = if id.is_null() {
+            json!({"jsonrpc":"2.0", "method":"notifications/initialized"})
+        } else {
+            json!({"jsonrpc":"2.0", "id":id, "method":"tools/list"})
+        };
+        input.push_str(&format!("{message}\n"));
+    }
+    let result = bridge_command(&peer.url, &write_bearer(temp.path()))
+        .args(["--spki-sha512", &peer.pin])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .stderr("");
+    let responses: Vec<Value> = std::str::from_utf8(&result.get_output().stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut expected: Vec<_> = ids[..6]
+        .iter()
+        .map(|id| json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32000, "message":"Relay HTTPS POST failed"}}))
+        .collect();
+    expected.push(success);
+    assert_eq!(responses, expected);
+    peer.finish(&ids);
+}
+
+// Ticket 38 AC 2, functional
+#[test]
+fn mcp_bridge_exits_on_http_auth_failure() {
+    let temp = tempdir().unwrap();
+    let bearer_file = write_bearer(temp.path());
+    for status in [401, 403] {
+        let peer = HttpsPeer::start([Reply::Http(http_reply(
+            status,
+            "mcp-session-id: sensitive-text\r\n",
+            &format!("Bearer {BOB} sensitive-text"),
+        ))]);
+        assert_redacted(fails(
+            bridge_command(&peer.url, &bearer_file)
+                .args(["--spki-sha512", &peer.pin])
+                .write_stdin(format!("{0}\n{0}\n", initialize())),
+            &[],
+            1,
+            "authentication failed",
+        ));
+        peer.finish(&[json!(1)]);
+    }
+}
+
+// Ticket 38 AC 2, functional
+#[test]
+fn mcp_bridge_exits_on_untrusted_certificate() {
+    let fixture = Workspace::start();
+    assert_redacted(fails(
+        bridge_command(&fixture.server.url, &fixture.bearer_file)
+            .write_stdin(format!("{}\n", initialize())),
+        &[],
+        1,
+        "could not reach or verify",
+    ));
 }
 
 fn wrong_pin_and_wrong_name(mut attempt: impl FnMut(&Workspace, &str, &str)) {
@@ -420,16 +588,13 @@ fn join_https_rejects_wrong_pin_and_name() {
     });
 }
 
-// Ticket 36 AC 4, functional
+// Ticket 36 AC 4 and ticket 38 AC 2, functional
 #[test]
 fn mcp_bridge_rejects_wrong_pin_and_name() {
     wrong_pin_and_wrong_name(|fixture, url, pin| {
         assert_redacted(fails(
-            relay()
-                .arg("mcp")
-                .args(["--connect", url, "--spki-sha512", pin])
-                .arg("--bearer-file")
-                .arg(&fixture.bearer_file)
+            bridge_command(url, &fixture.bearer_file)
+                .args(["--spki-sha512", pin])
                 .write_stdin(format!("{}\n", initialize())),
             &[],
             1,
